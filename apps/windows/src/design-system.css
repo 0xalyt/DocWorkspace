@@ -1752,3 +1752,22 @@ h1 {
     background: var(--surface-2);
   }
 }
+
+/* The editor's single save-state chip. Tones carry meaning without relying on
+   reading: warning = your text is not on disk yet, danger = it could not be
+   written, success = it is on disk. */
+.save-state.danger {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.save-state.danger .dot {
+  background: var(--danger);
+}
+
+.save-state.saved {
+  border-color: color-mix(in srgb, var(--success) 26%, transparent);
+  background: var(--success-soft);
+  color: var(--success);
+}

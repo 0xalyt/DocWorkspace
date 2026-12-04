@@ -13,6 +13,10 @@ import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
 import { formatBytes, formatTime, textStats } from '../format';
 import type { DocumentView, VersionInfo } from '../types';
 
+/** Past this size the built-in textarea is the wrong instrument, and the
+ *  editor says so rather than stalling on every keystroke. */
+const LARGE_DOCUMENT_BYTES = 2 * 1024 * 1024;
+
 interface Props {
   doc: DocumentView | null;
   onUpdate: (doc: DocumentView) => void;
@@ -70,8 +74,20 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     setConfirmConflict(null);
   }, [docId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const reveal = useCallback(async (fileId: string) => {
+    try {
+      await api.revealDocument(fileId);
+    } catch (e) {
+      notify(api.errorText(e), 'danger');
+    }
+  }, [notify]);
+
   const readOnly = doc ? doc.editable === false : false;
   const dirty = Boolean(doc) && !readOnly && text !== baseline;
+  /* A textarea is the wrong instrument for a multi-megabyte file: every
+     keystroke would walk the whole document. Past this size the editor says so
+     instead of pretending, and points at the two things that still work. */
+  const tooLarge = doc !== null && doc.size > LARGE_DOCUMENT_BYTES;
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -234,7 +250,11 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
           </p>
         </div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          <span className={`save-state ${dirty ? 'dirty' : savedAt ? 'saved' : ''}`}>
+          <span
+            className={`save-state ${
+              conflict || error ? 'danger' : readOnly ? '' : dirty ? 'dirty' : savedAt ? 'saved' : ''
+            }`}
+          >
             <span className="dot" aria-hidden />
             {saving
               ? 'Saving…'
@@ -254,7 +274,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
           <button
             className="btn btn-primary"
             onClick={() => void save()}
-            disabled={saving || readOnly || (!dirty && !conflict)}
+            disabled={saving || readOnly || tooLarge || (!dirty && !conflict)}
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
@@ -362,25 +382,41 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
             >
               Ctrl+S saves
             </span>
-            {readOnly ? (
-              <Badge tone="warning">View only</Badge>
-            ) : dirty ? (
-              <Badge tone="warning">Unsaved</Badge>
-            ) : (
-              <Badge tone="success">Saved on PC</Badge>
-            )}
+            {/* The save state lives in the header, once. A second badge here
+                said the same thing in different words. */}
           </div>
-          <div className={`editor-body ${data ? 'is-data' : 'is-prose'}`}>
-            <textarea
-              className={`editor ${data ? 'editor-mono' : 'editor-prose'}`}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              readOnly={readOnly}
-              spellCheck={!data}
-              placeholder="Start typing…"
-              aria-label={`Contents of ${doc.name}`}
-            />
-          </div>
+          {tooLarge ? (
+            <div className="card-pad">
+              <Banner tone="warning">
+                <strong>Too large to edit here.</strong>
+                <p className="small">
+                  This document is {formatBytes(doc.size)}. Opening it in the built-in editor would
+                  make every keystroke slow, so DocWorkspace will not pretend otherwise. Open it in
+                  the app that made it, and the change will be picked up on the next scan.
+                </p>
+                <div className="row" style={{ marginTop: 8 }}>
+                  <button className="btn btn-sm" onClick={() => void reveal(doc.file_id)}>
+                    Show in folder
+                  </button>
+                  <button className="btn btn-sm" onClick={() => void loadVersions()}>
+                    Version history
+                  </button>
+                </div>
+              </Banner>
+            </div>
+          ) : (
+            <div className={`editor-body ${data ? 'is-data' : 'is-prose'}`}>
+              <textarea
+                className={`editor ${data ? 'editor-mono' : 'editor-prose'}`}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                readOnly={readOnly}
+                spellCheck={!data}
+                placeholder="Start typing…"
+                aria-label={`Contents of ${doc.name}`}
+              />
+            </div>
+          )}
         </div>
 
         {versions ? (
