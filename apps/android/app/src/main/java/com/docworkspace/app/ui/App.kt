@@ -1,0 +1,472 @@
+package com.docworkspace.app.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.docworkspace.app.R
+import com.docworkspace.app.core.Tone
+
+/**
+ * The open editor is navigation state, not a transient composition detail. It is
+ * saved so a process death can return to the same document; the durable journal
+ * and the caret preference restore the rest.
+ */
+private val EditTargetSaver = listSaver<EditTarget?, String>(
+    save = { target ->
+        target?.let {
+            listOf(it.fileId, it.name, it.rootId, it.relPath, it.editable.toString(), it.capability)
+        } ?: emptyList()
+    },
+    restore = { values ->
+        if (values.size < 6) {
+            null
+        } else {
+            EditTarget(
+                fileId = values[0],
+                name = values[1],
+                rootId = values[2],
+                relPath = values[3],
+                editable = values[4].toBoolean(),
+                capability = values[5],
+            )
+        }
+    },
+)
+
+@Composable
+fun DocWorkspaceApp(controller: AppController) {
+    var restoredTarget by rememberSaveable(stateSaver = EditTargetSaver) {
+        mutableStateOf<EditTarget?>(null)
+    }
+    // Deliberately not saved: after process death the saved target must be
+    // restored. A configuration change keeps the live controller.editing value.
+    var restoreAttempted by remember { mutableStateOf(false) }
+    LaunchedEffect(controller.editing) {
+        if (controller.editing != null) {
+            restoredTarget = controller.editing
+        } else if (restoreAttempted) {
+            restoredTarget = null
+        }
+    }
+    LaunchedEffect(controller.host, restoredTarget) {
+        if (!restoreAttempted && controller.host != null) {
+            restoreAttempted = true
+            if (controller.editing == null) {
+                restoredTarget?.let { controller.openEditor(it) }
+            }
+        }
+    }
+
+    DocTheme {
+        ProvideWindowLayout {
+            Surface(Modifier.fillMaxSize(), color = DocColors.Background) {
+                val editing = controller.editing
+                when {
+                    controller.host == null -> OnboardingScreen(controller)
+                    editing != null -> EditorScreen(controller, editing)
+                    else -> MainShell(controller)
+                }
+            }
+        }
+    }
+
+    val notice = controller.notice
+    if (notice != null) {
+        val accent = when (notice.tone) {
+            Tone.DANGER -> DocColors.Danger
+            Tone.WARNING -> DocColors.Warning
+            Tone.SUCCESS -> DocColors.Success
+            else -> DocColors.Accent
+        }
+        AlertDialog(
+            onDismissRequest = { controller.dismissNotice() },
+            shape = RoundedCornerShape(DocRadii.xl),
+            containerColor = DocColors.Elevated,
+            title = { Text(notice.title, style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    notice.body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DocColors.Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { controller.dismissNotice() }) {
+                    Text(
+                        "OK",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent,
+                    )
+                }
+            },
+        )
+    }
+}
+
+/**
+ * One shell, two arrangements. Phones keep the thumb-reachable bottom bar; from
+ * 600dp the same five destinations move to a left rail, and the working column
+ * stops growing past a readable measure instead of stretching cards edge to edge.
+ */
+@Composable
+private fun MainShell(controller: AppController) {
+    val layout = DocLayout.current
+    BindDocHaptics()
+
+    if (layout.showRail) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .background(DocColors.Background)
+                .safeDrawingPadding(),
+        ) {
+            NavigationRail(controller)
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                ShellContent(controller)
+            }
+        }
+    } else {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(DocColors.Background)
+                .safeDrawingPadding(),
+        ) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                ShellContent(controller)
+            }
+            TabBar(controller)
+        }
+    }
+}
+
+@Composable
+private fun ShellContent(controller: AppController) {
+    val reduceMotion = DocMotionSettings.reduceMotion
+    AnimatedContent(
+        targetState = controller.tab,
+        transitionSpec = {
+            if (reduceMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                // Tabs sit in a fixed order, so the movement carries direction:
+                // moving right slides in from the right. A plain cross-fade gave
+                // no sense of which way you went.
+                val step = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                (slideInHorizontally(tween(DocMotion.PAGE, easing = DocMotion.EASE)) { width ->
+                    step * width / 14
+                } + fadeIn(tween(DocMotion.MEDIUM, easing = DocMotion.EASE)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(DocMotion.MEDIUM, easing = DocMotion.EASE)) {
+                            width -> -step * width / 14
+                        } + fadeOut(tween(DocMotion.FAST, easing = DocMotion.EASE)),
+                    )
+            }
+        },
+        label = "tab",
+    ) { tab ->
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(
+                Modifier
+                    .widthIn(max = if (tab == Tab.BROWSE) 1180.dp else 880.dp)
+                    .fillMaxSize(),
+            ) {
+                when (tab) {
+                    Tab.HOME -> HomeScreen(controller)
+                    Tab.BROWSE -> BrowseScreen(controller, controller.repo)
+                    Tab.OFFLINE -> OfflineScreen(controller)
+                    Tab.CONFLICTS -> ConflictsScreen(controller)
+                    Tab.STORAGE -> StorageScreen(controller)
+                    Tab.SETTINGS -> SettingsScreen(controller)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavigationRail(controller: AppController) {
+    Row {
+        Column(
+            Modifier
+                .width(DocSizes.rail)
+                .fillMaxHeight()
+                .background(DocColors.Elevated)
+                .padding(vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_brand_mark),
+                contentDescription = "DocWorkspace",
+                modifier = Modifier.size(27.dp),
+            )
+            Spacer(Modifier.height(20.dp))
+
+            Tab.values().filter { it.visible }.forEach { tab ->
+                RailTabItem(
+                    tab = tab,
+                    active = controller.tab == tab ||
+                        (tab == Tab.SETTINGS && controller.tab == Tab.STORAGE),
+                    badge = when (tab) {
+                        Tab.OFFLINE -> controller.pendingCount
+                        Tab.CONFLICTS -> controller.conflictCount
+                        else -> 0
+                    },
+                    // A tab change is a selection, so it earns the lightest tick
+                    // in the vocabulary — and only when it actually moves.
+                    onClick = {
+                        if (controller.tab != tab) DocHaptics.tick()
+                        controller.selectTab(tab)
+                    },
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+            RailStatus(controller)
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(DocColors.Border))
+    }
+}
+
+@Composable
+private fun RailTabItem(tab: Tab, active: Boolean, badge: Int, onClick: () -> Unit) {
+    val tint by animateColorAsState(
+        if (active) DocColors.Ink else DocColors.Faint,
+        tween(DocMotion.MEDIUM, easing = DocMotion.EASE),
+        label = "rail-tint",
+    )
+    val label = if (badge > 0) "${tab.label}, $badge waiting" else tab.label
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(DocRadii.md))
+            .background(if (active) DocColors.AccentSoft else DocColors.Elevated)
+            .semantics {
+                contentDescription = label
+                role = Role.Tab
+                selected = active
+            }
+            .pressable(label = label, onClick = onClick)
+            .padding(vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            DocIcon(kind = tab.icon, tint = tint, size = 21.dp)
+            if (badge > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (tab == Tab.CONFLICTS) DocColors.Danger else DocColors.Ink)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        if (badge > 9) "9+" else "$badge",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.OnInk,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            tab.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun RailStatus(controller: AppController) {
+    val (dot, label) = when (controller.connection) {
+        Connection.ONLINE -> DocColors.Success to "Live"
+        Connection.CHECKING -> DocColors.Faint to "Checking"
+        Connection.OFFLINE -> DocColors.Warning to "Away"
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconAction(
+            icon = DocIconKind.Sync,
+            label = "Sync now",
+            enabled = !controller.syncing && controller.host != null,
+            onClick = { controller.syncNow() },
+        )
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(dot)
+            Spacer(Modifier.width(5.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = DocColors.Faint,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * A floating capsule rather than a docked bar. It keeps the thumb target where
+ * it was, but the content behind it stays whole: the page is never cropped by a
+ * full-width slab, and the shell reads as one layer instead of two.
+ */
+@Composable
+private fun TabBar(controller: AppController) {
+    val dark = DocColors.palette().isDark
+    val shape = RoundedCornerShape(DocRadii.xxl)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(DocColors.Background)
+            .padding(horizontal = 12.dp)
+            .padding(top = 4.dp, bottom = 8.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (dark) 26.dp else 16.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = if (dark) 0.5f else 0.05f),
+                    spotColor = Color.Black.copy(alpha = if (dark) 0.55f else 0.09f),
+                )
+                .clip(shape)
+                .background(DocColors.Elevated)
+                .border(1.dp, DocColors.Border, shape)
+                .padding(horizontal = 5.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Tab.values().filter { it.visible }.forEach { tab ->
+                TabItem(
+                    tab = tab,
+                    active = controller.tab == tab ||
+                        (tab == Tab.SETTINGS && controller.tab == Tab.STORAGE),
+                    badge = when (tab) {
+                        Tab.OFFLINE -> controller.pendingCount
+                        Tab.CONFLICTS -> controller.conflictCount
+                        else -> 0
+                    },
+                    onClick = {
+                        if (controller.tab != tab) DocHaptics.tick()
+                        controller.selectTab(tab)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabItem(
+    tab: Tab,
+    active: Boolean,
+    badge: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint by animateColorAsState(
+        if (active) DocColors.Ink else DocColors.Faint,
+        tween(DocMotion.MEDIUM, easing = DocMotion.EASE),
+        label = "tab-tint",
+    )
+    val label = if (badge > 0) "${tab.label}, $badge waiting" else tab.label
+    Column(
+        modifier = modifier
+            .semantics {
+                contentDescription = label
+                role = Role.Tab
+                selected = active
+            }
+            .clip(RoundedCornerShape(DocRadii.lg))
+            .background(if (active) DocColors.AccentSoft else Color.Transparent)
+            .pressable(label = label, onClick = onClick)
+            .padding(vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            DocIcon(kind = tab.icon, tint = tint, size = 21.dp)
+            if (badge > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (tab == Tab.CONFLICTS) DocColors.Danger else DocColors.Ink)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        if (badge > 9) "9+" else "$badge",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.OnInk,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            tab.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}

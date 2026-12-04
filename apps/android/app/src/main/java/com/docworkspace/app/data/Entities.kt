@@ -1,0 +1,107 @@
+package com.docworkspace.app.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "hosts")
+data class HostEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val baseUrl: String,
+    /** Lowercase hex SHA-256 of the host certificate, pinned at pairing time. */
+    val fingerprint: String,
+    val pairedAt: Long,
+)
+
+@Entity(tableName = "cache_entries")
+data class CacheEntry(
+    @PrimaryKey val fileId: String,
+    val hostId: String,
+    val rootId: String,
+    val relPath: String,
+    val name: String,
+    val size: Long,
+    val rev: Long,
+    val contentHash: String,
+    val localPath: String,
+    val cachedAt: Long,
+    val lastAccess: Long,
+    /** Pinned content is never evicted. */
+    val pinned: Boolean,
+    val pinReason: String?,
+    /** True only once the host has accepted local bytes for [rev]. */
+    val acknowledged: Boolean = false,
+    /** The PC no longer has this file; local bytes are kept but stale. */
+    val hostDeleted: Boolean = false,
+)
+
+@Entity(tableName = "drafts")
+data class DraftEntity(
+    @PrimaryKey val fileId: String,
+    /** Host revision this edit was written against. */
+    val baseRev: Long,
+    val content: String,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "outbox")
+data class OutboxEntity(
+    @PrimaryKey val opId: String,
+    val fileId: String,
+    val baseRev: Long,
+    /** Frozen payload captured when the op was queued. */
+    val content: String,
+    /** BLAKE3 hash reported by the host once applied, if known. */
+    val hostHash: String?,
+    val state: String,
+    val attempts: Int,
+    val lastError: String?,
+    val createdAt: Long,
+    /** When the last push was attempted, in wall-clock millis. 0 = never. */
+    val lastAttemptAt: Long = 0,
+    /** replace_content for edits, create_file / create_folder for new items. */
+    val kind: String = "replace_content",
+    /** Creation only: the approved share and the folder inside it. */
+    val rootId: String = "",
+    val dirPath: String = "",
+    val fileName: String = "",
+)
+
+/**
+ * One row per share the person asked to keep on this phone. It is the durable
+ * record of intent and progress: a process death never loses the request, and
+ * the next pass resumes from what is already verified on disk.
+ */
+@Entity(tableName = "mirrors")
+data class MirrorEntity(
+    @PrimaryKey val rootId: String,
+    val rootName: String,
+    /** Folder inside the share; empty means the whole share. */
+    val dirPath: String,
+    /** ONCE = download what is missing now; KEEP = new PC files arrive too. */
+    val mode: String,
+    /** RUNNING, PAUSED, DONE or CANCELLED. */
+    val state: String,
+    val total: Int,
+    val done: Int,
+    val skipped: Int,
+    val failed: Int,
+    val bytesTotal: Long,
+    val bytesDone: Long,
+    val message: String?,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "conflicts")
+data class ConflictEntity(
+    @PrimaryKey val id: String,
+    val fileId: String,
+    val name: String,
+    val localContent: String,
+    val localBaseRev: Long,
+    val hostRev: Long,
+    val hostHash: String?,
+    val reason: String,
+    val createdAt: Long,
+    val resolvedAt: Long?,
+)

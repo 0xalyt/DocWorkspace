@@ -1,0 +1,1512 @@
+package com.docworkspace.app.ui
+
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.docworkspace.app.core.Capabilities
+import com.docworkspace.app.core.DocState
+import com.docworkspace.app.core.EditorHistory
+import com.docworkspace.app.core.EditorTools
+import com.docworkspace.app.core.JsonIssue
+import com.docworkspace.app.core.JsonSpan
+import com.docworkspace.app.core.JsonTokenKind
+import com.docworkspace.app.core.TextEdit
+import com.docworkspace.app.core.Tone
+import com.docworkspace.app.data.Repository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Quiet time after the last keystroke before the durable draft is written. */
+private const val AUTOSAVE_DELAY_MS = 500L
+private const val LARGE_DOC_CHARS = 200_000
+private const val SAVEABLE_TEXT_CHARS = 200_000
+private const val HISTORY_LIMIT = 50
+private const val HISTORY_LIMIT_LARGE = 6
+
+/**
+ * A TextFieldValue saved only when it is small enough for Android's saved-state
+ * transaction. Large documents are recovered from the journal instead, so the
+ * editor cannot crash the activity with a multi-megabyte Bundle.
+ */
+private val EditorFieldSaver = mapSaver(
+    save = { value ->
+        mapOf(
+            "text" to if (value.text.length <= SAVEABLE_TEXT_CHARS) value.text else "",
+            "start" to value.selection.start,
+            "end" to value.selection.end,
+        )
+    },
+    restore = { values ->
+        val text = values["text"] as? String ?: ""
+        TextFieldValue(
+            text = text,
+            selection = TextRange(
+                (values["start"] as? Int ?: 0).coerceIn(0, text.length),
+                (values["end"] as? Int ?: 0).coerceIn(0, text.length),
+            ),
+        )
+    },
+)
+
+/** The saved baseline stays small; large documents re-establish it from disk. */
+private val BaselineSaver = mapSaver(
+    save = { text -> mapOf("text" to if (text.length <= SAVEABLE_TEXT_CHARS) text else "") },
+    restore = { values -> values["text"] as? String ?: "" },
+)
+
+private data class SaveVisual(val label: String, val tone: Tone)
+
+/**
+ * One document, opened as a workspace rather than a form. The text buffer owns
+ * selection and composition; the durable journal owns bytes; the sync state
+ * machine owns the claim about Windows. Those three facts are deliberately
+ * separate, so a background sync cannot rewrite what a person is typing.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EditorScreen(controller: AppController, target: EditTarget) {
+    val repo = controller.repo
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val capability = remember(target.fileId, target.capability) {
+        Capabilities.resolve(target.capability, target.name)
+    }
+    var field by rememberSaveable(target.fileId, stateSaver = EditorFieldSaver) {
+        mutableStateOf(TextFieldValue(""))
+    }
+    var baseline by rememberSaveable(target.fileId, stateSaver = BaselineSaver) {
+        mutableStateOf("")
+    }
+    var baseRev by remember(target.fileId) { mutableStateOf(0L) }
+    var state by remember(target.fileId) { mutableStateOf(DocState.REMOTE) }
+    var permissionEditable by remember(target.fileId) { mutableStateOf(target.editable) }
+    var loading by remember(target.fileId) { mutableStateOf(true) }
+    var missing by remember(target.fileId) { mutableStateOf(false) }
+    var busy by remember(target.fileId) { mutableStateOf(false) }
+    var saving by remember(target.fileId) { mutableStateOf(false) }
+    var savedAt by remember(target.fileId) { mutableStateOf<Long?>(null) }
+    var confirmRevert by remember { mutableStateOf(false) }
+    var findOpen by rememberSaveable(target.fileId) { mutableStateOf(false) }
+    var findQuery by rememberSaveable(target.fileId) { mutableStateOf("") }
+    var replaceQuery by rememberSaveable(target.fileId) { mutableStateOf("") }
+    var findIndex by rememberSaveable(target.fileId) { mutableStateOf(0) }
+    var matchCase by rememberSaveable(target.fileId) { mutableStateOf(false) }
+    var previewing by rememberSaveable(target.fileId) { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
+    var editorFocused by remember { mutableStateOf(false) }
+    var jsonIssue by remember(target.fileId) { mutableStateOf<JsonIssue?>(null) }
+    var jsonChecked by remember(target.fileId) { mutableStateOf(false) }
+    var jsonSpans by remember(target.fileId) { mutableStateOf(emptyList<JsonSpan>()) }
+    var formatting by remember(target.fileId) { mutableStateOf(false) }
+    var replaceNote by remember { mutableStateOf<String?>(null) }
+    var counts by remember { mutableStateOf(0 to 0) }
+    var cursorPosition by remember { mutableStateOf(1 to 1) }
+    var viewportHeight by remember { mutableStateOf(0) }
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    val history = remember(target.fileId) { EditorHistory(limit = HISTORY_LIMIT) }
+    val focusRequester = remember { FocusRequester() }
+    val scrollState = rememberScrollState()
+    val imeVisible = WindowInsets.isImeVisible
+    val canPreview = capability == "markdown"
+    val isJson = capability == "json"
+    val oversized = field.text.length.toLong() > Capabilities.MAX_EDITABLE_BYTES
+    val editable = permissionEditable && Capabilities.isText(capability) &&
+        !oversized && state != DocState.DELETED
+    val dirty = field.text != baseline
+
+    fun haptic(kind: HapticFeedbackType = HapticFeedbackType.TextHandleMove) {
+        haptics.performHapticFeedback(kind)
+    }
+
+    fun rememberSelection() {
+        controller.rememberEditorSelection(target.fileId, field.selection.start, field.selection.end)
+    }
+
+    /** Adopts disk/PC content without throwing away a usable caret. */
+    fun adopt(content: String, saved: Pair<Int, Int>?) {
+        val start = (saved?.first ?: field.selection.start).coerceIn(0, content.length)
+        val end = (saved?.second ?: field.selection.end).coerceIn(start, content.length)
+        field = TextFieldValue(content, TextRange(start, end))
+        baseline = content
+        rememberSelection()
+    }
+
+    suspend fun load(): Repository.DocSnapshot {
+        val snapshot = withContext(Dispatchers.IO) {
+            repo.openDocument(target.fileId, target.name, target.editable)
+        }
+        missing = snapshot.content == null
+        if (snapshot.content != null && (field.text.isEmpty() || field.text == baseline)) {
+            val saved = controller.editorSelection(target.fileId)
+            adopt(snapshot.content, saved)
+        }
+        baseRev = snapshot.baseRev
+        state = snapshot.state
+        permissionEditable = snapshot.editable
+        loading = false
+        return snapshot
+    }
+
+    suspend fun refreshState() {
+        state = withContext(Dispatchers.IO) { repo.stateFor(target.fileId) }
+    }
+
+    LaunchedEffect(target.fileId) {
+        val snapshot = load()
+        // Only a clean, draft-free document may take bytes from the PC. If a
+        // local draft exists, the person's text wins until they send or revert.
+        if (snapshot.content != null && !snapshot.hasDraft && field.text == baseline) {
+            val pulled = withContext(Dispatchers.IO) { repo.refreshDocument(target.fileId) }
+            if (pulled && field.text == baseline) load()
+        }
+    }
+
+    LaunchedEffect(controller.lastSyncedAt) {
+        if (controller.lastSyncedAt != null) refreshState()
+    }
+
+    // Local, debounced journal save. The snapshot is captured before the wait:
+    // if typing continued, the newest effect writes it; this effect never marks
+    // a newer buffer as saved than the bytes it actually wrote.
+    LaunchedEffect(field.text, loading, editable) {
+        if (loading || !editable) return@LaunchedEffect
+        if (field.text == baseline) return@LaunchedEffect
+        val pending = field.text
+        delay(AUTOSAVE_DELAY_MS)
+        if (field.text != pending) return@LaunchedEffect
+        saving = true
+        try {
+            withContext(Dispatchers.IO + NonCancellable) {
+                repo.saveDraft(target.fileId, baseRev, pending)
+            }
+            if (field.text == pending) {
+                baseline = pending
+                savedAt = System.currentTimeMillis()
+                state = withContext(Dispatchers.IO) { repo.stateFor(target.fileId) }
+            }
+        } finally {
+            saving = false
+        }
+    }
+
+    // Selection and counts are persisted without blocking typing. Counts and
+    // line/column are computed off the UI thread after a short idle period.
+    LaunchedEffect(field.selection, field.text) {
+        rememberSelection()
+        delay(200)
+        val text = field.text
+        val cursor = field.selection.end.coerceIn(0, text.length)
+        val computed = withContext(Dispatchers.Default) {
+            Triple(
+                EditorTools.wordCount(text),
+                EditorTools.characterCount(text),
+                EditorTools.lineColumn(text, cursor),
+            )
+        }
+        counts = computed.first to computed.second
+        cursorPosition = computed.third
+    }
+
+    // JSON validation never blocks editing: invalid is a normal intermediate
+    // state, and the user keeps typing while the message updates.
+    LaunchedEffect(field.text, isJson) {
+        if (!isJson) return@LaunchedEffect
+        jsonChecked = false
+        delay(300)
+        val issue = withContext(Dispatchers.Default) { EditorTools.validateJson(field.text) }
+        jsonIssue = issue
+        jsonChecked = true
+    }
+
+    LaunchedEffect(field.text, isJson) {
+        if (!isJson || field.text.length > LARGE_DOC_CHARS) {
+            jsonSpans = emptyList()
+            return@LaunchedEffect
+        }
+        delay(120)
+        jsonSpans = withContext(Dispatchers.Default) { EditorTools.jsonSpans(field.text) }
+    }
+
+    // Keep the caret in the visible part of the editor when the keyboard opens
+    // or when a newline/selection moves it below the fold.
+    LaunchedEffect(field.selection.end, textLayout, viewportHeight, imeVisible, editorFocused) {
+        if (!editable || previewing || !editorFocused) return@LaunchedEffect
+        val layout = textLayout ?: return@LaunchedEffect
+        if (viewportHeight <= 0) return@LaunchedEffect
+        val rect = runCatching {
+            layout.getCursorRect(field.selection.end.coerceIn(0, field.text.length))
+        }.getOrNull() ?: return@LaunchedEffect
+        val contentTop = scrollState.value
+        val contentBottom = contentTop + viewportHeight
+        val caretTop = rect.top + 22f
+        val caretBottom = rect.bottom + 22f
+        when {
+            caretBottom > contentBottom - 96 ->
+                scrollState.animateScrollTo(
+                    (caretBottom.toInt() - viewportHeight + 140).coerceAtLeast(0),
+                )
+
+            caretTop < contentTop + 24 ->
+                scrollState.animateScrollTo((caretTop.toInt() - 60).coerceAtLeast(0))
+        }
+    }
+
+    val currentText by rememberUpdatedState(field.text)
+    val currentBaseline by rememberUpdatedState(baseline)
+    val currentBaseRev by rememberUpdatedState(baseRev)
+    val currentEditable by rememberUpdatedState(editable)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, target.fileId) {
+        fun flush() {
+            if (currentEditable && currentText != currentBaseline) {
+                controller.persistDraftInBackground(target.fileId, currentBaseRev, currentText)
+            }
+            rememberSelection()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) flush()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            flush()
+        }
+    }
+
+    fun limitFor(text: String): Int =
+        if (text.length > LARGE_DOC_CHARS) HISTORY_LIMIT_LARGE else HISTORY_LIMIT
+
+    fun applyEdit(edit: TextEdit) {
+        if (!editable) return
+        history.resize(limitFor(field.text))
+        history.record(
+            text = field.text,
+            start = field.selection.start,
+            end = field.selection.end,
+            now = SystemClock.uptimeMillis(),
+        )
+        val start = edit.selectionStart.coerceIn(0, edit.text.length)
+        val end = edit.selectionEnd.coerceIn(start, edit.text.length)
+        field = TextFieldValue(edit.text, TextRange(start, end))
+        previewing = false
+    }
+
+    fun onFieldChange(next: TextFieldValue) {
+        if (next.text != field.text) {
+            history.resize(limitFor(field.text))
+            history.record(
+                text = field.text,
+                start = field.selection.start,
+                end = field.selection.end,
+                now = SystemClock.uptimeMillis(),
+            )
+        }
+        field = next
+    }
+
+    fun undo() {
+        val restored = history.undo(field.text, field.selection.start, field.selection.end) ?: return
+        val start = restored.selectionStart.coerceIn(0, restored.text.length)
+        val end = restored.selectionEnd.coerceIn(start, restored.text.length)
+        field = TextFieldValue(restored.text, TextRange(start, end))
+        previewing = false
+        haptic()
+    }
+
+    fun redo() {
+        val restored = history.redo(field.text, field.selection.start, field.selection.end) ?: return
+        val start = restored.selectionStart.coerceIn(0, restored.text.length)
+        val end = restored.selectionEnd.coerceIn(start, restored.text.length)
+        field = TextFieldValue(restored.text, TextRange(start, end))
+        previewing = false
+        haptic()
+    }
+
+    fun selectAll() {
+        field = field.copy(selection = TextRange(0, field.text.length))
+        previewing = false
+        runCatching { focusRequester.requestFocus() }
+        haptic()
+    }
+
+    fun saveDraftNow() {
+        if (busy || !editable) return
+        val snapshot = field.text
+        busy = true
+        scope.launch {
+            withContext(Dispatchers.IO) { repo.saveDraft(target.fileId, baseRev, snapshot) }
+            baseline = snapshot
+            savedAt = System.currentTimeMillis()
+            refreshState()
+            busy = false
+            haptic()
+        }
+    }
+
+    fun send() {
+        if (busy || !editable) return
+        val snapshot = field.text
+        busy = true
+        scope.launch {
+            val report = withContext(Dispatchers.IO) {
+                repo.saveDraftAndQueue(target.fileId, baseRev, snapshot)
+            }
+            baseline = snapshot
+            val cached = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+            if (cached != null) baseRev = cached.rev
+            // If typing continued while the operation was in flight, the newer
+            // text must be based on the revision Windows just committed.
+            if (field.text != snapshot) {
+                withContext(Dispatchers.IO) { repo.saveDraft(target.fileId, baseRev, field.text) }
+            }
+            refreshState()
+            busy = false
+            if (report.conflicts > 0) {
+                haptic(HapticFeedbackType.LongPress)
+                controller.setNotice(
+                    "Conflict needs your decision",
+                    report.message ?: "Both versions were kept. Choose which one to continue from.",
+                    Tone.WARNING,
+                )
+            } else if (report.failed > 0) {
+                haptic(HapticFeedbackType.LongPress)
+                controller.setNotice(
+                    "Sync needs attention",
+                    report.message ?: "The edit is still saved on this phone.",
+                    Tone.DANGER,
+                )
+            } else if (report.applied > 0) {
+                haptic()
+            }
+        }
+    }
+
+    fun revertDraft() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            withContext(Dispatchers.IO) { repo.discardDraft(target.fileId) }
+            withContext(Dispatchers.IO) { repo.refreshDocument(target.fileId) }
+            val snapshot = withContext(Dispatchers.IO) {
+                repo.openDocument(target.fileId, target.name, target.editable)
+            }
+            val text = snapshot.content ?: ""
+            field = TextFieldValue(text, TextRange(0, 0))
+            baseline = text
+            baseRev = snapshot.baseRev
+            state = snapshot.state
+            savedAt = null
+            history.reset()
+            findOpen = false
+            previewing = false
+            busy = false
+            haptic()
+            controller.setNotice(
+                "Draft discarded",
+                "The copy from this phone or your Windows PC is back. Nothing was removed from Windows.",
+                Tone.INFO,
+            )
+        }
+    }
+
+    fun closeEditor() {
+        if (editable && field.text != baseline) {
+            controller.persistDraftInBackground(target.fileId, baseRev, field.text)
+        }
+        rememberSelection()
+        controller.closeEditor()
+    }
+
+    fun closeFind() {
+        findOpen = false
+        findQuery = ""
+        replaceQuery = ""
+        findIndex = 0
+        focusManager.clearFocus()
+    }
+
+    fun toggleFind() {
+        if (findOpen) {
+            closeFind()
+            return
+        }
+        val selected = field.text.substring(field.selection.min, field.selection.max)
+        if (selected.isNotBlank() && !selected.contains('\n')) findQuery = selected
+        findOpen = true
+    }
+
+    fun applyMarkdown(edit: TextEdit) {
+        applyEdit(edit)
+        runCatching { focusRequester.requestFocus() }
+        haptic()
+    }
+
+    fun formatJson() {
+        if (!editable || formatting) return
+        formatting = true
+        scope.launch {
+            val result = withContext(Dispatchers.Default) { EditorTools.formatJson(field.text) }
+            formatting = false
+            val formatted = result.formatted
+            if (formatted == null) {
+                jsonIssue = result.issue
+                jsonChecked = true
+                haptic(HapticFeedbackType.LongPress)
+            } else {
+                applyEdit(TextEdit(formatted, 0, 0))
+                jsonIssue = null
+                jsonChecked = true
+                haptic()
+            }
+        }
+    }
+
+    BackHandler {
+        when {
+            findOpen -> closeFind()
+            previewing -> previewing = false
+            else -> closeEditor()
+        }
+    }
+
+    val matches = remember(field.text, findQuery, matchCase) {
+        EditorTools.findMatches(field.text, findQuery, matchCase)
+    }
+    val matchCursor = if (matches.isEmpty()) 0 else findIndex.coerceIn(0, matches.size - 1)
+
+    fun selectMatch(index: Int) {
+        if (matches.isEmpty()) return
+        val safe = ((index % matches.size) + matches.size) % matches.size
+        findIndex = safe
+        val match = matches[safe]
+        field = field.copy(selection = TextRange(match.first, match.last + 1))
+    }
+
+    // Opening find selects the first match, but subsequent edits do not yank the
+    // caret back to an old position.
+    LaunchedEffect(findOpen, findQuery, matchCase) {
+        if (!findOpen || findQuery.isEmpty() || matches.isEmpty()) return@LaunchedEffect
+        findIndex = 0
+        val first = matches.first()
+        field = field.copy(selection = TextRange(first.first, first.last + 1))
+    }
+
+    fun replaceCurrent() {
+        if (matches.isEmpty()) return
+        val match = matches[matchCursor]
+        val before = field.text
+        val edit = EditorTools.replace(before, match, replaceQuery)
+        applyEdit(edit)
+        replaceNote = "Replaced 1"
+        haptic()
+    }
+
+    fun replaceEveryMatch() {
+        if (findQuery.isEmpty()) return
+        val result = EditorTools.replaceAll(field.text, findQuery, replaceQuery, matchCase)
+        if (result.replacements == 0) {
+            replaceNote = "No matches"
+            return
+        }
+        applyEdit(TextEdit(result.text, result.selectionStart, result.selectionEnd))
+        findIndex = 0
+        replaceNote = "${result.replacements} replaced"
+        haptic()
+    }
+
+    LaunchedEffect(replaceNote) {
+        if (replaceNote == null) return@LaunchedEffect
+        delay(1_800)
+        replaceNote = null
+    }
+
+    LaunchedEffect(previewing) {
+        if (previewing) focusManager.clearFocus()
+    }
+
+    val saveVisual = saveVisual(editable, saving, dirty, state)
+    val hostName = controller.host?.name ?: "your Windows PC"
+    val folder = target.relPath.substringBeforeLast('/', "").trim('/')
+    val location = if (folder.isBlank()) "Shared on $hostName" else "$folder · $hostName"
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(DocColors.Background)
+            .safeDrawingPadding()
+            .imePadding()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val ctrl = event.isCtrlPressed || event.isMetaPressed
+                when {
+                    ctrl && event.key == Key.S -> {
+                        saveDraftNow()
+                        true
+                    }
+
+                    ctrl && event.key == Key.F -> {
+                        toggleFind()
+                        true
+                    }
+
+                    ctrl && event.key == Key.Z && editorFocused -> {
+                        if (event.isShiftPressed) redo() else undo()
+                        true
+                    }
+
+                    ctrl && event.key == Key.Y && editorFocused -> {
+                        redo()
+                        true
+                    }
+
+                    ctrl && event.key == Key.A && editorFocused -> {
+                        selectAll()
+                        true
+                    }
+
+                    event.key == Key.Escape && (findOpen || previewing) -> {
+                        if (findOpen) closeFind() else previewing = false
+                        true
+                    }
+
+                    else -> false
+                }
+            },
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconAction(
+                icon = DocIconKind.Back,
+                label = "Close editor",
+                onClick = { closeEditor() },
+            )
+            Column(Modifier.weight(1f).padding(start = 2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        target.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DocColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (dirty) {
+                        Spacer(Modifier.width(5.dp))
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(DocColors.Warning),
+                        )
+                    }
+                }
+                Text(
+                    location,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            EditorSaveBadge(saveVisual)
+            IconAction(
+                icon = DocIconKind.More,
+                label = "Document actions",
+                onClick = { showMore = true },
+            )
+            Box {
+                DropdownMenu(
+                    expanded = showMore,
+                    onDismissRequest = { showMore = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Save on this phone") },
+                        enabled = editable && (dirty || state != DocState.RECONCILED_WITH_HOST),
+                        onClick = {
+                            showMore = false
+                            saveDraftNow()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (busy) "Sending…" else "Send to Windows") },
+                        enabled = editable && !busy && state != DocState.CONFLICT,
+                        onClick = {
+                            showMore = false
+                            send()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Select all") },
+                        enabled = field.text.isNotEmpty(),
+                        onClick = {
+                            showMore = false
+                            selectAll()
+                        },
+                    )
+                    if (canPreview) {
+                        DropdownMenuItem(
+                            text = { Text("Insert heading") },
+                            enabled = editable && !previewing,
+                            onClick = {
+                                showMore = false
+                                applyMarkdown(EditorTools.toggleHeading(field.text, field.selection.min, field.selection.max))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Bullet list") },
+                            enabled = editable && !previewing,
+                            onClick = {
+                                showMore = false
+                                applyMarkdown(
+                                    EditorTools.toggleLinePrefix(
+                                        field.text,
+                                        field.selection.min,
+                                        field.selection.max,
+                                        "- ",
+                                    ),
+                                )
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Code block") },
+                            enabled = editable && !previewing,
+                            onClick = {
+                                showMore = false
+                                applyMarkdown(
+                                    EditorTools.insertCodeBlock(
+                                        field.text,
+                                        field.selection.min,
+                                        field.selection.max,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    if (isJson) {
+                        DropdownMenuItem(
+                            text = { Text(if (formatting) "Formatting…" else "Format JSON") },
+                            enabled = editable && !formatting,
+                            onClick = {
+                                showMore = false
+                                formatJson()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Revert to the Windows copy") },
+                        enabled = editable && !busy,
+                        onClick = {
+                            showMore = false
+                            confirmRevert = true
+                        },
+                    )
+                }
+            }
+        }
+        DividerLine()
+
+        if (loading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = DocColors.Accent)
+            }
+            return@Column
+        }
+
+        if (missing) {
+            Box(Modifier.padding(16.dp)) {
+                Banner(
+                    title = "Not on this phone",
+                    body = "This document has no local copy yet. Download it from Files while your Windows PC is reachable.",
+                    tone = Tone.WARNING,
+                    actionLabel = "Back to Files",
+                    onAction = { controller.closeEditor() },
+                )
+            }
+            return@Column
+        }
+
+        if (state == DocState.DELETED) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Banner(
+                    title = "Removed on the PC",
+                    body = "Windows no longer has this file. Your local copy is kept until you delete it, and it is not treated as current.",
+                    tone = Tone.WARNING,
+                )
+            }
+        }
+
+        if (state == DocState.CONFLICT) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Banner(
+                    title = "Another version is waiting",
+                    body = "Your draft is safe here. Decide which version continues before sending again.",
+                    tone = Tone.WARNING,
+                    actionLabel = "Review conflict",
+                    onAction = {
+                        if (editable && field.text != baseline) {
+                            controller.persistDraftInBackground(target.fileId, baseRev, field.text)
+                        }
+                        controller.selectTab(Tab.CONFLICTS)
+                    },
+                )
+            }
+        }
+
+        if (oversized) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Banner(
+                    title = "Too large to edit here",
+                    body = "The editor shows this read-only so typing stays responsive. Open it on Windows to change it.",
+                    tone = Tone.INFO,
+                )
+            }
+        } else if (!permissionEditable) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Banner(
+                    title = "Read only",
+                    body = "Windows approved this resource for viewing. Edits cannot be sent from this phone.",
+                    tone = Tone.INFO,
+                )
+            }
+        } else if (!Capabilities.isText(capability)) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Banner(
+                    title = "Not a text document",
+                    body = "This format opens in another app. The verified copy on this phone stays available from Files.",
+                    tone = Tone.INFO,
+                )
+            }
+        }
+
+        if (isJson && editable && !previewing) {
+            JsonStatusLine(
+                issue = jsonIssue,
+                checked = jsonChecked,
+                empty = field.text.isBlank(),
+            )
+        }
+
+        if (Capabilities.isText(capability) || canPreview) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconAction(
+                    icon = DocIconKind.Undo,
+                    label = "Undo",
+                    enabled = editable && history.canUndo && !busy,
+                    onClick = { undo() },
+                )
+                IconAction(
+                    icon = DocIconKind.Redo,
+                    label = "Redo",
+                    enabled = editable && history.canRedo && !busy,
+                    onClick = { redo() },
+                )
+                IconAction(
+                    icon = DocIconKind.Search,
+                    label = if (findOpen) "Close find and replace" else "Find and replace",
+                    enabled = !previewing,
+                    tint = if (findOpen) DocColors.Accent else null,
+                    onClick = { toggleFind() },
+                )
+                if (canPreview) {
+                    Spacer(Modifier.width(2.dp))
+                    MarkdownModeToggle(previewing) {
+                        previewing = it
+                        haptic()
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (savedAt != null && !dirty && editable) {
+                    Text(
+                        clock(savedAt!!),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Faint,
+                    )
+                }
+            }
+        }
+
+        if (findOpen) {
+            FindReplacePanel(
+                query = findQuery,
+                onQuery = {
+                    findQuery = it
+                    findIndex = 0
+                },
+                replacement = replaceQuery,
+                onReplacement = { replaceQuery = it },
+                matchCase = matchCase,
+                onMatchCase = {
+                    matchCase = it
+                    findIndex = 0
+                },
+                count = matches.size,
+                index = matchCursor,
+                note = replaceNote,
+                onPrevious = { selectMatch(matchCursor - 1) },
+                onNext = { selectMatch(matchCursor + 1) },
+                onReplace = { replaceCurrent() },
+                onReplaceAll = { replaceEveryMatch() },
+                canReplace = editable,
+                onClose = { closeFind() },
+            )
+        }
+
+        if (canPreview && editable && !previewing) {
+            MarkdownTools(
+                onHeading = {
+                    applyMarkdown(EditorTools.toggleHeading(field.text, field.selection.min, field.selection.max))
+                },
+                onList = {
+                    applyMarkdown(
+                        EditorTools.toggleLinePrefix(
+                            field.text,
+                            field.selection.min,
+                            field.selection.max,
+                            "- ",
+                        ),
+                    )
+                },
+                onLink = {
+                    applyMarkdown(
+                        EditorTools.insertLink(field.text, field.selection.min, field.selection.max),
+                    )
+                },
+                onCode = {
+                    applyMarkdown(
+                        EditorTools.insertCodeBlock(field.text, field.selection.min, field.selection.max),
+                    )
+                },
+            )
+        }
+
+        if (canPreview && !previewing && !field.selection.collapsed && editable) {
+            SelectionTools(
+                onBold = {
+                    applyMarkdown(
+                        EditorTools.toggleInline(field.text, field.selection.min, field.selection.max, "**"),
+                    )
+                },
+                onItalic = {
+                    applyMarkdown(
+                        EditorTools.toggleInline(field.text, field.selection.min, field.selection.max, "*"),
+                    )
+                },
+                onCode = {
+                    applyMarkdown(
+                        EditorTools.toggleInline(field.text, field.selection.min, field.selection.max, "`"),
+                    )
+                },
+                onLink = {
+                    applyMarkdown(
+                        EditorTools.insertLink(field.text, field.selection.min, field.selection.max),
+                    )
+                },
+            )
+        }
+
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .onSizeChanged { viewportHeight = it.height },
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(Modifier.widthIn(max = 920.dp).fillMaxWidth()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 320.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(DocColors.Elevated)
+                            .padding(14.dp),
+                    ) {
+                        when {
+                            previewing -> MarkdownView(field.text)
+                            editable -> BasicTextField(
+                                value = field,
+                                onValueChange = { onFieldChange(it) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { editorFocused = it.isFocused },
+                                textStyle = textStyle(capability),
+                                cursorBrush = SolidColor(DocColors.Accent),
+                                keyboardOptions = keyboardOptions(capability),
+                                visualTransformation = if (isJson && jsonSpans.isNotEmpty()) {
+                                    JsonHighlightTransformation(
+                                        spans = jsonSpans,
+                                        colors = jsonColors(),
+                                        fallback = DocColors.Foreground,
+                                    )
+                                } else {
+                                    VisualTransformation.None
+                                },
+                                onTextLayout = { textLayout = it },
+                                decorationBox = { inner ->
+                                    Box {
+                                        if (field.text.isEmpty()) {
+                                            Text(
+                                                if (isJson) "{\n  \n}" else "Start writing…",
+                                                style = textStyle(capability).copy(color = DocColors.Faint),
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                            )
+
+                            else -> SelectionContainer {
+                                Text(field.text.ifEmpty { "This document is empty." }, style = textStyle(capability))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+
+        DividerLine()
+        SaveStatusFooter(
+            visual = saveVisual,
+            dirty = dirty,
+            savedAt = savedAt,
+            words = counts.first,
+            characters = counts.second,
+            line = cursorPosition.first,
+            column = cursorPosition.second,
+            compact = imeVisible,
+        )
+
+        if (editable && !imeVisible) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                QuietButton(
+                    "Save on this phone",
+                    enabled = dirty && !busy && !saving,
+                    onClick = { saveDraftNow() },
+                )
+                Spacer(Modifier.weight(1f))
+                PrimaryButton(
+                    text = when {
+                        busy -> "Sending…"
+                        state == DocState.CONFLICT -> "Review conflict"
+                        else -> "Send to Windows"
+                    },
+                    enabled = !busy && (state == DocState.CONFLICT || dirty || state != DocState.RECONCILED_WITH_HOST),
+                    onClick = {
+                        if (state == DocState.CONFLICT) {
+                            if (field.text != baseline) {
+                                controller.persistDraftInBackground(target.fileId, baseRev, field.text)
+                            }
+                            controller.selectTab(Tab.CONFLICTS)
+                        } else {
+                            send()
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    if (confirmRevert) {
+        ConfirmDialog(
+            title = "Discard this draft?",
+            body = "Your unsent edits to ${target.name} will be removed from this phone. The copy on Windows is not changed.",
+            confirmLabel = "Discard draft",
+            destructive = true,
+            onConfirm = { revertDraft() },
+            onDismiss = { confirmRevert = false },
+        )
+    }
+}
+
+private fun saveVisual(editable: Boolean, saving: Boolean, dirty: Boolean, state: DocState): SaveVisual {
+    if (!editable) return SaveVisual("Read only", Tone.MUTED)
+    if (saving) return SaveVisual("Saving here…", Tone.INFO)
+    if (dirty) return SaveVisual("Unsaved changes", Tone.WARNING)
+    return when (state) {
+        DocState.CONFLICT -> SaveVisual("Needs decision", Tone.DANGER)
+        DocState.ATTENTION_REQUIRED, DocState.RECOVERY_REQUIRED, DocState.ERROR ->
+            SaveVisual("Needs attention", Tone.DANGER)
+
+        DocState.SYNCING -> SaveVisual("Sending…", Tone.INFO)
+        DocState.WAITING_TO_SYNC, DocState.PAUSED -> SaveVisual("Waiting for Windows", Tone.WARNING)
+        DocState.UNKNOWN_OUTCOME -> SaveVisual("Confirming…", Tone.WARNING)
+        DocState.HOST_COMMITTED_PENDING_RECONCILE -> SaveVisual("Windows saved it · confirming", Tone.INFO)
+        DocState.RECONCILED_WITH_HOST -> SaveVisual("Saved to Windows", Tone.SUCCESS)
+        DocState.SAVED_LOCALLY -> SaveVisual("Saved on this phone", Tone.WARNING)
+        DocState.OFFLINE_PREPARED -> SaveVisual("Ready offline", Tone.MUTED)
+        DocState.REMOTE, DocState.CACHED -> SaveVisual("No unsaved edits", Tone.MUTED)
+        else -> SaveVisual("No unsaved edits", Tone.MUTED)
+    }
+}
+
+@Composable
+private fun EditorSaveBadge(visual: SaveVisual) {
+    val palette = DocColors.palette()
+    val fg = when (visual.tone) {
+        Tone.SUCCESS -> palette.success
+        Tone.WARNING -> palette.warning
+        Tone.DANGER -> palette.danger
+        Tone.INFO -> palette.info
+        Tone.MUTED -> palette.muted
+    }
+    val bg = when (visual.tone) {
+        Tone.SUCCESS -> palette.successSoft
+        Tone.WARNING -> palette.warningSoft
+        Tone.DANGER -> palette.dangerSoft
+        Tone.INFO -> palette.infoSoft
+        Tone.MUTED -> palette.subtle
+    }
+    Row(
+        Modifier
+            .widthIn(max = 160.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.size(5.dp).clip(RoundedCornerShape(999.dp)).background(fg))
+        Text(
+            visual.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SaveStatusFooter(
+    visual: SaveVisual,
+    dirty: Boolean,
+    savedAt: Long?,
+    words: Int,
+    characters: Int,
+    line: Int,
+    column: Int,
+    compact: Boolean,
+) {
+    val palette = DocColors.palette()
+    val fg = when (visual.tone) {
+        Tone.SUCCESS -> palette.success
+        Tone.WARNING -> palette.warning
+        Tone.DANGER -> palette.danger
+        Tone.INFO -> palette.info
+        Tone.MUTED -> palette.faint
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            when {
+                dirty -> "Unsaved changes — saving here automatically"
+                savedAt != null -> "${visual.label} · ${clock(savedAt)}"
+                else -> visual.label
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (!compact) {
+            Text(
+                "$words words · ${String.format(Locale.getDefault(), "%,d", characters)} chars",
+                style = MaterialTheme.typography.labelSmall,
+                color = DocColors.Faint,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Ln $line, Col $column",
+                style = MaterialTheme.typography.labelSmall,
+                color = DocColors.Faint,
+            )
+        }
+    }
+}
+
+@Composable
+private fun JsonStatusLine(issue: JsonIssue?, checked: Boolean, empty: Boolean) {
+    val palette = DocColors.palette()
+    val color = when {
+        empty -> DocColors.Faint
+        !checked -> DocColors.Faint
+        issue == null -> palette.success
+        else -> palette.warning
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            when {
+                empty -> "JSON · empty document"
+                !checked -> "Checking JSON…"
+                issue == null -> "Valid JSON"
+                else -> "JSON · ${issue.label}"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun FindReplacePanel(
+    query: String,
+    onQuery: (String) -> Unit,
+    replacement: String,
+    onReplacement: (String) -> Unit,
+    matchCase: Boolean,
+    onMatchCase: (Boolean) -> Unit,
+    count: Int,
+    index: Int,
+    note: String?,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onReplace: () -> Unit,
+    onReplaceAll: () -> Unit,
+    canReplace: Boolean,
+    onClose: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(DocColors.Subtle)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            EditorSearchField(
+                value = query,
+                onValueChange = onQuery,
+                placeholder = "Find in document",
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                when {
+                    query.isEmpty() -> ""
+                    count == 0 -> "No matches"
+                    else -> "${index + 1}/$count"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (query.isNotEmpty() && count == 0) DocColors.Danger else DocColors.Faint,
+                maxLines = 1,
+            )
+            Text(
+                "Aa",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (matchCase) DocColors.Accent else DocColors.Faint,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .pressable(label = "Match case", onClick = { onMatchCase(!matchCase) })
+                    .padding(horizontal = 7.dp, vertical = 8.dp),
+            )
+            IconAction(DocIconKind.Back, "Previous match", enabled = count > 0, onClick = onPrevious)
+            IconAction(DocIconKind.Chevron, "Next match", enabled = count > 0, onClick = onNext)
+            IconAction(DocIconKind.Close, "Close find", onClick = onClose)
+        }
+        if (canReplace) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                EditorSearchField(
+                    value = replacement,
+                    onValueChange = onReplacement,
+                    placeholder = "Replace with",
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    note ?: "Replace",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (note != null) DocColors.Success else DocColors.Accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .pressable(label = "Replace current match", enabled = query.isNotEmpty(), onClick = onReplace)
+                        .padding(horizontal = 7.dp, vertical = 8.dp),
+                )
+                Text(
+                    "All",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DocColors.Accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .pressable(label = "Replace all matches", enabled = query.isNotEmpty(), onClick = onReplaceAll)
+                        .padding(horizontal = 7.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(DocColors.Elevated)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(
+                    placeholder,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = DocColors.Foreground),
+                cursorBrush = SolidColor(DocColors.Accent),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrect = false,
+                    keyboardType = KeyboardType.Text,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTools(
+    onHeading: () -> Unit,
+    onList: () -> Unit,
+    onLink: () -> Unit,
+    onCode: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Chip("H1", false, onClick = onHeading)
+        Chip("List", false, onClick = onList)
+        Chip("Link", false, onClick = onLink)
+        Chip("Code block", false, onClick = onCode)
+    }
+}
+
+@Composable
+private fun SelectionTools(
+    onBold: () -> Unit,
+    onItalic: () -> Unit,
+    onCode: () -> Unit,
+    onLink: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .background(DocColors.AccentSoft)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Selection",
+            style = MaterialTheme.typography.labelSmall,
+            color = DocColors.Muted,
+        )
+        Chip("Bold", false, onClick = onBold)
+        Chip("Italic", false, onClick = onItalic)
+        Chip("Code", false, onClick = onCode)
+        Chip("Link", false, onClick = onLink)
+    }
+}
+
+@Composable
+private fun textStyle(capability: String): TextStyle = when (capability) {
+    "json", "xml" -> TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontSize = 13.5.sp,
+        lineHeight = 20.sp,
+        color = DocColors.Foreground,
+    )
+
+    "markdown" -> TextStyle(
+        fontFamily = FontFamily.Serif,
+        fontSize = 17.sp,
+        lineHeight = 26.sp,
+        color = DocColors.Foreground,
+    )
+
+    else -> TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        color = DocColors.Foreground,
+    )
+}
+
+private fun keyboardOptions(capability: String): KeyboardOptions = KeyboardOptions(
+    capitalization = if (capability == "json" || capability == "xml") {
+        KeyboardCapitalization.None
+    } else {
+        KeyboardCapitalization.Sentences
+    },
+    autoCorrect = capability != "json" && capability != "xml",
+    keyboardType = KeyboardType.Text,
+)
+
+@Composable
+private fun jsonColors(): Map<JsonTokenKind, Color> = mapOf(
+    JsonTokenKind.Key to DocColors.Accent,
+    JsonTokenKind.String to DocColors.Success,
+    JsonTokenKind.Number to DocColors.Warning,
+    JsonTokenKind.Keyword to DocColors.Accent,
+    JsonTokenKind.Punctuation to DocColors.Muted,
+    JsonTokenKind.Invalid to DocColors.Danger,
+)
+
+private class JsonHighlightTransformation(
+    private val spans: List<JsonSpan>,
+    private val colors: Map<JsonTokenKind, Color>,
+    private val fallback: Color,
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val builder = AnnotatedString.Builder(text)
+        spans.forEach { span ->
+            val start = span.start.coerceIn(0, text.length)
+            val end = span.end.coerceIn(start, text.length)
+            if (start < end) {
+                builder.addStyle(SpanStyle(color = colors[span.kind] ?: fallback), start, end)
+            }
+        }
+        return TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
+    }
+}
+
+private fun clock(at: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))

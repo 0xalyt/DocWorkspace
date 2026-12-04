@@ -1,0 +1,113 @@
+package com.docworkspace.app.data
+
+import android.content.Context
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * All local bytes live under one directory with a fixed layout, so storage
+ * accounting and eviction are simple and cannot touch anything unexpected.
+ */
+class FileStore(context: Context) {
+
+    val root: File = File(context.applicationContext.filesDir, "docworkspace")
+    val cacheDir: File = File(root, "cache")
+    val offlineDir: File = File(root, "offline")
+    val journalDir: File = File(root, "journal")
+    val copiesDir: File = File(root, "local-copies")
+
+    init {
+        listOf(root, cacheDir, offlineDir, journalDir, copiesDir).forEach { it.mkdirs() }
+    }
+
+    fun fileName(fileId: String, displayName: String): String =
+        "${fileId.take(36)}-${sanitize(displayName)}"
+
+    fun fileFor(entry: CacheEntry): File = File(entry.localPath)
+
+    fun displayNameFor(fileId: String, name: String): String = fileName(fileId, name)
+
+    fun cacheFile(fileId: String, name: String): File = File(cacheDir, fileName(fileId, name))
+
+    fun offlineFile(fileId: String, name: String): File = File(offlineDir, fileName(fileId, name))
+
+    fun journalFile(fileId: String): File = File(journalDir, "$fileId.md")
+
+    fun copyFile(name: String): File = File(copiesDir, sanitize(name))
+
+    /** Temporary sibling of a target file, so promotion is a same-disk rename. */
+    fun tempFor(target: File): File = File(target.parentFile, ".${target.name}.part")
+
+    /**
+     * Promotes a fully verified temporary download into place. Same-directory
+     * rename first, with a copy fallback for filesystems without atomic moves.
+     */
+    fun promote(temp: File, target: File) {
+        target.parentFile?.mkdirs()
+        try {
+            java.nio.file.Files.move(
+                temp.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            )
+            return
+        } catch (_: Exception) {
+            // fall through to the portable path
+        }
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+    }
+
+    /** Durable write: fsync before returning, so a crash cannot lose the draft. */
+    fun writeSynced(target: File, bytes: ByteArray) {
+        target.parentFile?.mkdirs()
+        FileOutputStream(target).use { out ->
+            out.write(bytes)
+            out.flush()
+            out.fd.sync()
+        }
+    }
+
+    fun writeSynced(target: File, text: String) = writeSynced(target, text.toByteArray(Charsets.UTF_8))
+
+    fun readText(target: File): String? =
+        if (target.isFile) String(target.readBytes(), Charsets.UTF_8) else null
+
+    fun sizeOf(dir: File): Long {
+        if (!dir.exists()) return 0
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    fun freeBytes(): Long = root.usableSpace
+
+    fun usedBytes(): Long = sizeOf(cacheDir) + sizeOf(offlineDir) + sizeOf(copiesDir) + sizeOf(journalDir)
+
+    fun delete(target: File) {
+        target.delete()
+    }
+
+    /** Unpair removes every document copy, including "keep both" copies. */
+    fun clearAll() {
+        root.deleteRecursively()
+        listOf(root, cacheDir, offlineDir, journalDir, copiesDir).forEach { it.mkdirs() }
+    }
+
+    fun localCopies(): List<File> =
+        copiesDir.listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    fun existingNames(): Set<String> =
+        copiesDir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
+
+    private fun sanitize(name: String): String {
+        val cleaned = name.map { ch ->
+            when {
+                ch.isLetterOrDigit() || ch in "._- ()[]" -> ch
+                else -> '_'
+            }
+        }.joinToString("")
+        return cleaned.ifBlank { "document" }.take(120)
+    }
+}

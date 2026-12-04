@@ -1,0 +1,1448 @@
+//! Exercises the HTTP API exactly as the Android client does: real files on
+//! disk, real SQLite, real auth, real conflict preservation. TLS itself is
+//! checked against the running app; here we drive the router directly.
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use base64::Engine as _;
+use serde_json::json;
+use tower::ServiceExt;
+
+use crate::{db, index, ops, recovery, server, util};
+
+fn test_data_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("dw-test-{name}-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn request(
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<serde_json::Value>,
+) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    match body {
+        Some(value) => builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(value.to_string()))
+            .unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    }
+}
+
+async fn send(router: &axum::Router, request: Request<Body>) -> (StatusCode, serde_json::Value) {
+    let response = router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024 * 8)
+        .await
+        .unwrap();
+    let value = serde_json::from_slice(&bytes).unwrap_or(json!({}));
+    (status, value)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn host_protocol_end_to_end() {
+    // Isolated data dir: no user state is touched.
+    let data_dir = test_data_dir("e2e");
+    std::env::set_var("DOCWORKSPACE_DATA_DIR", &data_dir);
+
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(root_dir.join("notes")).unwrap();
+    std::fs::write(root_dir.join("notes/todo.md"), b"# hello\n").unwrap();
+
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+    let summary = index::scan_roots().unwrap();
+    assert_eq!(summary.files, 1);
+
+    let entries = index::list_dir(&root.root_id, "notes").unwrap();
+    let file = entries
+        .iter()
+        .find(|e| e.name == "todo.md")
+        .unwrap()
+        .clone();
+    let file_id = file.file_id.clone().expect("indexed file id");
+
+    // Pairing session, as created by the Windows UI.
+    let code = "424242";
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO pairing_sessions (id, code, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                uuid::Uuid::now_v7().to_string(),
+                code,
+                db::now_ms() + 60_000,
+                db::now_ms()
+            ],
+        )
+        .unwrap();
+
+    let router = server::router(server::AppState { port: 47821 });
+
+    // Health is unauthenticated and advertises the protocol version.
+    let (status, body) = send(&router, request("GET", "/v1/health", None, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["proto_version"], server::PROTO_VERSION);
+
+    // Unauthenticated data access is refused.
+    let (status, _) = send(&router, request("GET", "/v1/roots", None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A wrong code is refused.
+    let (status, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({ "code": "000000", "device_name": "Pixel" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "PAIRING_CODE_INVALID");
+
+    // Correct code issues a device token exactly once.
+    let (status, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({
+                "code": code,
+                "device_id": "device-1",
+                "device_name": "Pixel",
+                "proto_version": "1.0.0"
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = body["token"].as_str().unwrap().to_string();
+
+    let replay = send(
+        &router,
+        request(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({ "code": code, "device_name": "Pixel" })),
+        ),
+    )
+    .await;
+    assert_eq!(replay.0, StatusCode::BAD_REQUEST, "code must be single use");
+
+    // Roots use the documented object envelope — never a bare array — and are
+    // visible by name only, never by absolute path.
+    let (status, body) = send(&router, request("GET", "/v1/roots", Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.is_object(), "/v1/roots must answer with a JSON object");
+    let roots = body["roots"]
+        .as_array()
+        .expect("/v1/roots must answer with { roots: [...] }");
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0]["name"], root.name);
+    assert_eq!(roots[0]["kind"], "folder");
+    assert!(roots[0].get("path").is_none());
+    // Access state travels to the phone, but absolute paths never do.
+    assert_eq!(roots[0]["access_mode"], "EDIT");
+    assert_eq!(roots[0]["paused"], false);
+    assert_eq!(roots[0]["missing"], false);
+    assert_eq!(roots[0]["recursive"], true);
+
+    let (status, body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}&dir=notes", root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["entries"][0]["file_id"], file_id);
+
+    // Traversal is rejected.
+    let (status, _) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}&dir=../../", root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Content fetch returns the exact bytes plus its revision.
+    let response = router
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/file/{file_id}/content"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-file-rev"], "1");
+    let bytes = axum::body::to_bytes(response.into_body(), 1_000_000)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"# hello\n");
+
+    // A push based on the current revision commits durably.
+    let new_content = b"# hello\n\nedited on phone\n";
+    let new_hash = util::blake3_hex(new_content);
+    let op_body = json!({
+        "op_id": "op-1",
+        "file_id": file_id,
+        "base_rev": 1,
+        "kind": "replace_content",
+        "content_b64": base64::engine::general_purpose::STANDARD.encode(new_content),
+        "content_hash": new_hash,
+    });
+    let (status, body) = send(
+        &router,
+        request("POST", "/v1/ops", Some(&token), Some(op_body.clone())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "APPLIED");
+    assert_eq!(body["new_rev"], 2);
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/todo.md")).unwrap(),
+        new_content
+    );
+
+    // Retrying the same op id must not bump the revision again.
+    let (_, body) = send(
+        &router,
+        request("POST", "/v1/ops", Some(&token), Some(op_body)),
+    )
+    .await;
+    assert_eq!(body["status"], "APPLIED");
+    assert_eq!(body["new_rev"], 2);
+
+    // The lost-ack path: OpQuery reports the committed result.
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({ "op_id": "op-1" })),
+        ),
+    )
+    .await;
+    assert_eq!(body["result"], "APPLIED");
+    // The phone's OpResult parses `status`; both keys must agree.
+    assert_eq!(body["status"], "APPLIED");
+    assert_eq!(body["new_rev"], 2);
+
+    // ---- Device scoping: a second paired phone is not a second owner ----
+    let code2 = "535353";
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO pairing_sessions (id, code, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                uuid::Uuid::now_v7().to_string(),
+                code2,
+                db::now_ms() + 60_000,
+                db::now_ms()
+            ],
+        )
+        .unwrap();
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({
+                "code": code2,
+                "device_id": "device-2",
+                "device_name": "Tablet",
+                "proto_version": "1.0.0"
+            })),
+        ),
+    )
+    .await;
+    let token2 = body["token"].as_str().unwrap().to_string();
+
+    // An op id is not a capability. Device 2 must not see device 1's result.
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token2),
+            Some(json!({ "op_id": "op-1" })),
+        ),
+    )
+    .await;
+    assert_eq!(body["status"], "NOT_FOUND");
+
+    // Nor may it reuse that op id to read the committed result through the
+    // apply endpoint's idempotency branch.
+    let (_, hijack) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token2),
+            Some(json!({
+                "op_id": "op-1",
+                "file_id": file_id.clone(),
+                "base_rev": 2,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(b"hijack\n"),
+                "content_hash": util::blake3_hex(b"hijack\n"),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(hijack["status"], "REJECTED");
+    assert_eq!(hijack["error"], "OP_ID_REUSED");
+
+    // A resource denied to this device disappears from roots and is refused by
+    // tree; it is not merely hidden in the phone UI.
+    index::set_device_access(&root.root_id, "device-2", false).unwrap();
+    let (_, body) = send(&router, request("GET", "/v1/roots", Some(&token2), None)).await;
+    assert_eq!(body["roots"].as_array().unwrap().len(), 0);
+    let (denied, _) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}&dir=notes", root.root_id),
+            Some(&token2),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(denied, StatusCode::FORBIDDEN);
+    index::set_device_access(&root.root_id, "device-2", true).unwrap();
+
+    // ---- Crash boundaries: a provable commit must never look unapplied ----
+    //
+    // These cover the windows the design calls out explicitly. The failure they
+    // guard against is not corruption but a lie: the host really wrote the file
+    // and then answered "not applied", which makes the phone re-send the edit
+    // and manufacture a conflict.
+    std::fs::write(root_dir.join("notes/crash.txt"), b"crash base\n").unwrap();
+    index::scan_roots().unwrap();
+    let crash = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "crash.txt")
+        .expect("crash fixture is indexed");
+    let crash_id = crash.file_id.clone().expect("fixture file id");
+    let crash_rev = crash.rev;
+
+    // 1. Replace landed and the revision moved, but `ops` never reached
+    //    COMMITTED (crash after the revision update, before the ledger write).
+    let crash_a = b"crash: after replace and rev bump\n";
+    let crash_a_hash = util::blake3_hex(crash_a);
+    std::fs::write(root_dir.join("notes/crash.txt"), crash_a).unwrap();
+    db::db()
+        .conn()
+        .execute(
+            "UPDATE files SET rev = ?1, size = ?2, content_hash = ?3, updated_at = ?4 WHERE id = ?5",
+            rusqlite::params![
+                crash_rev + 1,
+                crash_a.len() as i64,
+                crash_a_hash,
+                db::now_ms(),
+                crash_id
+            ],
+        )
+        .unwrap();
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO ops (op_id, device_id, file_id, base_rev, state, intent_hash, created_at, updated_at)
+             VALUES ('op-crash-a', 'device-1', ?1, ?2, 'APPLYING', ?3, ?4, ?4)",
+            rusqlite::params![crash_id, crash_rev, crash_a_hash, db::now_ms()],
+        )
+        .unwrap();
+    let report = recovery::run_startup_recovery();
+    assert!(
+        report.completed >= 1,
+        "a file holding the intent at the next revision must be completed, notes: {:?}",
+        report.notes
+    );
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({ "op_id": "op-crash-a" })),
+        ),
+    )
+    .await;
+    assert_eq!(
+        body["status"], "APPLIED",
+        "a lost acknowledgement after a real commit must answer APPLIED, got {body}"
+    );
+    assert_eq!(body["new_rev"], crash_rev + 1);
+
+    // 2. Replace landed but the revision row was never updated.
+    let crash_b = b"crash: replace before rev bump\n";
+    let crash_b_hash = util::blake3_hex(crash_b);
+    std::fs::write(root_dir.join("notes/crash.txt"), crash_b).unwrap();
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO ops (op_id, device_id, file_id, base_rev, state, intent_hash, created_at, updated_at)
+             VALUES ('op-crash-b', 'device-1', ?1, ?2, 'APPLYING', ?3, ?4, ?4)",
+            rusqlite::params![crash_id, crash_rev + 1, crash_b_hash, db::now_ms()],
+        )
+        .unwrap();
+    let report = recovery::run_startup_recovery();
+    assert!(report.completed >= 1, "notes: {:?}", report.notes);
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({ "op_id": "op-crash-b" })),
+        ),
+    )
+    .await;
+    assert_eq!(body["status"], "APPLIED", "got {body}");
+    assert_eq!(body["new_rev"], crash_rev + 2);
+
+    // 3. A retry of the same op id after such a crash must read APPLIED from
+    //    disk instead of claiming IN_PROGRESS forever.
+    let crash_d = b"crash: retried after commit\n";
+    let crash_d_hash = util::blake3_hex(crash_d);
+    std::fs::write(root_dir.join("notes/crash.txt"), crash_d).unwrap();
+    db::db()
+        .conn()
+        .execute(
+            "UPDATE files SET rev = ?1, size = ?2, content_hash = ?3, updated_at = ?4 WHERE id = ?5",
+            rusqlite::params![
+                crash_rev + 3,
+                crash_d.len() as i64,
+                crash_d_hash,
+                db::now_ms(),
+                crash_id
+            ],
+        )
+        .unwrap();
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO ops (op_id, device_id, file_id, base_rev, state, intent_hash, created_at, updated_at)
+             VALUES ('op-crash-d', 'device-1', ?1, ?2, 'APPLYING', ?3, ?4, ?4)",
+            rusqlite::params![crash_id, crash_rev + 2, crash_d_hash, db::now_ms()],
+        )
+        .unwrap();
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-crash-d",
+                "file_id": crash_id,
+                "base_rev": crash_rev + 2,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(crash_d),
+                "content_hash": crash_d_hash,
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(
+        body["status"], "APPLIED",
+        "retry after a committed crash must not hang: {body}"
+    );
+    assert_eq!(body["new_rev"], crash_rev + 3);
+
+    // 4. When the bytes on disk match neither the intent nor the recorded
+    //    revision, the host must preserve everything and say so.
+    let undecidable = b"edited outside DocWorkspace\n";
+    std::fs::write(root_dir.join("notes/crash.txt"), undecidable).unwrap();
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO ops (op_id, device_id, file_id, base_rev, state, intent_hash, created_at, updated_at)
+             VALUES ('op-crash-c', 'device-1', ?1, ?2, 'APPLYING', ?3, ?4, ?4)",
+            rusqlite::params![
+                crash_id,
+                crash_rev + 3,
+                util::blake3_hex(b"an intent that never reached disk"),
+                db::now_ms()
+            ],
+        )
+        .unwrap();
+    let report = recovery::run_startup_recovery();
+    assert!(
+        report.unknown >= 1,
+        "undecidable state must be reported: {:?}",
+        report.notes
+    );
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({ "op_id": "op-crash-c" })),
+        ),
+    )
+    .await;
+    assert_eq!(body["status"], "UNKNOWN_RECOVERY", "got {body}");
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/crash.txt")).unwrap(),
+        undecidable,
+        "recovery must never overwrite bytes it cannot account for"
+    );
+
+    // A stale base revision becomes a preserved conflict, not an overwrite.
+    let stale = b"# hello\n\nedited on pc in between\n";
+    let stale_hash = util::blake3_hex(stale);
+    let (status, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-2",
+                "file_id": file_id,
+                "base_rev": 1,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(stale),
+                "content_hash": stale_hash,
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "CONFLICT");
+    assert_eq!(body["reason"], "BASE_REV_MISMATCH");
+
+    // The host copy is untouched and the phone's version exists beside it.
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/todo.md")).unwrap(),
+        new_content
+    );
+    let conflict_name = body["conflict_name"].as_str().unwrap();
+    let conflict_bytes = std::fs::read(root_dir.join("notes").join(conflict_name)).unwrap();
+    assert_eq!(conflict_bytes, stale);
+
+    // Conflicts belong to the device whose edit lost. Device 2 has access to
+    // the share but must not read device 1's conflict names or content.
+    let (_, body2) = send(
+        &router,
+        request("GET", "/v1/conflicts", Some(&token2), None),
+    )
+    .await;
+    assert!(body2.as_array().unwrap().is_empty());
+    let (_, body1) = send(&router, request("GET", "/v1/conflicts", Some(&token), None)).await;
+    assert!(!body1.as_array().unwrap().is_empty());
+    assert_eq!(body1[0]["device_id"], "device-1");
+
+    // ---- External modification: preserve both, move the index forward -----
+    let external_path = root_dir.join("notes/external.txt");
+    std::fs::write(&external_path, b"base outside\n").unwrap();
+    index::scan_roots().unwrap();
+    let external = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "external.txt")
+        .expect("external fixture is indexed");
+    let external_id = external.file_id.clone().expect("fixture file id");
+    let external_rev = external.rev;
+
+    // Another Windows program edits the file after the index was built.
+    std::fs::write(&external_path, b"changed outside the app\n").unwrap();
+    let phone_version = b"phone version of external\n";
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-external",
+                "file_id": external_id.clone(),
+                "base_rev": external_rev,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(phone_version),
+                "content_hash": util::blake3_hex(phone_version),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(
+        body["status"], "CONFLICT",
+        "an external edit must never be overwritten: {body}"
+    );
+    assert_eq!(body["reason"], "EXTERNAL_MODIFIED");
+    assert_eq!(
+        std::fs::read(&external_path).unwrap(),
+        b"changed outside the app\n",
+        "the bytes written by the other program must survive"
+    );
+    let external_conflict = body["conflict_name"].as_str().unwrap();
+    assert_eq!(
+        std::fs::read(root_dir.join("notes").join(external_conflict)).unwrap(),
+        phone_version,
+        "the phone's version must be preserved beside it"
+    );
+    // The index now describes what is actually on disk, so a retry has a base
+    // the host will accept instead of tripping over the same conflict forever.
+    let refreshed = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "external.txt")
+        .unwrap();
+    assert_eq!(refreshed.rev, external_rev + 1);
+    let (_, query) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({ "op_id": "op-external" })),
+        ),
+    )
+    .await;
+    assert_eq!(query["status"], "CONFLICT");
+    assert_eq!(query["reason"], "EXTERNAL_MODIFIED");
+    assert!(
+        query["detail"].as_str().unwrap_or("").contains("outside"),
+        "a lost response must still explain the conflict: {query}"
+    );
+
+    let (_, retried) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-external-2",
+                "file_id": external_id.clone(),
+                "base_rev": body["current_rev"],
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(phone_version),
+                "content_hash": util::blake3_hex(phone_version),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(
+        retried["status"], "APPLIED",
+        "after resolving externally, the same edit must apply: {retried}"
+    );
+
+    // ---- An I/O failure after the intent row becomes terminal -------------
+    let blocked_path = root_dir.join("notes/blocked.txt");
+    std::fs::write(&blocked_path, b"blocked base\n").unwrap();
+    index::scan_roots().unwrap();
+    let blocked = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "blocked.txt")
+        .unwrap();
+    let blocked_id = blocked.file_id.clone().unwrap();
+    let blocked_rev = blocked.rev;
+    // A directory where the file should be makes the pre-write hash fail, the
+    // same shape as a permission or sharing failure at that point.
+    std::fs::remove_file(&blocked_path).unwrap();
+    std::fs::create_dir(&blocked_path).unwrap();
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-io-fail",
+                "file_id": blocked_id.clone(),
+                "base_rev": blocked_rev,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(b"new bytes\n"),
+                "content_hash": util::blake3_hex(b"new bytes\n"),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(
+        body["status"], "REJECTED",
+        "an I/O failure must end the op, not hang it: {body}"
+    );
+    let (_, query) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({ "op_id": "op-io-fail" })),
+        ),
+    )
+    .await;
+    assert_eq!(
+        query["status"], "REJECTED",
+        "the ledger must remember a failure after the intent row: {query}"
+    );
+    assert!(
+        !query["detail"].as_str().unwrap_or("").is_empty(),
+        "a rejection must carry a reason the phone can show: {query}"
+    );
+    std::fs::remove_dir(&blocked_path).unwrap();
+    std::fs::write(&blocked_path, b"blocked base\n").unwrap();
+
+    // ---- A replay with different bytes keeps the original outcome ---------
+    let (_, replay_diff) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-1",
+                "file_id": file_id.clone(),
+                "base_rev": 1,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(b"different payload"),
+                "content_hash": util::blake3_hex(b"different payload"),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(replay_diff["status"], "APPLIED");
+    assert_eq!(replay_diff["new_rev"], 2);
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/todo.md")).unwrap(),
+        new_content,
+        "an op id is the intent, not a handle for a second write"
+    );
+
+    // ---- Two writers from the same base: one wins, one is preserved --------
+    let concurrent_path = root_dir.join("notes/concurrent.txt");
+    std::fs::write(&concurrent_path, b"concurrent base\n").unwrap();
+    index::scan_roots().unwrap();
+    let concurrent = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "concurrent.txt")
+        .unwrap();
+    let concurrent_id = concurrent.file_id.clone().unwrap();
+    let concurrent_rev = concurrent.rev;
+    let first = b"concurrent A\n";
+    let second = b"concurrent B\n";
+    let op_a = ops::ApplyOp {
+        op_id: "op-concurrent-a".into(),
+        device_id: "device-1".into(),
+        file_id: concurrent_id.clone(),
+        base_rev: concurrent_rev,
+        content: first.to_vec(),
+        content_hash: util::blake3_hex(first),
+    };
+    let op_b = ops::ApplyOp {
+        op_id: "op-concurrent-b".into(),
+        device_id: "device-1".into(),
+        file_id: concurrent_id.clone(),
+        base_rev: concurrent_rev,
+        content: second.to_vec(),
+        content_hash: util::blake3_hex(second),
+    };
+    let handle_a = std::thread::spawn(move || ops::apply(op_a).unwrap());
+    let handle_b = std::thread::spawn(move || ops::apply(op_b).unwrap());
+    let outcome_a = handle_a.join().unwrap();
+    let outcome_b = handle_b.join().unwrap();
+    let outcomes = [outcome_a, outcome_b];
+    let applied = outcomes
+        .iter()
+        .filter(|o| matches!(o, ops::Outcome::Applied { .. }))
+        .count();
+    let conflicts = outcomes
+        .iter()
+        .filter(|o| matches!(o, ops::Outcome::Conflict { .. }))
+        .count();
+    assert_eq!(applied, 1, "exactly one writer may win: {outcomes:?}");
+    assert_eq!(
+        conflicts, 1,
+        "the loser must become a conflict: {outcomes:?}"
+    );
+    let disk = std::fs::read(&concurrent_path).unwrap();
+    assert!(
+        disk == first || disk == second,
+        "the file must hold exactly one writer's bytes"
+    );
+
+    // ---- Recovery refuses to claim a change it cannot prove ----------------
+    let guard_path = root_dir.join("notes/guard.txt");
+    std::fs::write(&guard_path, b"guard disk\n").unwrap();
+    index::scan_roots().unwrap();
+    let guard = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "guard.txt")
+        .unwrap();
+    let guard_id = guard.file_id.clone().unwrap();
+    let guard_rev = guard.rev;
+    let guard_intent = b"guard disk\n";
+    // The index holds something else and the recorded base matches neither the
+    // disk nor the index: the bytes alone cannot prove this op committed.
+    db::db()
+        .conn()
+        .execute(
+            "UPDATE files SET content_hash = 'index-does-not-match' WHERE id = ?1",
+            rusqlite::params![guard_id],
+        )
+        .unwrap();
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO ops (op_id, device_id, file_id, base_rev, state, intent_hash, base_hash, created_at, updated_at)
+             VALUES ('op-guard', 'device-1', ?1, ?2, 'APPLYING', ?3, 'a-different-base', ?4, ?4)",
+            rusqlite::params![
+                guard_id,
+                guard_rev,
+                util::blake3_hex(guard_intent),
+                db::now_ms()
+            ],
+        )
+        .unwrap();
+    let report = recovery::run_startup_recovery();
+    assert!(
+        report.unknown >= 1,
+        "an unprovable commit must stay unknown: {:?}",
+        report.notes
+    );
+    let (_, query) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({ "op_id": "op-guard" })),
+        ),
+    )
+    .await;
+    assert_eq!(query["status"], "UNKNOWN_RECOVERY", "got {query}");
+    index::scan_roots().unwrap();
+
+    // ---- Create from the phone: any name, any extension, retry-safe ------
+    let (_, mkdir) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-mkdir-1",
+                "kind": "create_folder",
+                "root_id": root.root_id.clone(),
+                "dir_path": "",
+                "name": "Phone uploads",
+                "base_rev": 0,
+                "content_b64": "",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(mkdir["status"], "APPLIED", "folder creation: {mkdir}");
+    assert!(root_dir.join("Phone uploads").is_dir());
+    let (_, mkdir_again) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-mkdir-1",
+                "kind": "create_folder",
+                "root_id": root.root_id.clone(),
+                "dir_path": "",
+                "name": "Phone uploads",
+                "base_rev": 0,
+                "content_b64": "",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(
+        mkdir_again["status"], "APPLIED",
+        "a replayed mkdir is idempotent"
+    );
+
+    let pdf_bytes: &[u8] = b"%PDF-1.4\n% created on the phone\n";
+    let create_body = json!({
+        "op_id": "op-create-1",
+        "kind": "create_file",
+        "root_id": root.root_id.clone(),
+        "dir_path": "Phone uploads",
+        "name": "Report 2026.11.pdf",
+        "base_rev": 0,
+        "content_b64": base64::engine::general_purpose::STANDARD.encode(pdf_bytes),
+        "content_hash": util::blake3_hex(pdf_bytes),
+    });
+    let (_, created) = send(
+        &router,
+        request("POST", "/v1/ops", Some(&token), Some(create_body.clone())),
+    )
+    .await;
+    assert_eq!(created["status"], "APPLIED", "file creation: {created}");
+    assert_eq!(created["name"], "Report 2026.11.pdf");
+    let created_path = root_dir.join("Phone uploads/Report 2026.11.pdf");
+    assert_eq!(std::fs::read(&created_path).unwrap(), pdf_bytes);
+    let created_id = created["file_id"].as_str().unwrap().to_string();
+    let (meta_status, meta) = send(
+        &router,
+        request("GET", &format!("/v1/file/{created_id}"), Some(&token), None),
+    )
+    .await;
+    assert_eq!(meta_status, 200);
+    assert_eq!(meta["capability"], "pdf");
+    assert_eq!(meta["size"], pdf_bytes.len() as i64);
+    let (_, tree_after) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}&dir=Phone%20uploads", root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert!(
+        tree_after["entries"]
+            .as_array()
+            .map(|rows| rows.iter().any(|e| e["name"] == "Report 2026.11.pdf"))
+            .unwrap_or(false),
+        "a created file is listed immediately: {tree_after}"
+    );
+
+    // A replay returns the same file, not a second copy.
+    let (_, created_again) = send(
+        &router,
+        request("POST", "/v1/ops", Some(&token), Some(create_body)),
+    )
+    .await;
+    assert_eq!(created_again["status"], "APPLIED");
+    assert_eq!(created_again["file_id"], created_id);
+
+    // The same name from another operation is refused and never overwrites.
+    let (_, collision) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-create-collision",
+                "kind": "create_file",
+                "root_id": root.root_id.clone(),
+                "dir_path": "Phone uploads",
+                "name": "Report 2026.11.pdf",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(b"other bytes"),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(collision["status"], "REJECTED");
+    assert_eq!(collision["error"], "NAME_TAKEN");
+    assert_eq!(std::fs::read(&created_path).unwrap(), pdf_bytes);
+
+    // A name can never escape the share.
+    let (_, traversal) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-create-traversal",
+                "kind": "create_file",
+                "root_id": root.root_id.clone(),
+                "dir_path": "",
+                "name": "../escape.txt",
+                "content_b64": "",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(traversal["error"], "INVALID_NAME");
+    assert!(!root_dir.parent().unwrap().join("escape.txt").exists());
+
+    let (_, missing_dir) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-create-missing-dir",
+                "kind": "create_file",
+                "root_id": root.root_id.clone(),
+                "dir_path": "No such folder",
+                "name": "x.txt",
+                "content_b64": "",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(missing_dir["error"], "DIRECTORY_NOT_FOUND");
+
+    // View-only shares refuse creation before touching disk.
+    index::set_access_mode(&root.root_id, "VIEW").unwrap();
+    let (_, readonly) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-create-readonly",
+                "kind": "create_file",
+                "root_id": root.root_id.clone(),
+                "dir_path": "",
+                "name": "blocked.txt",
+                "content_b64": "",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(readonly["error"], "READ_ONLY");
+    assert!(!root_dir.join("blocked.txt").exists());
+    index::set_access_mode(&root.root_id, "EDIT").unwrap();
+
+    // A lost response is resolvable by op id alone.
+    let (_, query_created) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({ "op_id": "op-create-1" })),
+        ),
+    )
+    .await;
+    assert_eq!(query_created["status"], "APPLIED");
+    assert_eq!(query_created["file_id"], created_id);
+    assert_eq!(query_created["name"], "Report 2026.11.pdf");
+
+    // Content that lies about its hash is refused.
+    let (_, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-3",
+                "file_id": file_id,
+                "base_rev": 2,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(b"tampered"),
+                "content_hash": util::blake3_hex(b"something else"),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(body["status"], "REJECTED");
+    assert_eq!(body["error"], "HASH_MISMATCH");
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/todo.md")).unwrap(),
+        new_content
+    );
+
+    // ---- View-only, paused and per-device access are host-enforced --------
+    index::set_access_mode(&root.root_id, "VIEW").unwrap();
+    let read_only_op = json!({
+        "op_id": "op-view-only",
+        "file_id": file_id,
+        "base_rev": 2,
+        "kind": "replace_content",
+        "content_b64": base64::engine::general_purpose::STANDARD.encode(b"should not land\n"),
+    });
+    let (_, body) = send(
+        &router,
+        request("POST", "/v1/ops", Some(&token), Some(read_only_op)),
+    )
+    .await;
+    assert_eq!(body["status"], "REJECTED");
+    assert_eq!(body["error"], "READ_ONLY");
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/todo.md")).unwrap(),
+        new_content
+    );
+    // View-only still allows reading.
+    let (status, _) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/file/{file_id}/content"),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    index::set_access_mode(&root.root_id, "EDIT").unwrap();
+
+    index::set_paused(&root.root_id, true).unwrap();
+    let (status, body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}", root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "RESOURCE_UNAVAILABLE");
+    let (status, _) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/file/{file_id}/content"),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    index::set_paused(&root.root_id, false).unwrap();
+
+    index::set_device_access(&root.root_id, "device-1", false).unwrap();
+    let (status, body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}", root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "RESOURCE_UNAVAILABLE");
+    index::set_device_access(&root.root_id, "device-1", true).unwrap();
+    let (status, _) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}", root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // ---- A single shared file behaves like a one-entry root ---------------
+    let solo = data_dir.join("solo.txt");
+    std::fs::write(&solo, b"only me\n").unwrap();
+    let solo_root = index::add_root(solo.to_str().unwrap()).unwrap();
+    assert_eq!(solo_root.kind, "file", "a picked file becomes a file share");
+    index::scan_roots().unwrap();
+
+    let listing = index::list_dir(&solo_root.root_id, "").unwrap();
+    assert_eq!(listing.len(), 1, "a file share lists exactly one document");
+    assert_eq!(listing[0].name, "solo.txt");
+    assert!(!listing[0].missing);
+    let solo_id = listing[0].file_id.clone().expect("indexed file id");
+
+    // The share never exposes a sibling in the same folder.
+    assert!(
+        index::resolve_target(&solo_root.root_id, "sibling.txt", false).is_err(),
+        "a file share must not resolve another name"
+    );
+
+    // Indexing alone keeps a restorable snapshot, before any edit happens.
+    let snapshot: (String, String) = db::db()
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT id, path FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            [&solo_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("a snapshot must exist for an indexed file");
+    assert_eq!(std::fs::read(&snapshot.1).unwrap(), b"only me\n");
+
+    // The file vanishes behind the app's back (deleted outside DocWorkspace).
+    std::fs::remove_file(&solo).unwrap();
+    let summary = index::scan_roots().unwrap();
+    assert!(
+        summary.errors.is_empty(),
+        "a vanished file is not a scan error"
+    );
+    let vanished = index::list_dir(&solo_root.root_id, "").unwrap();
+    assert!(
+        vanished[0].missing,
+        "a vanished file must be reported, never hidden"
+    );
+
+    // Android sees it as gone, not as an empty folder.
+    let (status, body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}", solo_root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["entries"][0]["missing"], true);
+
+    // Roll back to the snapshot: the file comes back, verified.
+    let bytes = std::fs::read(&snapshot.1).unwrap();
+    let outcome = ops::restore_content(
+        uuid::Uuid::now_v7().to_string(),
+        "windows-host".to_string(),
+        solo_id.clone(),
+        bytes.clone(),
+        util::blake3_hex(&bytes),
+    )
+    .unwrap();
+    match outcome {
+        ops::Outcome::Applied { new_rev, .. } => assert!(new_rev > 1),
+        other => panic!("restore should have applied, got {other:?}"),
+    }
+    assert_eq!(std::fs::read(&solo).unwrap(), b"only me\n");
+    let restored = index::list_dir(&solo_root.root_id, "").unwrap();
+    assert!(!restored[0].missing, "restored file is present again");
+
+    // A restore never clobbers an edit made outside the app.
+    std::fs::write(&solo, b"edited outside the app\n").unwrap();
+    let refused = ops::restore_content(
+        uuid::Uuid::now_v7().to_string(),
+        "windows-host".to_string(),
+        solo_id.clone(),
+        bytes.clone(),
+        util::blake3_hex(&bytes),
+    )
+    .unwrap();
+    match refused {
+        ops::Outcome::Rejected { error, .. } => assert_eq!(error, "EXTERNAL_MODIFIED"),
+        other => panic!("an external edit must not be overwritten, got {other:?}"),
+    }
+    assert_eq!(std::fs::read(&solo).unwrap(), b"edited outside the app\n");
+
+    // ---- Rename, move and delete on real files --------------------------
+    let fileops_dir = data_dir.join("fileops");
+    std::fs::create_dir_all(fileops_dir.join("Archive")).unwrap();
+    std::fs::write(fileops_dir.join("report.txt"), b"quarterly numbers").unwrap();
+    let fileops_root = index::add_root(fileops_dir.to_str().unwrap()).unwrap();
+    index::scan_roots().unwrap();
+    let report = index::list_dir(&fileops_root.root_id, "")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == "report.txt")
+        .unwrap();
+    let report_id = report.file_id.clone().expect("indexed report");
+    let report_rev = report.rev;
+
+    let renamed = index::rename_entry(&fileops_root.root_id, "report.txt", "summary.txt").unwrap();
+    assert_eq!(renamed.rel_path, "summary.txt");
+    assert_eq!(
+        std::fs::read(fileops_dir.join("summary.txt")).unwrap(),
+        b"quarterly numbers",
+        "rename moves the real file"
+    );
+    let renamed_entry = index::list_dir(&fileops_root.root_id, "")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == "summary.txt")
+        .expect("renamed file is listed");
+    assert_eq!(
+        renamed_entry.file_id.as_deref(),
+        Some(report_id.as_str()),
+        "a rename keeps the file id and its history"
+    );
+    assert_eq!(
+        renamed_entry.rev, report_rev,
+        "a rename is not a content revision"
+    );
+
+    // A collision is refused and the original is untouched.
+    assert!(index::rename_entry(&fileops_root.root_id, "summary.txt", "Archive").is_err());
+    assert!(fileops_dir.join("summary.txt").is_file());
+
+    let moved = index::move_entry(&fileops_root.root_id, "summary.txt", "Archive").unwrap();
+    assert_eq!(moved.rel_path, "Archive/summary.txt");
+    assert_eq!(
+        std::fs::read(fileops_dir.join("Archive/summary.txt")).unwrap(),
+        b"quarterly numbers"
+    );
+    let moved_entry = index::list_dir(&fileops_root.root_id, "Archive")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == "summary.txt")
+        .unwrap();
+    assert_eq!(moved_entry.file_id.as_deref(), Some(report_id.as_str()));
+
+    // A folder cannot be moved inside itself, and a non-empty one is not removed.
+    std::fs::create_dir_all(fileops_dir.join("Archive/Nested")).unwrap();
+    assert!(index::move_entry(&fileops_root.root_id, "Archive", "Archive/Nested").is_err());
+    assert!(index::delete_entry(&fileops_root.root_id, "Archive").is_err());
+
+    // Deleting a text file removes it from disk but records its bytes first.
+    let deleted = index::delete_entry(&fileops_root.root_id, "Archive/summary.txt").unwrap();
+    assert!(deleted.restorable, "a text file delete is restorable");
+    assert!(!fileops_dir.join("Archive/summary.txt").exists());
+    let version_path: String = db::db()
+        .conn()
+        .query_row(
+            "SELECT path FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            [&report_id],
+            |row| row.get(0),
+        )
+        .expect("delete wrote a version");
+    assert!(std::path::Path::new(&version_path).is_file());
+    let kept = std::fs::read(&version_path).unwrap();
+    assert_eq!(kept, b"quarterly numbers");
+    ops::restore_content(
+        uuid::Uuid::now_v7().to_string(),
+        "windows-host".to_string(),
+        report_id.clone(),
+        kept.clone(),
+        util::blake3_hex(&kept),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(fileops_dir.join("Archive/summary.txt")).unwrap(),
+        b"quarterly numbers",
+        "the deleted file can be restored from history"
+    );
+
+    // Devices name their identity and the shares they may actually read.
+    let devices = crate::commands::list_devices();
+    let pixel = devices
+        .iter()
+        .find(|device| device["device_id"] == "device-1")
+        .expect("paired device is listed");
+    assert_eq!(pixel["name"], "Pixel");
+    let access = pixel["access_roots"].as_array().expect("access roots list");
+    assert!(access.iter().any(|name| name == "fileops"));
+
+    // Activity names the document and the device for a finished change.
+    let recent = recovery::recent_ops();
+    assert!(
+        recent.iter().any(|op| op["state"] == "COMMITTED"
+            && op["file_name"].as_str().is_some()
+            && op["device_name"].as_str() == Some("Pixel")),
+        "a committed change must name its document and device: {recent:?}"
+    );
+
+    // An empty folder can be removed; a View-only share refuses every change.
+    assert!(index::delete_entry(&fileops_root.root_id, "Archive/Nested").is_ok());
+    index::set_access_mode(&fileops_root.root_id, "VIEW").unwrap();
+    assert!(index::rename_entry(&fileops_root.root_id, "Archive/summary.txt", "x.txt").is_err());
+    assert!(fileops_dir.join("Archive/summary.txt").is_file());
+
+    // Revocation takes effect immediately.
+    db::db()
+        .conn()
+        .execute(
+            "UPDATE devices SET revoked_at = ?1 WHERE device_id = 'device-1'",
+            rusqlite::params![db::now_ms()],
+        )
+        .unwrap();
+    let (status, _) = send(&router, request("GET", "/v1/roots", Some(&token), None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// The fixture the Android client parses must describe exactly the envelope the
+/// host emits, so the two sides cannot drift apart silently again.
+#[test]
+fn shared_roots_fixture_matches_host_envelope() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../android/app/src/test/resources/fixtures/roots_response.json"
+    ))
+    .expect("roots fixture must be valid JSON");
+
+    let host = server::roots_body(vec![
+        (
+            "root-notes".to_string(),
+            "Notes".to_string(),
+            "folder".to_string(),
+        ),
+        (
+            "root-specs".to_string(),
+            "Specs".to_string(),
+            "file".to_string(),
+        ),
+    ]);
+    assert_eq!(
+        host, fixture,
+        "host /v1/roots body must match the shared Android fixture"
+    );
+}
+
+/// An empty listing is still an object with an empty list, never `[]` and never
+/// `null`.
+#[test]
+fn empty_roots_is_an_object_with_an_empty_list() {
+    let body = server::roots_body(Vec::new());
+    assert!(body.is_object(), "root token must be an object");
+    assert_eq!(body["roots"], json!([]));
+    assert_eq!(body.as_object().unwrap().len(), 1);
+}
+
+/// The tree fixture must carry exactly the fields the host serialises, so a
+/// field rename on either side breaks this test instead of the phone.
+#[test]
+fn shared_tree_fixture_matches_host_field_names() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../android/app/src/test/resources/fixtures/tree_response.json"
+    ))
+    .expect("tree fixture must be valid JSON");
+
+    assert!(fixture.is_object());
+    assert!(fixture["root_id"].is_string());
+    assert!(fixture["dir"].is_string());
+    let entries = fixture["entries"]
+        .as_array()
+        .expect("entries must be a list");
+    assert_eq!(entries.len(), 2);
+
+    for entry in entries {
+        let object = entry.as_object().expect("each entry is an object");
+        for key in ["name", "rel_path", "kind", "size", "rev", "editable"] {
+            assert!(object.contains_key(key), "entry is missing {key}");
+        }
+        for key in object.keys() {
+            assert!(
+                [
+                    "file_id",
+                    "name",
+                    "rel_path",
+                    "kind",
+                    "size",
+                    "rev",
+                    "content_hash",
+                    "editable"
+                ]
+                .contains(&key.as_str()),
+                "unexpected entry field {key}"
+            );
+        }
+    }
+}

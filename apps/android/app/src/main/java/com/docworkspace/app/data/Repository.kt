@@ -1,0 +1,758 @@
+package com.docworkspace.app.data
+
+import android.content.Context
+import com.docworkspace.app.core.DocSignals
+import com.docworkspace.app.core.DocState
+import com.docworkspace.app.core.DocumentStateResolver
+import com.docworkspace.app.core.OutboxState
+import com.docworkspace.app.core.StoragePolicy
+import com.docworkspace.app.net.ApiException
+import com.docworkspace.app.net.EntryDto
+import com.docworkspace.app.net.FailureKind
+import com.docworkspace.app.net.HostApi
+import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.PROTO_VERSION
+import com.docworkspace.app.net.RootDto
+import com.docworkspace.app.sync.MirrorEngine
+import com.docworkspace.app.sync.SyncEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+class Repository(
+    context: Context,
+    private val db: AppDatabase,
+    private val files: FileStore,
+    private val secrets: SecureStore,
+) {
+    private val appContext = context.applicationContext
+
+    /** Serialises journal writes with queueing so an autosave cannot slip between. */
+    private val draftLock = Mutex()
+
+    /**
+     * Writes are versioned at the moment a save is requested. A slow autosave
+     * that loses the lock race to an explicit save must not overwrite newer
+     * bytes with the older snapshot it was carrying.
+     */
+    private val draftVersion = AtomicLong(0)
+    private val lastDraftVersion = mutableMapOf<String, Long>()
+
+    private fun nextDraftVersion(): Long = draftVersion.incrementAndGet()
+
+    val engine = SyncEngine(db, files) { api() }
+
+    /**
+     * Bulk downloads for a whole share. The quota is read at call time, so
+     * raising the limit in Settings takes effect on the very next file.
+     */
+    val mirror = MirrorEngine(db, files, { api() }, { secrets.storageQuotaBytes })
+
+    suspend fun api(): HostApi? {
+        val host = db.hostDao().first() ?: return null
+        val token = secrets.token(host.id) ?: return null
+        return HostApi(host.baseUrl, host.fingerprint, token)
+    }
+
+    suspend fun host(): HostEntity? = db.hostDao().first()
+
+    suspend fun pair(baseUrl: String, code: String, fingerprint: String): Result<HostEntity> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                // The PC prints the fingerprint in groups and some keyboards add
+                // spacing or newlines, so keep only hex digits before checking.
+                val normalizedFingerprint = fingerprint
+                    .filter { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
+                    .lowercase()
+                require(normalizedFingerprint.length == 64) {
+                    "The fingerprint must be the 64-character code shown on the PC"
+                }
+                val rawUrl = baseUrl.trim().trimEnd('/')
+                val url = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                    rawUrl
+                } else {
+                    "https://$rawUrl"
+                }
+                require(url.startsWith("https://")) { "The address must be an https:// address" }
+                val client = HostApi(url, normalizedFingerprint)
+                val health = client.health()
+                require(health.protoVersion == PROTO_VERSION) {
+                    "PC speaks protocol ${health.protoVersion}; this app needs $PROTO_VERSION"
+                }
+                val response = try {
+                    client.pair(
+                        // The host accepts exactly six digits; typing dashes or
+                        // letters never reaches it.
+                        code = code.filter { it.isDigit() }.take(6),
+                        deviceId = secrets.deviceId(),
+                        deviceName = deviceName(),
+                    )
+                } catch (error: ApiException) {
+                    throw IllegalStateException(pairingMessage(errorCode(error.body)))
+                }
+                if (!response.ok || response.token.isNullOrBlank()) {
+                    throw IllegalStateException(pairingMessage(response.error))
+                }
+                val hostId = response.hostId ?: health.hostId
+                val host = HostEntity(
+                    id = hostId,
+                    name = response.hostName ?: health.hostName,
+                    baseUrl = url,
+                    fingerprint = normalizedFingerprint,
+                    pairedAt = System.currentTimeMillis(),
+                )
+                db.hostDao().clear()
+                db.hostDao().insert(host)
+                secrets.saveToken(hostId, response.token)
+                host
+            }.recoverCatching { error ->
+                // Pairing failures already carry a friendly explanation in some
+                // paths; make sure transport errors get one too, so the screen
+                // never shows a bare socket message.
+                throw when (error) {
+                    is IllegalStateException -> HostFailure(
+                        kind = FailureKind.ACCESS,
+                        title = "Pairing did not complete",
+                        detail = error.message ?: "The PC did not accept this pairing attempt.",
+                        action = "Generate a new code on the PC, then try again.",
+                        canRetry = true,
+                        needsPairing = true,
+                    )
+                    else -> HostFailure.from(error)
+                }
+            }
+        }
+
+    suspend fun unpair() = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first()
+        if (host != null) {
+            db.hostDao().clear()
+            secrets.clearToken(host.id)
+        }
+        db.cacheDao().all().forEach {
+            files.delete(File(it.localPath))
+            db.cacheDao().delete(it.fileId)
+        }
+        db.draftDao().all().forEach {
+            files.delete(files.journalFile(it.fileId))
+            db.draftDao().delete(it.fileId)
+        }
+        db.outboxDao().all().forEach { db.outboxDao().delete(it.opId) }
+        db.conflictDao().open().forEach { db.conflictDao().resolve(it.id, System.currentTimeMillis()) }
+        // Cache and journal cleanup above misses copies made by "Keep both" and
+        // any abandoned .part file. Unpair is a privacy boundary: remove all.
+        files.clearAll()
+    }
+
+    suspend fun roots(): Result<List<RootDto>> = withContext(Dispatchers.IO) {
+        guarded("GET /v1/roots") { requireApi().roots() }
+    }
+
+    suspend fun tree(rootId: String, dir: String): Result<List<EntryDto>> = withContext(Dispatchers.IO) {
+        guarded("GET /v1/tree") {
+            val response = requireApi().tree(rootId, dir)
+            if (response.error != null) throw HostFailure(
+                kind = FailureKind.ACCESS,
+                title = "The PC could not open this folder",
+                detail = "The PC reported: ${response.error}. Nothing was changed.",
+                action = "Go back up a folder, or refresh the listing.",
+                canRetry = true,
+            )
+            response.entries.sortedWith(compareByDescending<EntryDto> { it.isDir }.thenBy { it.name.lowercase() })
+        }
+    }
+
+    /**
+     * Runs one call to the PC and turns every failure into a [HostFailure] so
+     * the UI can explain what really happened instead of showing a parser or
+     * socket exception.
+     */
+    private inline fun <T> guarded(label: String, block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        val failure = HostFailure.from(error)
+        android.util.Log.w("DocWorkspace", "$label failed: ${error.javaClass.simpleName}: ${error.message}")
+        Result.failure(failure)
+    }
+
+    suspend fun cached(fileId: String): CacheEntry? = db.cacheDao().find(fileId)
+
+    /** Documents opened most recently, for the Home continuation list. */
+    suspend fun recentDocuments(limit: Int = 6): List<CacheEntry> =
+        withContext(Dispatchers.IO) {
+            db.cacheDao().all()
+                .filter { !it.hostDeleted && File(it.localPath).isFile }
+                .sortedByDescending { it.lastAccess }
+                .take(limit)
+        }
+
+    suspend fun stateFor(fileId: String, hostDeleted: Boolean = false): DocState {
+        val entry = db.cacheDao().find(fileId)
+        val draft = db.draftDao().find(fileId)
+        val outbox = db.outboxDao().activeFor(fileId)
+        val conflict = db.conflictDao().openFor(fileId)
+        return resolveState(entry, draft, outbox, conflict != null, hostDeleted, syncPaused())
+    }
+
+    /**
+     * State for a whole folder in four queries, not four per file. Browse used
+     * to call [stateFor] for every row: a 1,000-file folder meant 4,000 Room
+     * round trips before the list could settle. The four tables are small, and
+     * one pass over each is cheaper than thousands of indexed lookups.
+     */
+    suspend fun statesFor(fileIds: Collection<String>): Map<String, DocState> = withContext(Dispatchers.IO) {
+        val wanted = fileIds.toSet()
+        if (wanted.isEmpty()) return@withContext emptyMap()
+        val entries = db.cacheDao().all().filter { it.fileId in wanted }.associateBy { it.fileId }
+        val drafts = db.draftDao().all().filter { it.fileId in wanted }.associateBy { it.fileId }
+        val active = setOf("QUEUED", "SYNCING", "UNKNOWN", "ACKNOWLEDGED")
+        val outbox = db.outboxDao().all()
+            .filter { it.fileId in wanted && it.state in active }
+            .groupBy { it.fileId }
+            .mapValues { (_, rows) -> rows.maxByOrNull { it.createdAt } }
+        val conflicts = db.conflictDao().open().filter { it.fileId in wanted }.map { it.fileId }.toSet()
+        val paused = syncPaused()
+        wanted.associateWith { id ->
+            resolveState(entries[id], drafts[id], outbox[id], id in conflicts, false, paused)
+        }
+    }
+
+    private fun resolveState(
+        entry: CacheEntry?,
+        draft: DraftEntity?,
+        outbox: OutboxEntity?,
+        hasOpenConflict: Boolean,
+        hostDeleted: Boolean,
+        paused: Boolean,
+    ): DocState {
+        val signals = DocSignals(
+            hasLocalContent = entry != null && File(entry.localPath).isFile,
+            offlinePrepared = entry?.pinned == true,
+            hasUnsyncedDraft = draft != null && outbox == null,
+            hostAcknowledged = entry?.acknowledged == true && draft == null && outbox == null,
+            outbox = outbox?.state?.let {
+                when (it) {
+                    "QUEUED" -> OutboxState.QUEUED
+                    "SYNCING" -> OutboxState.SYNCING
+                    "ACKNOWLEDGED" -> OutboxState.ACKNOWLEDGED
+                    "UNKNOWN" -> OutboxState.UNKNOWN
+                    "FAILED" -> OutboxState.FAILED
+                    else -> null
+                }
+            },
+            attempts = outbox?.attempts ?: 0,
+            hasOpenConflict = hasOpenConflict,
+            hostDeleted = hostDeleted || entry?.hostDeleted == true,
+            syncPaused = paused,
+        )
+        return DocumentStateResolver.resolve(signals)
+    }
+
+    /** Pinned documents only; no directory walk and no full cache scan. */
+    suspend fun pinnedEntries(): List<CacheEntry> = withContext(Dispatchers.IO) {
+        db.cacheDao().pinned().filter { File(it.localPath).isFile }
+    }
+
+    suspend fun pinnedCount(): Int = withContext(Dispatchers.IO) { db.cacheDao().pinnedCount() }
+
+    data class PrepareResult(val success: Boolean, val message: String?, val pinned: Boolean)
+
+    /** Downloads a document. [pin] keeps it for offline use and protects it from eviction. */
+    suspend fun download(
+        fileId: String,
+        rootId: String,
+        relPath: String,
+        name: String,
+        expectedSize: Long,
+        pin: Boolean,
+        onProgress: ((Float) -> Unit)? = null,
+    ): PrepareResult = withContext(Dispatchers.IO) {
+        var temp: File? = null
+        try {
+            val existing = db.cacheDao().find(fileId)
+            val size = if (expectedSize > 0) expectedSize else existing?.size ?: 0
+            val check = StoragePolicy.canPrepare(
+                fileSize = size,
+                usedBytes = files.usedBytes(),
+                quotaBytes = secrets.storageQuotaBytes,
+                freeDiskBytes = files.freeBytes(),
+            )
+            if (!check.allowed) return@withContext PrepareResult(false, check.reason, false)
+            val client = requireApi()
+            val target = if (pin) files.offlineFile(fileId, name) else files.cacheFile(fileId, name)
+            // Download into a sibling temp file: the verified copy in place is
+            // untouched until the transfer passes every check.
+            val staging = files.tempFor(target)
+            temp = staging
+            val download = client.downloadTo(fileId, staging) { written, total ->
+                if (total > 0) onProgress?.invoke((written.toFloat() / total).coerceIn(0f, 1f))
+            }
+            if (download.size == 0L && size > 0) {
+                return@withContext PrepareResult(false, "The PC sent an empty file — nothing was replaced", false)
+            }
+            if (expectedSize > 0 && download.size != expectedSize) {
+                return@withContext PrepareResult(
+                    false,
+                    "The file changed on the PC while downloading — try again",
+                    false,
+                )
+            }
+            files.promote(staging, target)
+            temp = null
+            if (existing != null && existing.localPath != target.absolutePath) {
+                files.delete(File(existing.localPath))
+            }
+            val entry = (existing ?: CacheEntry(
+                fileId = fileId,
+                hostId = db.hostDao().first()?.id ?: "",
+                rootId = rootId,
+                relPath = relPath,
+                name = name,
+                size = download.size,
+                rev = download.rev,
+                contentHash = download.contentHash,
+                localPath = target.absolutePath,
+                cachedAt = System.currentTimeMillis(),
+                lastAccess = System.currentTimeMillis(),
+                pinned = pin,
+                pinReason = if (pin) "OFFLINE" else null,
+            )).copy(
+                size = download.size,
+                rev = download.rev,
+                contentHash = download.contentHash,
+                localPath = target.absolutePath,
+                cachedAt = System.currentTimeMillis(),
+                lastAccess = System.currentTimeMillis(),
+                pinned = pin || existing?.pinned == true,
+                pinReason = if (pin || existing?.pinned == true) "OFFLINE" else null,
+                acknowledged = false,
+                hostDeleted = false,
+            )
+            db.cacheDao().upsert(entry)
+            PrepareResult(true, null, entry.pinned)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val failure = HostFailure.from(error)
+            PrepareResult(false, "${failure.title}. ${failure.action}", false)
+        } finally {
+            // A failed or interrupted transfer leaves no half-written file.
+            temp?.let { files.delete(it) }
+        }
+    }
+
+    suspend fun unpin(fileId: String) = withContext(Dispatchers.IO) {
+        val entry = db.cacheDao().find(fileId) ?: return@withContext
+        if (db.draftDao().find(fileId) != null) return@withContext
+        val current = File(entry.localPath)
+        val cacheTarget = files.cacheFile(fileId, entry.name)
+        if (current.absolutePath != cacheTarget.absolutePath && current.isFile) {
+            files.writeSynced(cacheTarget, current.readBytes())
+            files.delete(current)
+        }
+        db.cacheDao().upsert(
+            entry.copy(pinned = false, pinReason = null, localPath = cacheTarget.absolutePath, acknowledged = false),
+        )
+    }
+
+    data class DocSnapshot(
+        val fileId: String,
+        val name: String,
+        val content: String?,
+        val baseRev: Long,
+        val state: DocState,
+        val editable: Boolean,
+        /** True when the content came from a local unsent draft. */
+        val hasDraft: Boolean,
+    )
+
+    suspend fun openDocument(fileId: String, name: String, editable: Boolean): DocSnapshot =
+        withContext(Dispatchers.IO) {
+            db.cacheDao().touch(fileId, System.currentTimeMillis())
+            val draft = db.draftDao().find(fileId)
+            val entry = db.cacheDao().find(fileId)
+            val content = draft?.content
+                ?: entry?.let { files.readText(File(it.localPath)) }
+            DocSnapshot(
+                fileId = fileId,
+                name = entry?.name ?: name,
+                content = content,
+                baseRev = draft?.baseRev ?: entry?.rev ?: 0,
+                state = stateFor(fileId),
+                editable = editable,
+                hasDraft = draft != null,
+            )
+        }
+
+    /** Journal-first save: bytes hit disk (fsync) before the DB row says they exist. */
+    suspend fun saveDraft(
+        fileId: String,
+        baseRev: Long,
+        content: String,
+        version: Long = nextDraftVersion(),
+    ) = withContext(Dispatchers.IO) {
+        draftLock.withLock { writeDraftLocked(fileId, baseRev, content, version) }
+    }
+
+    private suspend fun writeDraftLocked(
+        fileId: String,
+        baseRev: Long,
+        content: String,
+        version: Long,
+    ): Boolean {
+        val latest = lastDraftVersion[fileId] ?: Long.MIN_VALUE
+        if (version < latest) return false
+        lastDraftVersion[fileId] = version
+        files.writeSynced(files.journalFile(fileId), content)
+        db.draftDao().upsert(
+            DraftEntity(
+                fileId = fileId,
+                baseRev = baseRev,
+                content = content,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        return true
+    }
+
+    suspend fun discardDraft(fileId: String) = withContext(Dispatchers.IO) {
+        draftLock.withLock {
+            // Block a stale autosave that was already in flight from recreating
+            // the draft immediately after the person discarded it.
+            lastDraftVersion[fileId] = nextDraftVersion()
+            files.delete(files.journalFile(fileId))
+            db.draftDao().delete(fileId)
+        }
+    }
+
+    /**
+     * A crash between the fsynced journal file and the Room row would leave an
+     * edit that exists only as a file. The journal is written first by design,
+     * so rebuild the row from the file — never the other way round.
+     */
+    suspend fun recoverOrphanDrafts(): Int = withContext(Dispatchers.IO) {
+        var recovered = 0
+        val journals = files.journalDir.listFiles() ?: return@withContext 0
+        for (file in journals) {
+            if (!file.isFile || file.length() == 0L || file.length() > 2_000_000L) continue
+            val name = file.name
+            if (!name.endsWith(".md")) continue
+            val fileId = name.dropLast(3)
+            if (db.draftDao().find(fileId) != null) continue
+            val cache = db.cacheDao().find(fileId)
+            db.draftDao().upsert(
+                DraftEntity(
+                    fileId = fileId,
+                    baseRev = cache?.rev ?: 0,
+                    content = file.readText(),
+                    updatedAt = file.lastModified(),
+                ),
+            )
+            recovered++
+        }
+        recovered
+    }
+
+    private fun syncPaused(): Boolean =
+        appContext.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
+            .getBoolean("sync_paused", false)
+
+    /** Queues a snapshot of the current draft and syncs. */
+    suspend fun queueAndSync(fileId: String): SyncEngine.Report = withContext(Dispatchers.IO) {
+        val queued = draftLock.withLock { enqueueDraftLocked(fileId) }
+        if (!queued) SyncEngine.Report(0, 0, 0, 0, "Nothing to sync")
+        else engine.syncPending(force = true)
+    }
+
+    /**
+     * Saves the exact bytes the editor sent and queues those bytes under one
+     * lock. An autosave arriving during the network round trip writes a newer
+     * draft for the next send instead of changing the operation already queued.
+     */
+    suspend fun saveDraftAndQueue(
+        fileId: String,
+        baseRev: Long,
+        content: String,
+        version: Long = nextDraftVersion(),
+    ): SyncEngine.Report = withContext(Dispatchers.IO) {
+        val queued = draftLock.withLock {
+            writeDraftLocked(fileId, baseRev, content, version)
+            enqueueDraftLocked(fileId)
+        }
+        if (!queued) SyncEngine.Report(0, 0, 0, 0, "Nothing to sync")
+        else engine.syncPending(force = true)
+    }
+
+    private suspend fun enqueueDraftLocked(fileId: String): Boolean {
+        val draft = db.draftDao().find(fileId) ?: return false
+        val active = db.outboxDao().activeFor(fileId)
+        if (active == null) {
+            db.outboxDao().upsert(
+                OutboxEntity(
+                    opId = UUID.randomUUID().toString(),
+                    fileId = fileId,
+                    baseRev = draft.baseRev,
+                    content = draft.content,
+                    hostHash = null,
+                    state = "QUEUED",
+                    attempts = 0,
+                    lastError = null,
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        return true
+    }
+
+    /** Push queued edits, then pull PC-side changes for every cached file. */
+    suspend fun syncNow(force: Boolean = false): SyncEngine.Report = withContext(Dispatchers.IO) {
+        try {
+            val report = engine.syncAll(force)
+            // Files created on the PC have to reach a share the person asked to
+            // keep. The batch is bounded per run, so the first sync of a large
+            // share cannot hold the radio for minutes.
+            val arrived = try {
+                mirror.keepUp()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                0
+            }
+            if (arrived > 0) report.copy(pulled = report.pulled + arrived) else report
+        } catch (error: Exception) {
+            SyncEngine.Report(0, 0, 0, 1, error.message ?: "Sync could not complete")
+        }
+    }
+
+    // ----- Keeping a whole share on this phone -------------------------------
+
+    /** What it would take to keep the share: how many files, how many bytes. */
+    suspend fun planShare(rootId: String, dirPath: String): Result<MirrorEngine.Plan> =
+        withContext(Dispatchers.IO) { mirror.plan(rootId, dirPath) }
+
+    suspend fun syncShare(rootId: String, rootName: String, dirPath: String, mode: String): MirrorEngine.Report =
+        withContext(Dispatchers.IO) {
+            try {
+                mirror.start(rootId, rootName, dirPath, mode)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                MirrorEngine.Report(0, 0, 1, 0, MirrorEngine.STATE_PAUSED, error.message ?: "Could not read this share")
+            }
+        }
+
+    suspend fun mirrorJob(rootId: String): MirrorEntity? = withContext(Dispatchers.IO) { mirror.job(rootId) }
+
+    suspend fun mirrorJobs(): List<MirrorEntity> = withContext(Dispatchers.IO) { mirror.jobs() }
+
+    suspend fun pauseShare(rootId: String) = withContext(Dispatchers.IO) { mirror.pause(rootId) }
+
+    suspend fun cancelShare(rootId: String) = withContext(Dispatchers.IO) { mirror.cancel(rootId) }
+
+    suspend fun forgetShare(rootId: String) = withContext(Dispatchers.IO) { mirror.forget(rootId) }
+
+    suspend fun resumeShare(rootId: String): MirrorEngine.Report = withContext(Dispatchers.IO) {
+        try {
+            mirror.resume(rootId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            MirrorEngine.Report(0, 0, 1, 0, MirrorEngine.STATE_PAUSED, error.message ?: "Could not resume")
+        }
+    }
+
+    /**
+     * Checks one cached document against the PC and copies new bytes down when
+     * the PC revision moved on. Returns true when the local copy changed.
+     */
+    suspend fun refreshDocument(fileId: String): Boolean = withContext(Dispatchers.IO) {
+        val client = api() ?: return@withContext false
+        try {
+            if (engine.refreshDocument(client, fileId)) {
+                db.cacheDao().find(fileId)?.let {
+                    db.cacheDao().touch(fileId, System.currentTimeMillis())
+                }
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Queues a new file for the PC and returns immediately. Nothing is sent
+     * here: the row is durable first, so a process death or a lost network
+     * cannot lose a file the user believes they created.
+     */
+    suspend fun queueCreateFile(
+        rootId: String,
+        dirPath: String,
+        name: String,
+        content: String,
+    ): String = withContext(Dispatchers.IO) {
+        val opId = UUID.randomUUID().toString()
+        db.outboxDao().upsert(
+            OutboxEntity(
+                opId = opId,
+                fileId = UUID.randomUUID().toString(),
+                baseRev = 0,
+                content = content,
+                hostHash = null,
+                state = "QUEUED",
+                attempts = 0,
+                lastError = null,
+                createdAt = System.currentTimeMillis(),
+                kind = "create_file",
+                rootId = rootId,
+                dirPath = dirPath.trim('/'),
+                fileName = name,
+            ),
+        )
+        opId
+    }
+
+    suspend fun queueCreateFolder(rootId: String, dirPath: String, name: String): String =
+        withContext(Dispatchers.IO) {
+            val opId = UUID.randomUUID().toString()
+            db.outboxDao().upsert(
+                OutboxEntity(
+                    opId = opId,
+                    fileId = UUID.randomUUID().toString(),
+                    baseRev = 0,
+                    content = "",
+                    hostHash = null,
+                    state = "QUEUED",
+                    attempts = 0,
+                    lastError = null,
+                    createdAt = System.currentTimeMillis(),
+                    kind = "create_folder",
+                    rootId = rootId,
+                    dirPath = dirPath.trim('/'),
+                    fileName = name,
+                ),
+            )
+            opId
+        }
+
+    suspend fun pendingCreates(): List<OutboxEntity> = db.outboxDao().creates()
+
+    /**
+     * Discards a create the PC refused. Only a terminal FAILED row may be
+     * removed: an UNKNOWN row might already have produced the file, and hiding
+     * it would leave a file on the PC nobody can account for.
+     */
+    suspend fun discardCreate(opId: String): Boolean = withContext(Dispatchers.IO) {
+        val op = db.outboxDao().find(opId) ?: return@withContext false
+        if (op.state != "FAILED") return@withContext false
+        db.outboxDao().delete(opId)
+        true
+    }
+
+    suspend fun retryUnknown(): SyncEngine.Report = withContext(Dispatchers.IO) { engine.retryUnknown() }
+
+    suspend fun retryFailed(): Int = withContext(Dispatchers.IO) { engine.retryFailed() }
+
+    suspend fun conflicts(): List<ConflictEntity> = db.conflictDao().open()
+
+    suspend fun keepMine(conflict: ConflictEntity): SyncEngine.Report = engine.keepMine(conflict)
+
+    suspend fun keepHost(conflict: ConflictEntity): Boolean = engine.keepHost(conflict)
+
+    suspend fun keepBoth(conflict: ConflictEntity): Boolean = engine.keepBoth(conflict)
+
+    suspend fun pendingOps(): List<OutboxEntity> = db.outboxDao().all()
+
+    suspend fun counts(): Pair<Int, Int> = db.outboxDao().pendingCount() to db.conflictDao().openCount()
+
+    suspend fun drafts(): List<DraftEntity> = db.draftDao().all()
+
+    data class StorageStats(
+        val used: Long,
+        val quota: Long,
+        val free: Long,
+        val cache: Long,
+        val offline: Long,
+        val journal: Long,
+        val copies: List<File>,
+        val entries: List<CacheEntry>,
+    )
+
+    suspend fun storageStats(): StorageStats = withContext(Dispatchers.IO) {
+        StorageStats(
+            used = files.usedBytes(),
+            quota = secrets.storageQuotaBytes,
+            free = files.freeBytes(),
+            cache = files.sizeOf(files.cacheDir),
+            offline = files.sizeOf(files.offlineDir),
+            journal = files.sizeOf(files.journalDir),
+            copies = files.localCopies(),
+            entries = db.cacheDao().all(),
+        )
+    }
+
+    suspend fun setQuota(bytes: Long) {
+        secrets.storageQuotaBytes = bytes
+    }
+
+    /** Evicts least-recently-used unpinned content. Never touches drafts or pinned files. */
+    suspend fun evictToFree(bytes: Long): Long = withContext(Dispatchers.IO) {
+        val protected = db.draftDao().all().map { it.fileId }.toSet() +
+            db.outboxDao().all().filter { it.state != "FAILED" }.map { it.fileId }
+        val entries = db.cacheDao().all()
+        val candidates = entries
+            .filter { !it.pinned && it.fileId !in protected }
+            .map { StoragePolicy.EvictionCandidate(it.fileId, it.size, it.lastAccess) }
+        var freed = 0L
+        for (candidate in StoragePolicy.evictionPlan(candidates, bytes)) {
+            val entry = entries.first { it.fileId == candidate.fileId }
+            files.delete(File(entry.localPath))
+            db.cacheDao().delete(entry.fileId)
+            freed += candidate.size
+        }
+        freed
+    }
+
+    suspend fun deleteLocalCopy(file: File) = withContext(Dispatchers.IO) { files.delete(file) }
+
+    private suspend fun requireApi(): HostApi =
+        api() ?: throw IllegalStateException("Pair with a PC first")
+
+    private fun deviceName(): String = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android device"
+
+    private fun pairingMessage(error: String?): String = when (error) {
+        "PAIRING_CODE_INVALID", "INVALID_CODE", "CODE_EXPIRED" ->
+            "That code is wrong or expired. Generate a new one on the PC."
+        "PROTO_VERSION_MISMATCH", "PROTO_MISMATCH" ->
+            "The PC is running a different protocol version."
+        null, "" -> "Pairing failed"
+        else -> "Pairing failed ($error)"
+    }
+
+    private fun errorCode(body: String): String? = try {
+        org.json.JSONObject(body).optString("error").takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+
+    companion object {
+        @Volatile
+        private var instance: Repository? = null
+
+        fun get(context: Context): Repository = instance ?: synchronized(this) {
+            instance ?: Repository(
+                context = context.applicationContext,
+                db = AppDatabase.get(context),
+                files = FileStore(context.applicationContext),
+                secrets = SecureStore(context.applicationContext),
+            ).also { instance = it }
+        }
+    }
+}

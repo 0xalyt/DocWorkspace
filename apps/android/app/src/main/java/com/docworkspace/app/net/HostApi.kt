@@ -1,0 +1,209 @@
+package com.docworkspace.app.net
+
+import com.google.gson.Gson
+import okhttp3.ConnectionSpec
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.TlsVersion
+import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+
+/**
+ * Minimal HTTPS client: TLS 1.3/1.2, pinned to one certificate, Bearer token
+ * auth. Every call is blocking; callers run it on Dispatchers.IO.
+ */
+class HostApi(
+    baseUrl: String,
+    fingerprint: String,
+    private val token: String? = null,
+) {
+    private val base = baseUrl.trimEnd('/')
+    private val gson = Gson()
+    private val client: OkHttpClient
+
+    init {
+        val trust = PinnedTrustManager(fingerprint)
+        val context = SSLContext.getInstance("TLS")
+        context.init(null, arrayOf<TrustManager>(trust), SecureRandom())
+        client = OkHttpClient.Builder()
+            .sslSocketFactory(context.socketFactory, trust)
+            .connectionSpecs(
+                listOf(
+                    // TLS 1.2 stays available: Android only gained a TLS 1.3
+                    // client in version 10, and this app runs on Android 8+.
+                    ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+                        .tlsVersions(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2)
+                        .build(),
+                ),
+            )
+            // Identity here is the pinned certificate, not the name in the URL.
+            // The PC's certificate is issued once, so its SAN list goes stale as
+            // soon as the router hands the PC a new address. The trust manager
+            // above already refuses every certificate except the paired one, so
+            // a hostname check can only produce false rejections.
+            .hostnameVerifier { _, _ -> true }
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    class DownloadResult(val size: Long, val rev: Long, val contentHash: String)
+
+    companion object {
+        /** Keep one document from exhausting the phone; the host enforces this too. */
+        const val MAX_TRANSFER_BYTES: Long = 64L * 1024 * 1024
+    }
+
+    fun health(): HealthDto =
+        ApiJson.decode("/v1/health", get("/v1/health"), gson, HealthDto::class.java)
+
+    fun pair(code: String, deviceId: String, deviceName: String): PairResponse {
+        val body = gson.toJson(PairRequest(code = code, deviceId = deviceId, deviceName = deviceName))
+        return ApiJson.decode("/v1/pair", post("/v1/pair", body), gson, PairResponse::class.java)
+    }
+
+    /** `/v1/roots` answers with `{ "roots": [...] }` — never a bare array. */
+    fun roots(): List<RootDto> =
+        ApiJson.decode("/v1/roots", get("/v1/roots"), gson, RootsResponse::class.java).roots
+
+    fun tree(rootId: String, dir: String): TreeResponse =
+        ApiJson.decode(
+            "/v1/tree",
+            get("/v1/tree?root_id=${encode(rootId)}&dir=${encode(dir)}"),
+            gson,
+            TreeResponse::class.java,
+        )
+
+    /**
+     * Flat inventory of a whole share. One request replaces one round trip per
+     * folder, which is what makes "keep everything" feel like a download and
+     * not a crawl.
+     */
+    fun allFiles(rootId: String, dir: String): AllFilesResponse = ApiJson.decode(
+        "/v1/files",
+        get("/v1/files?root_id=${encode(rootId)}&dir=${encode(dir)}"),
+        gson,
+        AllFilesResponse::class.java,
+    )
+
+    fun meta(fileId: String): FileMetaDto =
+        ApiJson.decode("/v1/file/$fileId", get("/v1/file/$fileId"), gson, FileMetaDto::class.java)
+
+    /**
+     * Streams a document into [target] (a temporary file owned by the caller),
+     * hashing as it writes. Nothing is promoted into place here: the caller
+     * verifies and moves the file, so a failed download never destroys the
+     * previous verified copy.
+     */
+    fun downloadTo(
+        fileId: String,
+        target: java.io.File,
+        onProgress: (written: Long, total: Long) -> Unit = { _, _ -> },
+    ): DownloadResult {
+        val request = authorized("/v1/file/$fileId/content")
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw ApiException(response.code, "download failed", response.body?.string().orEmpty())
+            }
+            val body = response.body ?: throw IOException("The PC sent no content")
+            val total = response.header("x-content-size")?.toLongOrNull()
+                ?: body.contentLength()
+            if (total > MAX_TRANSFER_BYTES) {
+                target.delete()
+                throw IOException("This document is larger than the 64 MiB transfer limit")
+            }
+            val declared = response.header("x-content-sha256")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var written = 0L
+            target.parentFile?.mkdirs()
+            java.io.FileOutputStream(target).use { out ->
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        written += read
+                        if (written > MAX_TRANSFER_BYTES) {
+                            throw IOException("The PC sent more than the 64 MiB transfer limit")
+                        }
+                        onProgress(written, total)
+                    }
+                }
+                out.flush()
+                out.fd.sync()
+            }
+            if (total > 0 && written != total) {
+                target.delete()
+                throw IOException("The transfer stopped early ($written of $total bytes)")
+            }
+            if (!declared.isNullOrBlank()) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actual != declared.lowercase()) {
+                    target.delete()
+                    throw IOException("downloaded content failed integrity check")
+                }
+            } else {
+                digest.digest()
+            }
+            return DownloadResult(
+                size = written,
+                rev = response.header("x-file-rev")?.toLongOrNull() ?: 0,
+                contentHash = response.header("x-content-hash").orEmpty(),
+            )
+        }
+    }
+
+    fun pushOp(op: OpPushRequest): OpResult =
+        ApiJson.decode("/v1/ops", post("/v1/ops", gson.toJson(op)), gson, OpResult::class.java)
+
+    fun queryOp(opId: String): OpResult = ApiJson.decode(
+        "/v1/ops/query",
+        post("/v1/ops/query", gson.toJson(mapOf("op_id" to opId))),
+        gson,
+        OpResult::class.java,
+    )
+
+    private fun authorized(path: String): Request {
+        val builder = Request.Builder().url(base + path).get()
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        return builder.build()
+    }
+
+    private fun get(path: String): String {
+        client.newCall(authorized(path)).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, "GET $path failed", body)
+            // A captive portal or a proxy can answer 200 with HTML: treat that as
+            // a contract failure instead of letting the parser fail obscurely.
+            val type = response.header("Content-Type").orEmpty()
+            if (!type.contains("json", ignoreCase = true)) {
+                throw ApiContractException(path, "a non-JSON reply ($type)")
+            }
+            return body
+        }
+    }
+
+    private fun post(path: String, json: String): String {
+        val builder = Request.Builder()
+            .url(base + path)
+            .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        client.newCall(builder.build()).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, "POST $path failed", body)
+            return body
+        }
+    }
+
+    private fun encode(value: String): String =
+        java.net.URLEncoder.encode(value, "UTF-8")
+}

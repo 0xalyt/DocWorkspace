@@ -1,0 +1,116 @@
+package com.docworkspace.app
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.docworkspace.app.core.DocState
+import com.docworkspace.app.data.AppDatabase
+import com.docworkspace.app.data.CacheEntry
+import com.docworkspace.app.data.ConflictEntity
+import com.docworkspace.app.data.DraftEntity
+import com.docworkspace.app.data.FileStore
+import com.docworkspace.app.data.OutboxEntity
+import com.docworkspace.app.data.Repository
+import com.docworkspace.app.data.SecureStore
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Real Room database, real DAOs, in-memory. This covers the folder-state batch
+ * added for Phase 8: one page of documents must cost a handful of queries, not
+ * four per file, and it must produce the same state as the single-file path.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RepositoryStatesTest {
+    private lateinit var context: Context
+    private lateinit var db: AppDatabase
+    private lateinit var files: FileStore
+    private lateinit var repo: Repository
+    private val queries = CopyOnWriteArrayList<String>()
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryCallback({ sql, _ -> queries.add(sql) }, Executor { it.run() })
+            .build()
+        files = FileStore(context)
+        repo = Repository(context, db, files, SecureStore(context))
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private fun entry(id: String, pinned: Boolean = false): CacheEntry {
+        val local = File(files.cacheDir, "$id.md")
+        local.writeText("# $id\n")
+        return CacheEntry(
+            fileId = id,
+            hostId = "host",
+            rootId = "root",
+            relPath = "$id.md",
+            name = "$id.md",
+            size = local.length(),
+            rev = 1,
+            contentHash = "hash-$id",
+            localPath = local.absolutePath,
+            cachedAt = 1,
+            lastAccess = 1,
+            pinned = pinned,
+            pinReason = null,
+        )
+    }
+
+    @Test
+    fun folderStatesUseFourQueriesAndMatchTheSingleFilePath() = runBlocking {
+        val entries = (1..40).map { entry("doc-$it", pinned = it % 10 == 0) }
+        entries.forEach { db.cacheDao().upsert(it) }
+        db.draftDao().upsert(DraftEntity("doc-2", 1, "unsaved", 1))
+        db.outboxDao().upsert(
+            OutboxEntity("op-1", "doc-3", 1, "queued edit", null, "QUEUED", 0, null, 1),
+        )
+        db.conflictDao().insert(
+            ConflictEntity("conflict-1", "doc-4", "doc-4.md", "mine", 1, 2, "host", "changed", 1, null),
+        )
+
+        queries.clear()
+        val states = repo.statesFor(entries.map { it.fileId })
+        val batchQueries = queries.size
+        println("statesFor(${entries.size}) queries=$batchQueries: ${queries.joinToString(" | ")}")
+
+        assertEquals(entries.size, states.size)
+        assertTrue("expected a constant number of statements, saw $batchQueries", batchQueries <= 8)
+        assertEquals(DocState.SAVED_LOCALLY, states["doc-2"])
+        assertEquals(DocState.CONFLICT, states["doc-4"])
+        assertTrue(states["doc-1"] != null)
+        for (id in listOf("doc-1", "doc-2", "doc-3", "doc-4", "doc-10")) {
+            assertEquals("single-file state must agree for $id", repo.stateFor(id), states[id])
+        }
+
+        queries.clear()
+        repo.stateFor("doc-1")
+        assertTrue("single-file path still works", queries.isNotEmpty())
+    }
+
+    @Test
+    fun pinnedQueriesExcludeUnpinnedAndCountCorrectly() = runBlocking {
+        (1..5).forEach { db.cacheDao().upsert(entry("pin-$it", pinned = it <= 2)) }
+        assertEquals(2, repo.pinnedCount())
+        val pinned = repo.pinnedEntries()
+        assertEquals(listOf("pin-1.md", "pin-2.md"), pinned.map { it.name }.sorted())
+    }
+}

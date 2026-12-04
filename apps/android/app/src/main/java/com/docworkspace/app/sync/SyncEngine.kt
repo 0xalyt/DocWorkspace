@@ -1,0 +1,680 @@
+package com.docworkspace.app.sync
+
+import com.docworkspace.app.core.ConflictNaming
+import com.docworkspace.app.core.Delivery
+import com.docworkspace.app.core.SyncOutcome
+import com.docworkspace.app.core.SyncRetry
+import com.docworkspace.app.data.AppDatabase
+import com.docworkspace.app.data.CacheEntry
+import com.docworkspace.app.data.ConflictEntity
+import com.docworkspace.app.data.DraftEntity
+import com.docworkspace.app.data.FileStore
+import com.docworkspace.app.data.HostEntity
+import com.docworkspace.app.data.OutboxEntity
+import com.docworkspace.app.net.ApiException
+import com.docworkspace.app.net.HostApi
+import com.docworkspace.app.net.OpPushRequest
+import com.docworkspace.app.net.OpResult
+import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Pushes queued operations, then reconciles what the host actually committed.
+ *
+ * Rules:
+ *  - an op is never deleted until the host's response (or a follow-up query)
+ *    proves it reached a revision;
+ *  - an unknown transport outcome is recorded as UNKNOWN, not guessed;
+ *  - a conflict preserves local bytes and never overwrites either side.
+ */
+class SyncEngine(
+    private val db: AppDatabase,
+    private val files: FileStore,
+    private val api: suspend () -> HostApi?,
+) {
+
+    data class Report(
+        val applied: Int,
+        val conflicts: Int,
+        val failed: Int,
+        val unknown: Int,
+        val message: String?,
+        /** Files whose PC bytes were copied down during this run. */
+        val pulled: Int = 0,
+        /** Ops still queued because the PC could not be reached at all. */
+        val waiting: Int = 0,
+    )
+
+    /** One queued edit, described for the Sync details surface. */
+    data class SyncIssue(
+        val opId: String,
+        val fileId: String,
+        val name: String,
+        val baseRev: Long,
+        val state: String,
+        val stage: String,
+        val attempts: Int,
+        val detail: String?,
+    )
+
+    data class PullResult(val updated: Int, val deleted: Int, val failed: Int)
+
+    /**
+     * One full round trip: push local edits, then bring every cached copy up to
+     * the PC's current revision. A file that has a draft or a queued op belongs
+     * to the local user and is never overwritten by a pull.
+     */
+    suspend fun syncAll(force: Boolean = false): Report = gate.withLock { syncAllLocked(force) }
+
+    private suspend fun syncAllLocked(force: Boolean): Report {
+        val pushed = syncPendingLocked(force)
+        val client = api() ?: return pushed
+        val pulled = pullChanges(client)
+        val message = when {
+            pushed.applied > 0 && pulled.updated > 0 ->
+                "${pushed.applied} sent to PC · ${pulled.updated} updated from PC"
+            pushed.applied > 0 -> pushed.message
+            pulled.updated > 0 -> "${pulled.updated} updated from PC"
+            pulled.deleted > 0 -> "${pulled.deleted} removed on the PC"
+            pushed.message != null -> pushed.message
+            pulled.failed > 0 -> "Could not check every file — retry when the PC is reachable"
+            else -> null
+        }
+        return pushed.copy(
+            failed = pushed.failed + pulled.failed,
+            message = message,
+            pulled = pulled.updated,
+        )
+    }
+
+    suspend fun syncPending(force: Boolean = false): Report = gate.withLock { syncPendingLocked(force) }
+
+    private suspend fun syncPendingLocked(force: Boolean): Report {
+        val client = api() ?: return Report(0, 0, 0, 0, "Not connected to a host")
+        // A row still marked SYNCING belongs to a process that died mid-push.
+        // Its op id and frozen payload survived, and the host is idempotent on
+        // that id, so it goes back on the queue unchanged.
+        db.outboxDao().requeueStale()
+        var applied = 0
+        var conflicts = 0
+        var failed = 0
+        var unknown = 0
+        var waiting = 0
+        for (queued in db.outboxDao().pending()) {
+            val now = System.currentTimeMillis()
+            // Respect the backoff window unless this run was requested by hand.
+            // The row stays QUEUED, so nothing is lost by skipping it here.
+            if (!force && queued.lastAttemptAt > 0 &&
+                now < SyncRetry.dueAt(queued.lastAttemptAt, queued.attempts)
+            ) {
+                continue
+            }
+            val op = queued.copy(
+                state = "SYNCING",
+                attempts = queued.attempts + 1,
+                lastAttemptAt = now,
+            )
+            db.outboxDao().update(op)
+            val result: OpResult = try {
+                client.pushOp(
+                    OpPushRequest(
+                        opId = op.opId,
+                        fileId = op.fileId,
+                        baseRev = op.baseRev,
+                        kind = op.kind,
+                        contentB64 = android.util.Base64.encodeToString(
+                            op.content.toByteArray(Charsets.UTF_8),
+                            android.util.Base64.NO_WRAP,
+                        ),
+                        rootId = op.rootId.ifBlank { null },
+                        dirPath = op.dirPath,
+                        name = op.fileName.ifBlank { null },
+                    ),
+                )
+            } catch (error: ApiException) {
+                val queried = queryOutcome(client, op.opId)
+                if (queried != null) {
+                    when (handleResult(op, queried)) {
+                        Handling.APPLIED -> applied++
+                        Handling.CONFLICT -> conflicts++
+                        Handling.FAILED -> failed++
+                        Handling.RETRY -> waiting++
+                        Handling.UNKNOWN -> unknown++
+                    }
+                    continue
+                }
+                if (error.code in 400..499) {
+                    db.outboxDao().update(op.copy(state = "FAILED", lastError = error.message))
+                    failed++
+                } else {
+                    db.outboxDao().update(op.copy(state = "UNKNOWN", lastError = error.message))
+                    unknown++
+                }
+                continue
+            } catch (error: IOException) {
+                when (SyncOutcome.classify(error)) {
+                    // The socket was never opened, so the PC cannot have the
+                    // edit. This is a wait, not an unknown outcome.
+                    Delivery.NOT_SENT -> {
+                        if (SyncRetry.exhausted(op.attempts)) {
+                            // Bounded: stop burning battery and tell the person
+                            // instead of hiding a permanently broken setup.
+                            db.outboxDao().update(
+                                op.copy(
+                                    state = "FAILED",
+                                    lastError = "automatic retries stopped after ${op.attempts} attempts; tap Retry",
+                                ),
+                            )
+                            failed++
+                        } else {
+                            db.outboxDao().update(
+                                op.copy(
+                                    state = "QUEUED",
+                                    lastError = "your PC was not reachable (${error.javaClass.simpleName})",
+                                ),
+                            )
+                            waiting++
+                        }
+                    }
+                    // The request may have arrived; only the host can settle it.
+                    Delivery.AMBIGUOUS -> {
+                        val queried = queryOutcome(client, op.opId)
+                        if (queried != null) {
+                            when (handleResult(op, queried)) {
+                                Handling.APPLIED -> applied++
+                                Handling.CONFLICT -> conflicts++
+                                Handling.FAILED -> failed++
+                                Handling.RETRY -> waiting++
+                                Handling.UNKNOWN -> unknown++
+                            }
+                        } else {
+                            db.outboxDao().update(
+                                op.copy(
+                                    state = "UNKNOWN",
+                                    lastError = "the edit was sent but the PC's result could not be read",
+                                ),
+                            )
+                            unknown++
+                        }
+                    }
+                }
+                continue
+            }
+            when (handleResult(op, result)) {
+                Handling.APPLIED -> applied++
+                Handling.CONFLICT -> conflicts++
+                Handling.FAILED -> failed++
+                Handling.RETRY -> {
+                    db.outboxDao().update(op.copy(state = "QUEUED", lastError = result.detail))
+                    waiting++
+                }
+                Handling.UNKNOWN -> unknown++
+            }
+        }
+        val message = SyncOutcome.message(applied, conflicts, unknown, waiting, failed)
+        return Report(applied, conflicts, failed, unknown, message, waiting = waiting)
+    }
+
+    /**
+     * Pulls PC-side changes into cached documents. Returns counts for the UI so
+     * the user is told when the PC's original files replaced the local copy.
+     */
+    suspend fun pullChanges(client: HostApi): PullResult {
+        var updated = 0
+        var deleted = 0
+        var failed = 0
+        // Read the three "do not overwrite" sets once. This used to run three
+        // queries per cached document on every sync; with 1,000 cached files
+        // that was 3,000 Room round trips before the first network call.
+        val drafts = db.draftDao().all().map { it.fileId }.toSet()
+        val active = setOf("QUEUED", "SYNCING", "UNKNOWN", "ACKNOWLEDGED")
+        val pending = db.outboxDao().all()
+            .filter { it.state in active }
+            .map { it.fileId }
+            .toSet()
+        val conflicted = db.conflictDao().open().map { it.fileId }.toSet()
+        for (entry in db.cacheDao().all()) {
+            // Local work always wins: a draft or a queued op is not overwritten.
+            if (entry.fileId in drafts || entry.fileId in pending || entry.fileId in conflicted) continue
+            when (refreshEntry(client, entry)) {
+                Refresh.UPDATED -> updated++
+                Refresh.DELETED -> deleted++
+                Refresh.UNCHANGED -> Unit
+                Refresh.FAILED -> failed++
+            }
+        }
+        return PullResult(updated, deleted, failed)
+    }
+
+    private enum class Refresh { UNCHANGED, UPDATED, DELETED, FAILED }
+
+    private suspend fun refreshEntry(client: HostApi, entry: CacheEntry): Refresh {
+        return try {
+            val meta = client.meta(entry.fileId)
+            val sameContent = meta.contentHash.isNotBlank() && meta.contentHash == entry.contentHash
+            if (sameContent) {
+                if (meta.rev != entry.rev || entry.hostDeleted) {
+                    db.cacheDao().upsert(entry.copy(rev = meta.rev, hostDeleted = false))
+                }
+                return Refresh.UNCHANGED
+            }
+            val target = files.fileFor(entry)
+            val staging = files.tempFor(target)
+            val download = try {
+                client.downloadTo(entry.fileId, staging)
+            } catch (error: Exception) {
+                files.delete(staging)
+                throw error
+            }
+            if (meta.size > 0 && download.size != meta.size) {
+                files.delete(staging)
+                return Refresh.FAILED
+            }
+            files.promote(staging, target)
+            db.cacheDao().upsert(
+                entry.copy(
+                    size = download.size,
+                    rev = if (download.rev > 0) download.rev else meta.rev,
+                    contentHash = download.contentHash.ifBlank { meta.contentHash },
+                    lastAccess = System.currentTimeMillis(),
+                    acknowledged = true,
+                    hostDeleted = false,
+                ),
+            )
+            Refresh.UPDATED
+        } catch (error: ApiException) {
+            if (error.code == 404 || error.code == 410) {
+                // The PC no longer has this file. Keep local bytes, but stop
+                // claiming they are current.
+                if (!entry.hostDeleted) db.cacheDao().upsert(entry.copy(hostDeleted = true))
+                Refresh.DELETED
+            } else {
+                Refresh.FAILED
+            }
+        } catch (_: IOException) {
+            Refresh.FAILED
+        }
+    }
+
+    /** Pull one document (used when it is opened) — true if the bytes changed. */
+    suspend fun refreshDocument(client: HostApi, fileId: String): Boolean {
+        val entry = db.cacheDao().find(fileId) ?: return false
+        if (db.draftDao().find(fileId) != null) return false
+        if (db.outboxDao().activeFor(fileId) != null) return false
+        return refreshEntry(client, entry) == Refresh.UPDATED
+    }
+
+    private suspend fun queryOutcome(client: HostApi, opId: String): OpResult? =
+        try {
+            client.queryOp(opId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+
+    private enum class Handling { APPLIED, CONFLICT, FAILED, RETRY, UNKNOWN }
+
+    private suspend fun handleResult(op: OutboxEntity, result: OpResult): Handling =
+        when (result.status) {
+            "APPLIED" -> {
+                // Host committed. Record that durably before touching local
+                // state, so a crash here resumes reconciliation instead of
+                // re-sending the edit as if it had never landed.
+                db.outboxDao().update(op.copy(state = "ACKNOWLEDGED", hostHash = result.contentHash))
+                try {
+                    if (op.kind == KIND_CREATE_FILE || op.kind == KIND_CREATE_FOLDER) {
+                        reconcileCreate(op, result)
+                    } else {
+                        reconcile(op, result.newRev, result.contentHash ?: "", result.currentHash)
+                    }
+                    Handling.APPLIED
+                } catch (error: Exception) {
+                    // The PC has the bytes; only the local copy is unfinished.
+                    // The op id is unchanged, so retrying stays idempotent.
+                    db.outboxDao().update(
+                        op.copy(
+                            state = "ACKNOWLEDGED",
+                            lastError = "the PC has the edit; finishing the local copy (${error.javaClass.simpleName})",
+                        ),
+                    )
+                    Handling.RETRY
+                }
+            }
+            "CONFLICT" -> {
+                recordConflict(op, result)
+                Handling.CONFLICT
+            }
+            "REJECTED" -> {
+                db.outboxDao().update(
+                    op.copy(state = "FAILED", lastError = result.detail ?: result.error ?: "rejected"),
+                )
+                Handling.FAILED
+            }
+            "IN_PROGRESS" -> {
+                if (SyncRetry.exhausted(op.attempts)) {
+                    db.outboxDao().update(
+                        op.copy(
+                            state = "FAILED",
+                            lastError = "the PC has not finished this edit; open Sync details",
+                        ),
+                    )
+                    Handling.FAILED
+                } else {
+                    db.outboxDao().update(op.copy(state = "QUEUED"))
+                    Handling.RETRY
+                }
+            }
+            "NOT_FOUND" -> {
+                // No durable intent on the host: it never received this op, so
+                // the identical id and payload are safe to send again.
+                db.outboxDao().update(op.copy(state = "QUEUED", lastError = "not received by the PC yet"))
+                Handling.RETRY
+            }
+            "UNKNOWN_RECOVERY" -> {
+                db.outboxDao().update(
+                    op.copy(
+                        state = "UNKNOWN",
+                        lastError = "the PC has the edit but cannot yet prove it was written; it needs recovery",
+                    ),
+                )
+                Handling.UNKNOWN
+            }
+            else -> {
+                db.outboxDao().update(op.copy(state = "UNKNOWN", lastError = result.error ?: "unrecognised status"))
+                Handling.UNKNOWN
+            }
+        }
+
+    private suspend fun reconcile(op: OutboxEntity, newRev: Long, hash: String, hostHash: String?) {
+        val entry = db.cacheDao().find(op.fileId)
+        val bytes = op.content.toByteArray(Charsets.UTF_8)
+        val target = entry?.let { files.fileFor(it) } ?: files.cacheFile(op.fileId, displayNameFor(op.fileId))
+        files.writeSynced(target, bytes)
+        val base = entry ?: CacheEntry(
+            fileId = op.fileId,
+            hostId = db.hostDao().first()?.id ?: "",
+            rootId = "",
+            relPath = displayNameFor(op.fileId),
+            name = displayNameFor(op.fileId),
+            size = bytes.size.toLong(),
+            rev = newRev,
+            contentHash = hash.ifBlank { hostHash.orEmpty() },
+            localPath = target.absolutePath,
+            cachedAt = System.currentTimeMillis(),
+            lastAccess = System.currentTimeMillis(),
+            pinned = false,
+            pinReason = null,
+        )
+        db.cacheDao().upsert(
+            base.copy(
+                rev = newRev,
+                contentHash = hash.ifBlank { hostHash.orEmpty() },
+                size = bytes.size.toLong(),
+                localPath = target.absolutePath,
+                lastAccess = System.currentTimeMillis(),
+                acknowledged = true,
+            ),
+        )
+        db.outboxDao().delete(op.opId)
+        val draft = db.draftDao().find(op.fileId)
+        if (draft != null) {
+            if (draft.content == op.content) {
+                db.draftDao().delete(op.fileId)
+            } else {
+                // An autosave landed while this operation was in flight. Keeping
+                // it only as a draft left the newest text unsent until the next
+                // keystroke, so the PC stayed behind. Queue it under its own op
+                // id against the revision the PC just confirmed; the fresh id
+                // is required because this one is already committed.
+                val updated = draft.copy(baseRev = newRev)
+                db.draftDao().upsert(updated)
+                db.outboxDao().upsert(
+                    OutboxEntity(
+                        opId = UUID.randomUUID().toString(),
+                        fileId = op.fileId,
+                        baseRev = newRev,
+                        content = updated.content,
+                        hostHash = null,
+                        state = "QUEUED",
+                        attempts = 0,
+                        lastError = null,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * A created file needs a cache row under the host's own id, never the local
+     * placeholder used while it was queued. The local bytes are the bytes that
+     * were sent, so the verified copy is written once and acknowledged.
+     */
+    private suspend fun reconcileCreate(op: OutboxEntity, result: OpResult) {
+        if (op.kind == KIND_CREATE_FOLDER) {
+            db.outboxDao().delete(op.opId)
+            return
+        }
+        val fileId = result.fileId?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("the PC created the file but returned no id")
+        val bytes = op.content.toByteArray(Charsets.UTF_8)
+        val name = result.name?.takeIf { it.isNotBlank() } ?: op.fileName
+        val relPath = if (op.dirPath.isBlank()) name else "${op.dirPath}/$name"
+        val target = files.cacheFile(fileId, name)
+        files.writeSynced(target, bytes)
+        val existing = db.cacheDao().find(fileId)
+        val now = System.currentTimeMillis()
+        val entry = (existing ?: CacheEntry(
+            fileId = fileId,
+            hostId = db.hostDao().first()?.id ?: "",
+            rootId = op.rootId,
+            relPath = relPath,
+            name = name,
+            size = bytes.size.toLong(),
+            rev = result.newRev,
+            contentHash = result.contentHash.orEmpty(),
+            localPath = target.absolutePath,
+            cachedAt = now,
+            lastAccess = now,
+            pinned = false,
+            pinReason = null,
+        )).copy(
+            size = bytes.size.toLong(),
+            rev = if (result.newRev > 0) result.newRev else 1,
+            contentHash = result.contentHash.orEmpty(),
+            localPath = target.absolutePath,
+            rootId = op.rootId,
+            relPath = relPath,
+            name = name,
+            lastAccess = now,
+            acknowledged = true,
+            hostDeleted = false,
+        )
+        db.cacheDao().upsert(entry)
+        db.outboxDao().delete(op.opId)
+    }
+
+    private suspend fun displayNameFor(fileId: String): String =
+        db.cacheDao().find(fileId)?.name ?: "document-$fileId"
+
+    private suspend fun recordConflict(op: OutboxEntity, result: OpResult) {
+        val existing = db.conflictDao().openFor(op.fileId)
+        val entry = db.cacheDao().find(op.fileId)
+        val name = result.conflictName ?: entry?.name ?: "document"
+        db.conflictDao().insert(
+            ConflictEntity(
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                fileId = op.fileId,
+                name = name,
+                localContent = op.content,
+                localBaseRev = op.baseRev,
+                hostRev = if (result.currentRev > 0) result.currentRev else result.newRev,
+                hostHash = result.currentHash ?: result.contentHash,
+                reason = result.detail ?: result.error ?: "host revision changed",
+                createdAt = System.currentTimeMillis(),
+                resolvedAt = null,
+            ),
+        )
+        // Preserve local bytes on disk as well, independent of the database.
+        val conflictFile = files.cacheFile(op.fileId, name)
+        files.writeSynced(conflictFile, op.content)
+        db.outboxDao().update(
+            op.copy(state = "FAILED", lastError = "conflict awaiting resolution", hostHash = result.contentHash),
+        )
+    }
+
+    /** Explicit user choice: overwrite the host with the local version. */
+    suspend fun keepMine(conflict: ConflictEntity): Report {
+        val client = api() ?: return Report(0, 0, 0, 0, "Not connected to a host")
+        val op = OutboxEntity(
+            opId = UUID.randomUUID().toString(),
+            fileId = conflict.fileId,
+            baseRev = conflict.hostRev,
+            content = conflict.localContent,
+            hostHash = null,
+            state = "QUEUED",
+            attempts = 0,
+            lastError = null,
+            createdAt = System.currentTimeMillis(),
+        )
+        db.outboxDao().upsert(op)
+        db.draftDao().upsert(
+            DraftEntity(
+                fileId = conflict.fileId,
+                baseRev = conflict.hostRev,
+                content = conflict.localContent,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        val report = syncPending()
+        // Only a deleted outbox row proves the PC took these bytes: reconcile
+        // removes it after an APPLIED reply. A row still queued, unknown or
+        // failed means the choice has not reached the PC, so the conflict must
+        // stay on screen instead of disappearing into a silent retry.
+        if (db.outboxDao().find(op.opId) == null) {
+            db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
+        }
+        client.health()
+        return report
+    }
+
+    /** Explicit user choice: take the PC version, discard the local edit. */
+    suspend fun keepHost(conflict: ConflictEntity): Boolean {
+        val client = api() ?: return false
+        val entry = db.cacheDao().find(conflict.fileId)
+        val target = entry?.let { files.fileFor(it) } ?: files.cacheFile(conflict.fileId, conflict.name)
+        val staging = files.tempFor(target)
+        val download = try {
+            client.downloadTo(conflict.fileId, staging)
+        } catch (_: IOException) {
+            files.delete(staging)
+            return false
+        } catch (_: ApiException) {
+            files.delete(staging)
+            return false
+        }
+        files.promote(staging, target)
+        val current = entry ?: CacheEntry(
+            fileId = conflict.fileId,
+            hostId = db.hostDao().first()?.id ?: "",
+            rootId = "",
+            relPath = conflict.name,
+            name = conflict.name,
+            size = download.size,
+            rev = download.rev,
+            contentHash = download.contentHash,
+            localPath = target.absolutePath,
+            cachedAt = System.currentTimeMillis(),
+            lastAccess = System.currentTimeMillis(),
+            pinned = false,
+            pinReason = null,
+        )
+        db.cacheDao().upsert(
+            current.copy(
+                size = download.size,
+                rev = download.rev,
+                contentHash = download.contentHash,
+                localPath = target.absolutePath,
+                lastAccess = System.currentTimeMillis(),
+                acknowledged = true,
+            ),
+        )
+        db.draftDao().delete(conflict.fileId)
+        db.outboxDao().activeFor(conflict.fileId)?.let { db.outboxDao().delete(it.opId) }
+        db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
+        return true
+    }
+
+    /**
+     * Keep both versions: the local text is written to a visible local copy
+     * (the PC copy stays authoritative for the document itself).
+     */
+    suspend fun keepBoth(conflict: ConflictEntity): Boolean {
+        val copyName = ConflictNaming.uniqueCopyName(
+            conflict.name,
+            System.currentTimeMillis(),
+            files.existingNames(),
+        )
+        val target = files.copyFile(copyName)
+        files.writeSynced(target, conflict.localContent)
+        if (!keepHost(conflict)) return false
+        return true
+    }
+
+    /**
+     * Everything the phone still owes the PC, phrased for the diagnostics
+     * surface. Read-only: it never changes an operation's state.
+     */
+    suspend fun issues(): List<SyncIssue> =
+        db.outboxDao().all().map { op ->
+            SyncIssue(
+                opId = op.opId,
+                fileId = op.fileId,
+                name = db.cacheDao().find(op.fileId)?.name
+                    ?: op.fileName.ifBlank { "New item" },
+                baseRev = op.baseRev,
+                state = op.state,
+                stage = SyncOutcome.stage(op.state),
+                attempts = op.attempts,
+                detail = op.lastError,
+            )
+        }
+
+    suspend fun retryUnknown(): Report = gate.withLock {
+        for (op in db.outboxDao().all()) {
+            if (op.state == "UNKNOWN") {
+                db.outboxDao().update(op.copy(state = "QUEUED"))
+            }
+        }
+        syncPendingLocked(force = true)
+    }
+
+    /**
+     * Manual Retry. Requeues work that gave up, but never a row that belongs to
+     * an open conflict: that needs Keep mine / Keep the PC copy / Keep both, not
+     * a blind resend.
+     */
+    suspend fun retryFailed(): Int = gate.withLock {
+        var count = 0
+        for (op in db.outboxDao().failed()) {
+            if (db.conflictDao().openFor(op.fileId) != null) continue
+            db.outboxDao().update(
+                op.copy(state = "QUEUED", attempts = 0, lastAttemptAt = 0, lastError = null),
+            )
+            count++
+        }
+        count
+    }
+
+    suspend fun host(): HostEntity? = db.hostDao().first()
+
+    private companion object {
+        /** One sync per process: WorkManager and the UI must not race the queue. */
+        val gate = Mutex()
+        const val KIND_CREATE_FILE = "create_file"
+        const val KIND_CREATE_FOLDER = "create_folder"
+    }
+}

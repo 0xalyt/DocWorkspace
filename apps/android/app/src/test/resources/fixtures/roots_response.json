@@ -1,0 +1,6 @@
+{
+  "roots": [
+    { "root_id": "root-notes", "name": "Notes", "kind": "folder" },
+    { "root_id": "root-specs", "name": "Specs", "kind": "file" }
+  ]
+}

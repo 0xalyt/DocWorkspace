@@ -1,0 +1,875 @@
+use anyhow::{Context, Result};
+use axum::{
+    extract::{DefaultBodyLimit, Path as AxumPath, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use base64::Engine as _;
+use hyper_util::rt::TokioIo;
+use hyper_util::service::TowerToHyperService;
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+
+use crate::{db, identity, index, ops, util};
+
+pub const PROTO_VERSION: &str = "1.0.0";
+/// The largest single document the host will hand to a phone. It matches the
+/// 64 MiB request ceiling and keeps one approved huge file from exhausting
+/// memory on either side. Files above it stay readable on the PC only.
+pub const MAX_TRANSFER_BYTES: i64 = 64 * 1024 * 1024;
+const FIRST_PORT: u16 = 47821;
+const LAST_PORT: u16 = 47840;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub port: u16,
+}
+
+/// Failed pairing attempts inside the current window. A six-digit code is only
+/// safe while guessing stays expensive, so misses are counted and the endpoint
+/// locks itself instead of answering an unlimited number of guesses.
+static PAIR_FAILURES: OnceLock<Mutex<Vec<i64>>> = OnceLock::new();
+const PAIR_WINDOW_MS: i64 = 5 * 60 * 1000;
+const PAIR_MAX_FAILURES: usize = 8;
+
+fn pair_failures() -> &'static Mutex<Vec<i64>> {
+    PAIR_FAILURES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn pairing_locked(now: i64) -> bool {
+    let mut guard = pair_failures().lock().unwrap_or_else(|p| p.into_inner());
+    guard.retain(|at| now - *at < PAIR_WINDOW_MS);
+    guard.len() >= PAIR_MAX_FAILURES
+}
+
+fn record_pair_failure(now: i64) {
+    pair_failures()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(now);
+}
+
+fn clear_pair_failures() {
+    pair_failures()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clear();
+}
+
+pub async fn start() -> Result<u16> {
+    let ident = identity::get();
+    let (listener, port) = bind().await?;
+    let state = AppState { port };
+
+    let certs = vec![rustls::pki_types::CertificateDer::from(
+        ident.cert_der.clone(),
+    )];
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
+        ident.key_der.clone(),
+    ));
+    // TLS 1.2 is offered alongside 1.3 because Android only ships a TLS 1.3
+    // client from version 10 onward, and this app supports Android 8 and newer.
+    // The phone pins this exact certificate either way.
+    let mut tls = rustls::ServerConfig::builder_with_protocol_versions(&[
+        &rustls::version::TLS13,
+        &rustls::version::TLS12,
+    ])
+    .with_no_client_auth()
+    .with_single_cert(certs, key)
+    .context("building TLS server config")?;
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let acceptor = TlsAcceptor::from(Arc::new(tls));
+
+    let app = router(state);
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _peer) = match listener.accept().await {
+                Ok(pair) => pair,
+                Err(e) => {
+                    eprintln!("[server] accept failed: {e}");
+                    continue;
+                }
+            };
+            let acceptor = acceptor.clone();
+            let app = app.clone();
+            tokio::spawn(async move {
+                // A peer that opens TCP and never finishes the handshake must
+                // not occupy a task indefinitely. Ten seconds is far longer
+                // than a phone on the same LAN needs.
+                let accepted =
+                    tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(tcp))
+                        .await;
+                match accepted {
+                    Ok(Ok(stream)) => {
+                        let io = TokioIo::new(stream);
+                        let service = TowerToHyperService::new(app);
+                        if let Err(e) = hyper::server::conn::http1::Builder::new()
+                            .serve_connection(io, service)
+                            .await
+                        {
+                            // Clients drop connections routinely; only unexpected
+                            // protocol errors are worth a log line.
+                            let text = e.to_string();
+                            if !text.contains("connection closed") && !text.contains("reset") {
+                                eprintln!("[server] connection error: {text}");
+                            }
+                        }
+                    }
+                    Ok(Err(e)) => eprintln!("[server] TLS handshake failed: {e}"),
+                    Err(_) => eprintln!("[server] TLS handshake timed out"),
+                }
+            });
+        }
+    });
+
+    Ok(port)
+}
+
+async fn bind() -> Result<(TcpListener, u16)> {
+    let mut last_error = None;
+    for port in FIRST_PORT..=LAST_PORT {
+        match TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(listener) => return Ok((listener, port)),
+            Err(e) => last_error = Some(e),
+        }
+    }
+    Err(anyhow::anyhow!(
+        "could not bind a port {FIRST_PORT}-{LAST_PORT}: {}",
+        last_error
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "unknown error".into())
+    ))
+}
+
+pub(crate) fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/v1/health", get(health))
+        .route("/v1/pair", post(pair))
+        .route("/v1/roots", get(roots))
+        .route("/v1/tree", get(tree))
+        .route("/v1/files", get(all_files))
+        .route("/v1/file/:file_id", get(file_meta))
+        .route("/v1/file/:file_id/content", get(file_content))
+        .route("/v1/ops", post(push_op))
+        .route("/v1/ops/query", post(query_op))
+        .route("/v1/conflicts", get(conflicts))
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .with_state(state)
+}
+
+struct ApiError {
+    status: StatusCode,
+    code: &'static str,
+    detail: String,
+}
+
+impl ApiError {
+    fn unauthorized() -> Self {
+        Self {
+            status: StatusCode::UNAUTHORIZED,
+            code: "AUTH_REQUIRED",
+            detail: "a device token is required".into(),
+        }
+    }
+    fn not_allowed(detail: impl ToString) -> Self {
+        Self {
+            status: StatusCode::FORBIDDEN,
+            code: "PATH_NOT_ALLOWED",
+            detail: detail.to_string(),
+        }
+    }
+    /// The resource exists but this device may not use it right now: paused,
+    /// explicitly denied, or shared as View only for a write.
+    fn unavailable(code: &'static str, detail: impl ToString) -> Self {
+        Self {
+            status: StatusCode::FORBIDDEN,
+            code,
+            detail: detail.to_string(),
+        }
+    }
+    fn internal(detail: impl ToString) -> Self {
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            code: "INTERNAL",
+            detail: detail.to_string(),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(json!({ "ok": false, "error": self.code, "detail": self.detail })),
+        )
+            .into_response()
+    }
+}
+
+fn authorize(headers: &HeaderMap) -> Result<String, ApiError> {
+    let value = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(ApiError::unauthorized)?;
+    let token = value
+        .strip_prefix("Bearer ")
+        .ok_or_else(ApiError::unauthorized)?;
+    identity::authenticate_token(token.trim()).ok_or_else(|| ApiError {
+        status: StatusCode::UNAUTHORIZED,
+        code: "DEVICE_REVOKED",
+        detail: "this device is not paired or was revoked".into(),
+    })
+}
+
+async fn health(State(state): State<AppState>) -> impl IntoResponse {
+    let ident = identity::get();
+    Json(json!({
+        "ok": true,
+        "app": "DocWorkspace",
+        "proto_version": PROTO_VERSION,
+        "host_id": ident.host_id,
+        "host_name": ident.host_name,
+        "fingerprint": ident.fingerprint,
+        "port": state.port,
+    }))
+}
+
+#[derive(Deserialize)]
+struct PairBody {
+    code: String,
+    device_id: Option<String>,
+    device_name: Option<String>,
+    proto_version: Option<String>,
+}
+
+async fn pair(State(state): State<AppState>, Json(body): Json<PairBody>) -> Response {
+    let ident = identity::get();
+    if let Some(version) = &body.proto_version {
+        let major = version.split('.').next().unwrap_or("");
+        if major != PROTO_VERSION.split('.').next().unwrap_or("") {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "PROTO_VERSION_MISMATCH" })),
+            )
+                .into_response();
+        }
+    }
+
+    let now = db::now_ms();
+    if pairing_locked(now) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "ok": false,
+                "error": "TOO_MANY_ATTEMPTS",
+                "detail": "Too many incorrect codes. Wait five minutes and create a new code."
+            })),
+        )
+            .into_response();
+    }
+
+    let code = body.code.trim();
+    // A pairing code is exactly six digits; anything else never touches the DB.
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        record_pair_failure(now);
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "PAIRING_CODE_INVALID" })),
+        )
+            .into_response();
+    }
+
+    let conn = db::db().conn();
+    let session_id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM pairing_sessions WHERE code = ?1 AND used_at IS NULL AND expires_at > ?2
+             ORDER BY created_at DESC LIMIT 1",
+            rusqlite::params![code, now],
+            |row| row.get(0),
+        )
+        .ok();
+    let session_id = match session_id {
+        Some(id) => id,
+        None => {
+            record_pair_failure(now);
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "PAIRING_CODE_INVALID" })),
+            )
+                .into_response();
+        }
+    };
+
+    // One successful pairing proves the caller knew the live code.
+    clear_pair_failures();
+
+    let device_id = body
+        .device_id
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+    let device_name = body
+        .device_name
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| "Android device".to_string());
+    let token = util::random_token();
+    let token_hash = util::sha256_hex(token.as_bytes());
+
+    let _ = conn.execute(
+        "UPDATE pairing_sessions SET used_at = ?1 WHERE id = ?2",
+        rusqlite::params![now, session_id],
+    );
+    let _ = conn.execute(
+        "INSERT INTO devices (device_id, name, token_hash, paired_at, last_seen_at, revoked_at)
+         VALUES (?1, ?2, ?3, ?4, ?4, NULL)
+         ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, token_hash = excluded.token_hash, revoked_at = NULL, last_seen_at = excluded.last_seen_at",
+        rusqlite::params![device_id, device_name, token_hash, now],
+    );
+
+    Json(json!({
+        "ok": true,
+        "device_id": device_id,
+        "token": token,
+        "host_id": ident.host_id,
+        "host_name": ident.host_name,
+        "fingerprint": ident.fingerprint,
+        "proto_version": PROTO_VERSION,
+        "port": state.port,
+    }))
+    .into_response()
+}
+
+async fn roots(headers: HeaderMap) -> Response {
+    // A paired device sees only the shares it may actually read. Filtering in
+    // the UI was never enough: the envelope previously listed every approved
+    // share name and file count to any valid token.
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    match index::list_roots() {
+        Ok(roots) => {
+            // The phone receives only the metadata it needs to browse: an
+            // approved resource id, its display name, whether it is a folder
+            // or one file, its access mode, and availability. Absolute host
+            // paths are never sent.
+            let items = roots
+                .into_iter()
+                .filter(|r| index::device_can_access(&r.root_id, &device))
+                .map(|r| {
+                    json!({
+                        "root_id": r.root_id,
+                        "name": r.name,
+                        "kind": r.kind,
+                        "access_mode": r.access_mode,
+                        "recursive": r.recursive,
+                        "paused": r.paused,
+                        "missing": r.missing,
+                        "file_count": r.file_count,
+                        "granted_at": r.granted_at,
+                        "verified_at": r.verified_at,
+                    })
+                })
+                .collect::<Vec<_>>();
+            Json(json!({ "roots": items })).into_response()
+        }
+        Err(e) => {
+            eprintln!("[server] roots failed: {e:#}");
+            ApiError::internal("the PC could not list its shares").into_response()
+        }
+    }
+}
+
+/// Canonical `/v1/roots` body: an object carrying a `roots` list, matching the
+/// envelope `/v1/tree` uses. The Android client parses exactly this shape
+/// (`net/Models.kt` → `RootsResponse`). Kept as a free function so the shape
+/// can be pinned by a test without a database.
+///
+/// Never return a bare array here: an array root token makes the phone's
+/// strict parser fail with `Expected BEGIN_OBJECT but was BEGIN_ARRAY`.
+pub fn roots_body(roots: Vec<(String, String, String)>) -> serde_json::Value {
+    let items = roots
+        .into_iter()
+        .map(|(root_id, name, kind)| json!({ "root_id": root_id, "name": name, "kind": kind }))
+        .collect::<Vec<_>>();
+    json!({ "roots": items })
+}
+
+#[derive(Deserialize)]
+struct TreeQuery {
+    root_id: String,
+    dir: Option<String>,
+}
+
+async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !index::device_can_access(&q.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    match index::list_dir(&q.root_id, q.dir.as_deref().unwrap_or("")) {
+        Ok(entries) => Json(json!({
+            "root_id": q.root_id,
+            "dir": q.dir.unwrap_or_default(),
+            "entries": entries,
+        }))
+        .into_response(),
+        // Directory errors can carry an absolute host path. The phone gets the
+        // contract code, not the PC's filesystem layout.
+        Err(_) => ApiError::not_allowed("that folder is unavailable or outside the approved share")
+            .into_response(),
+    }
+}
+
+/// The limit on one inventory reply. A phone asks for this list once per
+/// "keep everything" pass; a share with 100k files must not produce an
+/// unbounded body, and the reply says it was cut rather than pretending to be
+/// complete.
+const MAX_LISTED_FILES: usize = 5000;
+
+#[derive(Deserialize)]
+struct FilesQuery {
+    root_id: String,
+    dir: Option<String>,
+}
+
+/// Flat, recursive inventory of one approved share (or one folder inside it).
+/// Same authorization, same access check and the same path resolver as a
+/// directory listing: this route grants nothing that `/v1/tree` would not.
+async fn all_files(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !index::device_can_access(&q.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    let dir = q.dir.unwrap_or_default();
+    match index::list_files_flat(&q.root_id, &dir, MAX_LISTED_FILES + 1) {
+        Ok(mut files) => {
+            let truncated = files.len() > MAX_LISTED_FILES;
+            files.truncate(MAX_LISTED_FILES);
+            let total_bytes: i64 = files.iter().map(|file| file.size.max(0)).sum();
+            Json(json!({
+                "root_id": q.root_id,
+                "dir": dir,
+                "total": files.len(),
+                "total_bytes": total_bytes,
+                "truncated": truncated,
+                "files": files
+                    .into_iter()
+                    .map(|file| json!({
+                        "kind": "file",
+                        "file_id": file.file_id,
+                        "rel_path": file.rel_path,
+                        "name": file.name,
+                        "size": file.size,
+                        "rev": file.rev,
+                        "content_hash": file.content_hash,
+                        "mtime": file.mtime,
+                        "editable": file.editable,
+                        "capability": file.capability,
+                        "mime": index::mime_for(&file.name),
+                        "missing": false
+                    }))
+                    .collect::<Vec<_>>(),
+            }))
+            .into_response()
+        }
+        Err(_) => ApiError::not_allowed("that folder is unavailable or outside the approved share")
+            .into_response(),
+    }
+}
+
+async fn file_meta(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    match index::file_row(&file_id) {
+        Some(file) if !file.deleted => {
+            if !index::device_can_access(&file.root_id, &device) {
+                return ApiError::unavailable(
+                    "RESOURCE_UNAVAILABLE",
+                    "this resource is paused or not granted to this device",
+                )
+                .into_response();
+            }
+            Json(json!({
+                "file_id": file.id,
+                "name": file.name,
+                "rel_path": file.rel_path,
+                "size": file.size,
+                "rev": file.rev,
+                "content_hash": file.content_hash,
+                "editable": index::root_edit_allowed(&file.root_id)
+                    && crate::index::is_editable_public(&file.rel_path, file.size),
+                "capability": index::capability_for(&file.name),
+                "mime": index::mime_for(&file.name),
+                "access_mode": if index::root_edit_allowed(&file.root_id) { "EDIT" } else { "VIEW" },
+            }))
+            .into_response()
+        }
+        _ => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn file_content(
+    headers: HeaderMap,
+    AxumPath(file_id): AxumPath<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if file.deleted {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "ok": false, "error": "DELETED_ON_HOST" })),
+        )
+            .into_response();
+    }
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    if let Some(wanted) = q.get("rev").and_then(|r| r.parse::<i64>().ok()) {
+        if wanted != file.rev {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "error": "BASE_REV_MISMATCH",
+                    "current_rev": file.rev,
+                    "current_hash": file.content_hash,
+                })),
+            )
+                .into_response();
+        }
+    }
+    let Ok(path) = index::resolve_read_target(&file.root_id, &file.rel_path) else {
+        return ApiError::not_allowed("file is outside the approved share").into_response();
+    };
+    // Check both the indexed size and the on-disk size: the index can be stale
+    // between scans, and the read must never allocate an unbounded buffer.
+    let disk_size = std::fs::metadata(&path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(file.size);
+    if file.size > MAX_TRANSFER_BYTES || disk_size > MAX_TRANSFER_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({
+                "ok": false,
+                "error": "FILE_TOO_LARGE",
+                "detail": format!("files larger than {} MiB are not transferred to the phone", MAX_TRANSFER_BYTES / (1024 * 1024)),
+                "size": disk_size,
+                "limit": MAX_TRANSFER_BYTES,
+            })),
+        )
+            .into_response();
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return ApiError::internal("read failed").into_response();
+    };
+    if bytes.len() as i64 > MAX_TRANSFER_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "ok": false, "error": "FILE_TOO_LARGE" })),
+        )
+            .into_response();
+    }
+    let actual = util::blake3_hex(&bytes);
+    if actual != file.content_hash {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": "EXTERNAL_MODIFIED",
+                "current_hash": actual,
+                "indexed_hash": file.content_hash,
+            })),
+        )
+            .into_response();
+    }
+
+    let sha256 = util::sha256_hex(&bytes);
+    let mut response = Response::new(axum::body::Body::from(bytes));
+    let h = response.headers_mut();
+    h.insert(
+        "content-type",
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    h.insert(
+        "x-file-rev",
+        HeaderValue::from_str(&file.rev.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    h.insert(
+        "x-content-hash",
+        HeaderValue::from_str(&file.content_hash).unwrap_or(HeaderValue::from_static("")),
+    );
+    h.insert(
+        "x-content-sha256",
+        HeaderValue::from_str(&sha256).unwrap_or(HeaderValue::from_static("")),
+    );
+    h.insert(
+        "x-content-size",
+        HeaderValue::from_str(&file.size.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    response
+}
+
+#[derive(Deserialize)]
+struct OpPushBody {
+    op_id: String,
+    #[serde(default)]
+    file_id: String,
+    #[serde(default)]
+    base_rev: i64,
+    content_b64: String,
+    #[serde(default)]
+    content_hash: Option<String>,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    root_id: Option<String>,
+    #[serde(default)]
+    dir_path: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
+    let device_id = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let kind = if body.kind.is_empty() {
+        "replace_content"
+    } else {
+        body.kind.as_str()
+    };
+
+    // Creation names a destination instead of an indexed file id, so it is
+    // authorized against the root before the payload is decoded.
+    if kind == "create_file" || kind == "create_folder" {
+        let root_id = body.root_id.clone().unwrap_or_default();
+        if root_id.is_empty() {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "INVALID_PAYLOAD", "detail": "root_id is required to create",
+            }))
+            .into_response();
+        }
+        if !index::device_can_access(&root_id, &device_id) {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "RESOURCE_UNAVAILABLE",
+                "detail": "this resource is paused or not granted to this device",
+            }))
+            .into_response();
+        }
+        if !index::root_edit_allowed(&root_id) {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "READ_ONLY", "detail": "this resource is shared as View only",
+            }))
+            .into_response();
+        }
+        if index::root_is_file(&root_id) {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "NOT_A_FOLDER", "detail": "this share is a single file",
+            }))
+            .into_response();
+        }
+        let content =
+            match base64::engine::general_purpose::STANDARD.decode(body.content_b64.as_bytes()) {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    return Json(json!({
+                        "status": "REJECTED", "op_id": body.op_id,
+                        "error": "INVALID_PAYLOAD", "detail": "content_b64 is not valid base64",
+                    }))
+                    .into_response()
+                }
+            };
+        let computed_hash = util::blake3_hex(&content);
+        if let Some(declared) = body.content_hash.as_deref() {
+            if !declared.is_empty() && !declared.eq_ignore_ascii_case(&computed_hash) {
+                return Json(json!({
+                    "status": "REJECTED", "op_id": body.op_id,
+                    "error": "HASH_MISMATCH", "detail": "declared content_hash does not match payload",
+                }))
+                .into_response();
+            }
+        }
+        return match ops::create(ops::CreateOp {
+            op_id: body.op_id,
+            device_id,
+            kind: kind.to_string(),
+            root_id,
+            dir_path: body.dir_path.unwrap_or_default(),
+            name: body.name.unwrap_or_default(),
+            content,
+            content_hash: computed_hash,
+        }) {
+            Ok(value) => Json(value).into_response(),
+            Err(e) => {
+                eprintln!("[server] create failed: {e:#}");
+                Json(json!({
+                    "status": "REJECTED",
+                    "error": "INTERNAL",
+                    "detail": "the PC could not create this item",
+                }))
+                .into_response()
+            }
+        };
+    }
+
+    // View-only and paused resources refuse writes before any bytes are
+    // decoded, so a cached phone listing can never upgrade its own access.
+    let file = index::file_row(&body.file_id);
+    match file.as_ref() {
+        Some(file) => {
+            if !index::device_can_access(&file.root_id, &device_id) {
+                return Json(json!({
+                    "status": "REJECTED",
+                    "op_id": body.op_id,
+                    "error": "RESOURCE_UNAVAILABLE",
+                    "detail": "this resource is paused or not granted to this device",
+                }))
+                .into_response();
+            }
+            if !index::root_edit_allowed(&file.root_id) {
+                return Json(json!({
+                    "status": "REJECTED",
+                    "op_id": body.op_id,
+                    "error": "READ_ONLY",
+                    "detail": "this resource is shared as View only",
+                }))
+                .into_response();
+            }
+        }
+        None => {
+            return Json(json!({
+                "status": "REJECTED",
+                "op_id": body.op_id,
+                "error": "UNKNOWN_FILE",
+                "detail": "file is not in the index on the host",
+            }))
+            .into_response();
+        }
+    }
+    if kind != "replace_content" {
+        return Json(json!({
+            "status": "REJECTED",
+            "op_id": body.op_id,
+            "error": "UNSUPPORTED_OP",
+            "detail": "unknown operation kind",
+        }))
+        .into_response();
+    }
+    let content =
+        match base64::engine::general_purpose::STANDARD.decode(body.content_b64.as_bytes()) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return Json(json!({
+                    "status": "REJECTED",
+                    "op_id": body.op_id,
+                    "error": "INVALID_PAYLOAD",
+                    "detail": "content_b64 is not valid base64",
+                }))
+                .into_response()
+            }
+        };
+    // The host derives the content hash from the bytes it received; a declared
+    // hash is only used to detect corruption in transit.
+    let computed_hash = util::blake3_hex(&content);
+    if let Some(declared) = body.content_hash.as_deref() {
+        if !declared.is_empty() && !declared.eq_ignore_ascii_case(&computed_hash) {
+            return Json(json!({
+                "status": "REJECTED",
+                "op_id": body.op_id,
+                "error": "HASH_MISMATCH",
+                "detail": "declared content_hash does not match payload",
+            }))
+            .into_response();
+        }
+    }
+    match ops::apply(ops::ApplyOp {
+        op_id: body.op_id,
+        device_id,
+        file_id: body.file_id,
+        base_rev: body.base_rev,
+        content,
+        content_hash: computed_hash,
+    }) {
+        Ok(outcome) => Json(outcome).into_response(),
+        Err(e) => {
+            eprintln!("[server] apply failed: {e:#}");
+            Json(json!({
+                "status": "REJECTED",
+                "error": "INTERNAL",
+                "detail": "the PC could not save this edit",
+            }))
+            .into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct OpQueryBody {
+    op_id: String,
+}
+
+async fn query_op(headers: HeaderMap, Json(body): Json<OpQueryBody>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    match ops::query_for_device(&body.op_id, &device) {
+        Ok(value) => Json(value).into_response(),
+        Err(e) => {
+            eprintln!("[server] op query failed: {e:#}");
+            ApiError::internal("the PC could not read that operation").into_response()
+        }
+    }
+}
+
+async fn conflicts(headers: HeaderMap) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    Json(crate::recovery::list_conflicts_for_device(&device)).into_response()
+}

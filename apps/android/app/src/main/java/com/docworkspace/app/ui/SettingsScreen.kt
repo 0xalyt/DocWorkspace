@@ -1,0 +1,417 @@
+package com.docworkspace.app.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.docworkspace.app.core.Tone
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SettingsScreen(controller: AppController) {
+    val scope = rememberCoroutineScope()
+    var confirmUnpair by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var showSecurity by remember { mutableStateOf(false) }
+    val host = controller.host
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        ScreenHeader(title = "Settings", subtitle = host?.name ?: "Not paired")
+
+        Column(
+            Modifier.padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CardSurface(padding = 16) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val (dot, label) = when (controller.connection) {
+                            Connection.ONLINE -> DocColors.Success to "Connected"
+                            Connection.CHECKING -> DocColors.Muted to "Checking…"
+                            Connection.OFFLINE -> DocColors.Warning to "Not reachable"
+                        }
+                        StatusDot(dot)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DocColors.Muted,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        val last = controller.lastSyncedAt
+                        if (last != null) {
+                            Text(
+                                "Synced ${SimpleDateFormat("HH:mm", Locale.US).format(Date(last))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DocColors.Faint,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (controller.connection == Connection.ONLINE) {
+                            "${host?.name ?: "Your PC"} is reachable. Edits move between the two devices when you sync."
+                        } else {
+                            "DocWorkspace cannot reach ${host?.name ?: "your PC"} right now. Documents you kept offline still open, and edits stay saved here."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PrimaryButton(
+                            text = if (controller.syncing) "Syncing…" else "Sync now",
+                            modifier = Modifier.weight(1f),
+                            enabled = !controller.syncing && host != null,
+                            onClick = { controller.syncNow() },
+                        )
+                        QuietButton(
+                            if (controller.connection == Connection.CHECKING) "Checking…" else "Check again",
+                            enabled = !controller.syncing,
+                        ) { controller.checkConnection() }
+                    }
+                }
+            }
+
+            CardSurface(padding = 16) {
+                Column {
+                    Text(
+                        "Waiting for Windows",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DocColors.Foreground,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        when {
+                            controller.syncPaused ->
+                                "Automatic sync is paused. Existing edits stay saved on this phone."
+                            controller.pendingCount == 0 && controller.conflictCount == 0 ->
+                                "Everything is in step. The app also checks quietly every 15 minutes on Wi-Fi."
+                            controller.conflictCount > 0 ->
+                                "${controller.conflictCount} document${if (controller.conflictCount == 1) "" else "s"} need your decision before they can sync."
+                            else ->
+                                "${controller.pendingCount} edit${if (controller.pendingCount == 1) "" else "s"} saved here, waiting for the PC."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Automatic sync",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DocColors.Foreground,
+                            )
+                            Text(
+                                if (controller.syncPaused) {
+                                    "Paused. Edits stay here until you resume."
+                                } else {
+                                    "Sends edits and checks the PC in the background."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
+                        Switch(
+                            checked = !controller.syncPaused,
+                            onCheckedChange = { controller.setSyncPause(!it) },
+                        )
+                    }
+                    if (controller.pendingCount > 0 || controller.conflictCount > 0) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (controller.conflictCount > 0) {
+                                Chip(
+                                    text = "Review ${controller.conflictCount}",
+                                    active = true,
+                                    icon = DocIconKind.Alert,
+                                    onClick = { controller.selectTab(Tab.CONFLICTS) },
+                                )
+                            }
+                            if (controller.pendingCount > 0) {
+                                Chip(
+                                    text = "See offline work",
+                                    active = false,
+                                    icon = DocIconKind.Cloud,
+                                    onClick = { controller.selectTab(Tab.OFFLINE) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            CardSurface(padding = 14, onClick = { controller.selectTab(Tab.STORAGE) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DocColors.AccentSoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        DocIcon(DocIconKind.Storage, DocColors.Accent, size = 16.dp)
+                    }
+                    Spacer(Modifier.width(11.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Storage on this phone",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = DocColors.Foreground,
+                        )
+                        Text(
+                            "Offline copies, cached documents and cleanup",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DocColors.Muted,
+                        )
+                    }
+                    DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
+                }
+            }
+
+            val issues = controller.syncIssues
+            LaunchedEffect(controller.pendingCount, controller.syncing) {
+                controller.refreshSyncIssues()
+            }
+            CardSurface(padding = 16) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Sync details",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = DocColors.Foreground,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (issues.isNotEmpty()) {
+                            QuietButton(
+                                if (controller.syncing) "Working…" else "Retry",
+                                enabled = !controller.syncing,
+                            ) { controller.retrySync() }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (issues.isEmpty()) {
+                            "No edits are waiting. The PC and this phone agree."
+                        } else {
+                            "${issues.size} edit${if (issues.size == 1) "" else "s"} still owed to the PC. " +
+                                "Each line is one real operation; nothing here is discarded."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                    issues.take(5).forEach { issue ->
+                        Spacer(Modifier.height(10.dp))
+                        DividerLine()
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "${issue.name} · base revision ${issue.baseRev}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DocColors.Foreground,
+                        )
+                        Text(
+                            issue.stage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (issue.state) {
+                                "UNKNOWN", "FAILED" -> DocColors.Warning
+                                "ACKNOWLEDGED" -> DocColors.Success
+                                else -> DocColors.Muted
+                            },
+                        )
+                        issue.detail?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DocColors.Faint,
+                            )
+                        }
+                        Text(
+                            "attempt ${issue.attempts} · op ${issue.opId.take(8)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DocColors.Faint,
+                        )
+                    }
+                }
+            }
+
+            CardSurface(padding = 0) {
+                Column {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressable(
+                                label = if (showSecurity) "Hide security details" else "Show security details",
+                                onClick = { showSecurity = !showSecurity },
+                            )
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(DocColors.Subtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DocIcon(DocIconKind.Shield, DocColors.Muted, size = 16.dp)
+                        }
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Secure connection",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = DocColors.Foreground,
+                            )
+                            Text(
+                                "Only the PC you paired with, over your local network",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
+                        DocIcon(
+                            if (showSecurity) DocIconKind.Back else DocIconKind.Chevron,
+                            DocColors.Faint,
+                            size = 15.dp,
+                        )
+                    }
+                    AnimatedVisibility(visible = showSecurity) {
+                        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                            DividerLine()
+                            Spacer(Modifier.height(10.dp))
+                            KeyValueRow("Address", host?.baseUrl ?: "—", mono = true)
+                            KeyValueRow(
+                                "Paired",
+                                host?.pairedAt?.let {
+                                    SimpleDateFormat("d MMM yyyy", Locale.US).format(Date(it))
+                                } ?: "—",
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Certificate fingerprint",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                host?.fingerprint?.chunked(32)?.joinToString("\n") ?: "—",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = DocColors.Foreground,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Each request is compared against this fingerprint. A different certificate is refused, never trusted.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Faint,
+                            )
+                        }
+                    }
+                }
+            }
+
+            CardSurface(padding = 16) {
+                Column {
+                    Text(
+                        "This phone",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DocColors.Foreground,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    KeyValueRow("Device", android.os.Build.MODEL ?: "Android device")
+                    KeyValueRow("Android", android.os.Build.VERSION.RELEASE ?: "—")
+                    KeyValueRow("App", "1.0.0")
+                }
+            }
+
+            CardSurface(padding = 16) {
+                Column {
+                    Text(
+                        "Unpair this PC",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DocColors.Danger,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "Forgets this PC and deletes everything DocWorkspace keeps on this phone: offline documents, drafts and copies. Unsent edits are lost. Your files on the PC are never touched.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    QuietButton("Unpair this PC", enabled = host != null && !busy) {
+                        confirmUnpair = true
+                    }
+                }
+            }
+
+            Text(
+                "DocWorkspace keeps your documents on your own devices. There is no account and no cloud.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Faint,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    if (confirmUnpair) {
+        ConfirmDialog(
+            title = "Unpair this PC?",
+            body = "The pairing is removed, and every offline document, draft and copy on this phone is deleted. This cannot be undone.",
+            confirmLabel = "Unpair",
+            destructive = true,
+            onConfirm = {
+                busy = true
+                scope.launch {
+                    withContext(Dispatchers.IO) { controller.repo.unpair() }
+                    busy = false
+                    controller.closeEditor()
+                    controller.refreshHost()
+                    controller.setNotice(
+                        "Unpaired",
+                        "This phone no longer holds the token or any downloaded documents. Pair again from the PC when you are ready.",
+                        Tone.INFO,
+                    )
+                }
+            },
+            onDismiss = { confirmUnpair = false },
+        )
+    }
+}

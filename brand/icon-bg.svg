@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="field" x1="0.08" y1="0" x2="0.62" y2="1">
+      <stop offset="0" stop-color="#0A1124"/>
+      <stop offset="0.54" stop-color="#152340"/>
+      <stop offset="1" stop-color="#20345C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.12" cy="0.02" r="0.86">
+      <stop offset="0" stop-color="#8FB2FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#8FB2FF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#8FB2FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="warm" cx="0.88" cy="0.86" r="0.5">
+      <stop offset="0" stop-color="#F0962E" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#F0962E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="paper" x1="0.08" y1="0" x2="0.92" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.6" stop-color="#F6F9FF"/>
+      <stop offset="1" stop-color="#E3ECFC"/>
+    </linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#E9F1FF"/>
+      <stop offset="0.55" stop-color="#CFDDF4"/>
+      <stop offset="1" stop-color="#AEC4E7"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="0.72" y2="1">
+      <stop offset="0" stop-color="#FFD9A0"/>
+      <stop offset="0.56" stop-color="#FFB65A"/>
+      <stop offset="1" stop-color="#F0962E"/>
+    </linearGradient>
+
+    <filter id="lift" x="-32%" y="-32%" width="164%" height="164%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#03060F" flood-opacity="0.5"/>
+    </filter>
+  </defs><rect width="1024" height="1024" fill="url(#field)"/><rect width="1024" height="1024" fill="url(#glow)"/><rect width="1024" height="1024" fill="url(#warm)"/></svg>

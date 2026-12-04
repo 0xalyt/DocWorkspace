@@ -1,0 +1,608 @@
+import type {
+  ActivityData,
+  Device,
+  DocumentView,
+  Entry,
+  GrantReport,
+  HostInfo,
+  PairingSession,
+  RecentFile,
+  Root,
+  ScanSummary,
+  WorkspaceStats,
+} from './types';
+
+/**
+ * Development-only fixtures.
+ *
+ * `npm run dev` normally expects the Tauri host, so a browser shows only
+ * startup states. These fixtures let a designer or reviewer open every screen
+ * with representative content, without a packaged build. They are installed
+ * only when Vite is in development mode and no Tauri runtime is present;
+ * production builds never take this branch.
+ */
+
+const now = Date.now();
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+
+const host: HostInfo = {
+  host_id: 'host-review',
+  host_name: 'STUDIO-PC',
+  port: 53317,
+  url: 'https://192.168.1.24:53317',
+  fingerprint: 'A4:9F:2C:71:8E:5B:36:D0:12:9C:7A:4E:B8:65:10:F3',
+  proto_version: '1',
+  sealed: false,
+};
+
+const roots: Root[] = [
+  {
+    root_id: 'root-docs',
+    name: 'Documents',
+    path: 'C:\\Users\\Ada\\Documents',
+    kind: 'folder',
+    access_mode: 'EDIT',
+    recursive: true,
+    paused: false,
+    missing: false,
+    file_count: 42,
+    granted_at: now - 12 * DAY,
+    verified_at: now - HOUR,
+  },
+  {
+    root_id: 'root-design',
+    name: 'Design notes',
+    path: 'C:\\Users\\Ada\\Studio\\notes',
+    kind: 'folder',
+    access_mode: 'VIEW',
+    recursive: true,
+    paused: false,
+    missing: false,
+    file_count: 6,
+    granted_at: now - 4 * DAY,
+    verified_at: now - 3 * HOUR,
+  },
+  {
+    root_id: 'root-budget',
+    name: 'Budget 2026.xlsx',
+    path: 'C:\\Users\\Ada\\Finance\\Budget 2026.xlsx',
+    kind: 'file',
+    access_mode: 'VIEW',
+    recursive: false,
+    paused: true,
+    missing: false,
+    file_count: 1,
+    granted_at: now - 30 * DAY,
+    verified_at: null,
+  },
+];
+
+const entries: Record<string, Entry[]> = {
+  'root-docs::': [
+    {
+      kind: 'folder',
+      name: 'Projects',
+      rel_path: 'Projects',
+      file_id: null,
+      size: 0,
+      rev: 0,
+      content_hash: null,
+      mtime: now - 2 * HOUR,
+      editable: false,
+      capability: 'folder',
+      mime: '',
+      missing: false,
+    },
+    {
+      kind: 'folder',
+      name: 'Archive',
+      rel_path: 'Archive',
+      file_id: null,
+      size: 0,
+      rev: 0,
+      content_hash: null,
+      mtime: now - 6 * DAY,
+      editable: false,
+      capability: 'folder',
+      mime: '',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Field notes.md',
+      rel_path: 'Field notes.md',
+      file_id: 'file-notes',
+      size: 8_432,
+      rev: 12,
+      content_hash: '9c2a746ef0d8145bbef0c0d5cfa1d9a1',
+      mtime: now - 34 * MIN,
+      editable: true,
+      capability: 'markdown',
+      mime: 'text/markdown',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Workspace brief.pdf',
+      rel_path: 'Workspace brief.pdf',
+      file_id: 'file-brief',
+      size: 482_304,
+      rev: 4,
+      content_hash: '41ba6c1d4a13b9a8b7d5c2e0f9a3b6d4',
+      mtime: now - 3 * HOUR,
+      editable: false,
+      capability: 'pdf',
+      mime: 'application/pdf',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Roadmap.docx',
+      rel_path: 'Roadmap.docx',
+      file_id: 'file-roadmap',
+      size: 96_512,
+      rev: 9,
+      content_hash: '0f1e2d3c4b5a69788796a5b4c3d2e1f0',
+      mtime: now - 26 * HOUR,
+      editable: false,
+      capability: 'word',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Budget 2026.xlsx',
+      rel_path: 'Budget 2026.xlsx',
+      file_id: 'file-budget',
+      size: 38_912,
+      rev: 2,
+      content_hash: '5e4d3c2b1a0918273645f0e1d2c3b4a5',
+      mtime: now - 2 * DAY,
+      editable: false,
+      capability: 'binary',
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Site photo.png',
+      rel_path: 'Site photo.png',
+      file_id: 'file-photo',
+      size: 2_904_064,
+      rev: 1,
+      content_hash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      mtime: now - 4 * DAY,
+      editable: false,
+      capability: 'image',
+      mime: 'image/png',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Old meeting notes.md',
+      rel_path: 'Old meeting notes.md',
+      file_id: 'file-missing',
+      size: 1_024,
+      rev: 5,
+      content_hash: '11223344556677889900aabbccddeeff',
+      mtime: now - 9 * DAY,
+      editable: true,
+      capability: 'markdown',
+      mime: 'text/markdown',
+      missing: true,
+    },
+  ],
+  'root-docs::Projects': [
+    {
+      kind: 'folder',
+      name: 'Atlas',
+      rel_path: 'Projects/Atlas',
+      file_id: null,
+      size: 0,
+      rev: 0,
+      content_hash: null,
+      mtime: now - DAY,
+      editable: false,
+      capability: 'folder',
+      mime: '',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Kickoff.md',
+      rel_path: 'Projects/Kickoff.md',
+      file_id: 'file-kickoff',
+      size: 3_286,
+      rev: 3,
+      content_hash: '77889900aabbccddeeff112233445566',
+      mtime: now - 5 * HOUR,
+      editable: true,
+      capability: 'markdown',
+      mime: 'text/markdown',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Wireframes.pdf',
+      rel_path: 'Projects/Wireframes.pdf',
+      file_id: 'file-wire',
+      size: 1_204_224,
+      rev: 2,
+      content_hash: 'aabbccddeeff11223344556677889900',
+      mtime: now - 2 * DAY,
+      editable: false,
+      capability: 'pdf',
+      mime: 'application/pdf',
+      missing: false,
+    },
+  ],
+  'root-docs::Projects/Atlas': [
+    {
+      kind: 'file',
+      name: 'Decisions.md',
+      rel_path: 'Projects/Atlas/Decisions.md',
+      file_id: 'file-decisions',
+      size: 12_480,
+      rev: 7,
+      content_hash: 'deadbeef00112233445566778899aabb',
+      mtime: now - 40 * MIN,
+      editable: true,
+      capability: 'markdown',
+      mime: 'text/markdown',
+      missing: false,
+    },
+  ],
+  'root-docs::Archive': [],
+  'root-design::': [
+    {
+      kind: 'file',
+      name: 'Type study.md',
+      rel_path: 'Type study.md',
+      file_id: 'file-type',
+      size: 5_120,
+      rev: 3,
+      content_hash: 'cafebabe00112233445566778899aabb',
+      mtime: now - 8 * HOUR,
+      editable: false,
+      capability: 'markdown',
+      mime: 'text/markdown',
+      missing: false,
+    },
+    {
+      kind: 'file',
+      name: 'Palette.json',
+      rel_path: 'Palette.json',
+      file_id: 'file-palette',
+      size: 1_820,
+      rev: 5,
+      content_hash: '0badf00d00112233445566778899aabb',
+      mtime: now - 2 * DAY,
+      editable: false,
+      capability: 'json',
+      mime: 'application/json',
+      missing: false,
+    },
+  ],
+  'root-budget::': [],
+};
+
+const documentContent = `# Field notes\n\nA quiet workspace should feel like a desk, not a dashboard.\n\nThe PC holds the originals. The phone keeps a copy and sends edits back only\nwhen this computer confirms them.\n\n## This week\n\n- Tighten the file table so names stay readable at 1200px.\n- Give every destructive action a sentence, not just a red button.\n- Keep the mark small; let the documents carry the colour.\n\n> Nothing here leaves the local network.\n`;
+
+const document: DocumentView = {
+  file_id: 'file-notes',
+  name: 'Field notes.md',
+  rel_path: 'Field notes.md',
+  content: documentContent,
+  rev: 12,
+  size: documentContent.length,
+  content_hash: '9c2a746ef0d8145bbef0c0d5cfa1d9a1',
+  editable: true,
+};
+
+const devices: Device[] = [
+  {
+    device_id: 'dev-pixel',
+    name: 'Pixel 8',
+    paired_at: now - 9 * DAY,
+    last_seen_at: now - 40_000,
+    revoked: false,
+    revoked_at: null,
+    access_roots: ['root-docs', 'root-design'],
+  },
+  {
+    device_id: 'dev-tablet',
+    name: 'Galaxy Tab',
+    paired_at: now - 21 * DAY,
+    last_seen_at: now - 20 * HOUR,
+    revoked: false,
+    revoked_at: null,
+    access_roots: ['root-docs'],
+  },
+  {
+    device_id: 'dev-old',
+    name: 'Pixel 6 (old)',
+    paired_at: now - 120 * DAY,
+    last_seen_at: now - 40 * DAY,
+    revoked: true,
+    revoked_at: now - 39 * DAY,
+    access_roots: [],
+  },
+];
+
+const recentFiles: RecentFile[] = [
+  {
+    file_id: 'file-notes',
+    name: 'Field notes.md',
+    rel_path: 'Field notes.md',
+    root_name: 'Documents',
+    size: 8_432,
+    rev: 12,
+    updated_at: now - 34 * MIN,
+  },
+  {
+    file_id: 'file-decisions',
+    name: 'Decisions.md',
+    rel_path: 'Projects/Atlas/Decisions.md',
+    root_name: 'Documents',
+    size: 12_480,
+    rev: 7,
+    updated_at: now - 40 * MIN,
+  },
+  {
+    file_id: 'file-kickoff',
+    name: 'Kickoff.md',
+    rel_path: 'Projects/Kickoff.md',
+    root_name: 'Documents',
+    size: 3_286,
+    rev: 3,
+    updated_at: now - 5 * HOUR,
+  },
+  {
+    file_id: 'file-type',
+    name: 'Type study.md',
+    rel_path: 'Type study.md',
+    root_name: 'Design notes',
+    size: 5_120,
+    rev: 3,
+    updated_at: now - 8 * HOUR,
+  },
+  {
+    file_id: 'file-roadmap',
+    name: 'Roadmap.docx',
+    rel_path: 'Roadmap.docx',
+    root_name: 'Documents',
+    size: 96_512,
+    rev: 9,
+    updated_at: now - 26 * HOUR,
+  },
+  {
+    file_id: 'file-palette',
+    name: 'Palette.json',
+    rel_path: 'Palette.json',
+    root_name: 'Design notes',
+    size: 1_820,
+    rev: 5,
+    updated_at: now - 2 * DAY,
+  },
+];
+
+const stats: WorkspaceStats = {
+  roots: roots.filter((root) => !root.missing).length,
+  files: 48,
+  total_bytes: 18_874_368,
+  pending_ops: 1,
+  conflicts: 1,
+  versions: 26,
+  backups_bytes: 4_218_880,
+  db_bytes: 1_048_576,
+  data_dir: 'C:\\Users\\Ada\\AppData\\Roaming\\DocWorkspace',
+};
+
+const activity: ActivityData = {
+  pending_ops: [
+    {
+      op_id: 'op-1',
+      file_id: 'file-kickoff',
+      state: 'PREPARING',
+      base_rev: 3,
+      created_at: now - 12_000,
+      error: null,
+      device_id: 'dev-pixel',
+      device_name: 'Pixel 8',
+      file_name: 'Kickoff.md',
+      rel_path: 'Projects/Kickoff.md',
+      root_name: 'Documents',
+    },
+  ],
+  conflicts: [
+    {
+      id: 'conflict-1',
+      file_id: 'file-palette',
+      conflict_file_id: 'file-palette-conflict',
+      device_name: 'Galaxy Tab',
+      reason: 'EXTERNAL_MODIFIED',
+      created_at: now - 2 * HOUR,
+      file_name: 'Palette.json',
+      file_rel_path: 'Palette.json',
+      conflict_name: 'Palette (from Galaxy Tab).json',
+      conflict_rel_path: 'Palette (from Galaxy Tab).json',
+      conflict_rev: 5,
+    },
+  ],
+  recent_ops: [
+    {
+      op_id: 'op-2',
+      state: 'COMMITTED',
+      created_at: now - 34 * MIN,
+      updated_at: now - 34 * MIN,
+      error: null,
+      device_id: 'dev-pixel',
+      device_name: 'Pixel 8',
+      file_name: 'Field notes.md',
+      rel_path: 'Field notes.md',
+      root_name: 'Documents',
+    },
+    {
+      op_id: 'op-3',
+      state: 'CONFLICT',
+      created_at: now - 2 * HOUR,
+      updated_at: now - 2 * HOUR,
+      error: 'EXTERNAL_MODIFIED',
+      device_id: 'dev-tablet',
+      device_name: 'Galaxy Tab',
+      file_name: 'Palette.json',
+      rel_path: 'Palette.json',
+      root_name: 'Design notes',
+    },
+    {
+      op_id: 'op-4',
+      state: 'COMMITTED',
+      created_at: now - 5 * HOUR,
+      updated_at: now - 5 * HOUR,
+      error: null,
+      device_id: 'dev-pixel',
+      device_name: 'Pixel 8',
+      file_name: 'Kickoff.md',
+      rel_path: 'Projects/Kickoff.md',
+      root_name: 'Documents',
+    },
+    {
+      op_id: 'op-5',
+      state: 'REJECTED',
+      created_at: now - 26 * HOUR,
+      updated_at: now - 26 * HOUR,
+      error: 'PERMISSION_DENIED',
+      device_id: 'dev-tablet',
+      device_name: 'Galaxy Tab',
+      file_name: 'Budget 2026.xlsx',
+      rel_path: 'Budget 2026.xlsx',
+      root_name: 'Documents',
+    },
+  ],
+  recovery: { completed: 2, rolled_back: 1, unknown: 0, temp_files_removed: 1, notes: [] },
+};
+
+const scan: ScanSummary = { roots: 2, files: 48, changed: 2, removed: 0, errors: [] };
+
+function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
+  switch (cmd) {
+    case 'host_info':
+      return host;
+    case 'server_status':
+      return { running: true, port: host.port, url: host.url, proto_version: host.proto_version };
+    case 'workspace_stats':
+      return stats;
+    case 'list_roots':
+      return roots;
+    case 'list_dir':
+      return entries[`${String(args.rootId)}::${String(args.dir ?? '')}`] ?? [];
+    case 'index_roots':
+      return scan;
+    case 'recent_files':
+      return recentFiles;
+    case 'activity':
+      return activity;
+    case 'list_devices':
+      return devices;
+    case 'list_resource_devices':
+      return [
+        { device_id: 'dev-pixel', name: 'Pixel 8', paired_at: now - 9 * DAY, revoked: false, allowed: true },
+        { device_id: 'dev-tablet', name: 'Galaxy Tab', paired_at: now - 21 * DAY, revoked: false, allowed: true },
+      ];
+    case 'read_document':
+      return args.fileId === document.file_id
+        ? document
+        : { ...document, file_id: String(args.fileId), name: 'Kickoff.md', rel_path: 'Projects/Kickoff.md' };
+    case 'save_document':
+      return {
+        status: 'APPLIED',
+        op_id: 'op-demo',
+        file_id: String(args.fileId),
+        new_rev: Number(args.baseRev ?? 0) + 1,
+        content_hash: '9c2a746ef0d8145bbef0c0d5cfa1d9a1',
+        size: String(args.content ?? '').length,
+      };
+    case 'list_versions':
+      return [
+        { version_id: 'v-12', rev: 12, size: 8_432, created_at: now - 34 * MIN },
+        { version_id: 'v-11', rev: 11, size: 8_210, created_at: now - 2 * DAY },
+        { version_id: 'v-10', rev: 10, size: 7_980, created_at: now - 5 * DAY },
+      ];
+    case 'restore_version':
+      return {
+        version_id: String(args.versionId),
+        outcome: {
+          status: 'APPLIED',
+          op_id: 'op-restore',
+          file_id: 'file-notes',
+          new_rev: 13,
+          content_hash: '9c2a746ef0d8145bbef0c0d5cfa1d9a1',
+          size: 8_432,
+        },
+      };
+    case 'create_pairing_session':
+      return {
+        session_id: 'session-review',
+        code: '428 915',
+        // A fixture session starts when it is requested, not when the bundle
+        // loaded, so the QR stays reviewable for the full five minutes.
+        expires_at: Date.now() + 5 * MIN,
+        url: host.url,
+        fingerprint: host.fingerprint,
+        host_name: host.host_name,
+        qr_payload: `docworkspace://pair?url=${encodeURIComponent(host.url)}&code=428915`,
+      } satisfies PairingSession;
+    case 'rename_entry':
+      return { rel_path: String(args.relPath), name: String(args.newName) };
+    case 'move_entry':
+      return { rel_path: String(args.relPath), name: String(args.relPath).split('/').pop() };
+    case 'delete_entry':
+      return { name: String(args.relPath).split('/').pop(), kind: 'file', restorable: true };
+    case 'add_folder':
+    case 'add_files': {
+      const path = cmd === 'add_folder' ? String(args.path) : 'C:\\Users\\Ada\\Documents\\New note.md';
+      return {
+        added: [
+          {
+            ...roots[0],
+            root_id: 'root-added',
+            name: path.split(/[\\/]/).pop() || 'Added',
+            path,
+            kind: cmd === 'add_folder' ? 'folder' : 'file',
+          },
+        ],
+        skipped: [],
+      } satisfies GrantReport;
+    }
+    case 'acknowledge_conflict':
+      return true;
+    case 'revoke_device':
+    case 'remove_root':
+    case 'remove_roots':
+    case 'set_root_access':
+    case 'set_root_paused':
+    case 'set_resource_device':
+    case 'resolve_unknown_op':
+    case 'open_external':
+    case 'reveal_document':
+      return null;
+    case 'plugin:dialog|open':
+      return 'C:\\Users\\Ada\\Documents\\Shared';
+    default:
+      return null;
+  }
+}
+
+export function installDevFixtures() {
+  if (typeof window === 'undefined') return;
+  const w = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
+  if (w.__TAURI_INTERNALS__) return;
+  w.__TAURI_INTERNALS__ = {
+    invoke: async (cmd: string, args?: Record<string, unknown>) => reply(cmd, args),
+    convertFileSrc: (path: string) => path,
+    transformCallback: () => 0,
+    unregisterCallback: () => undefined,
+  };
+}

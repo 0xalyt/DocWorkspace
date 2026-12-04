@@ -1,0 +1,274 @@
+package com.docworkspace.app
+
+import com.docworkspace.app.net.ApiContractException
+import com.docworkspace.app.net.ApiException
+import com.docworkspace.app.net.ApiJson
+import com.docworkspace.app.net.FailureKind
+import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.RootsResponse
+import com.docworkspace.app.net.TreeResponse
+import com.google.gson.Gson
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLHandshakeException
+
+/**
+ * Pins the wire contract between the Windows host and this client, and the
+ * classification of everything that can go wrong. The fixtures in
+ * `src/test/resources/fixtures` are the same files the Rust host test reads,
+ * so a change on one side fails a test on the other instead of the phone.
+ */
+class HostContractTest {
+    private val gson = Gson()
+
+    private fun fixture(name: String): String =
+        HostContractTest::class.java.getResourceAsStream("/fixtures/$name")
+            ?.bufferedReader()
+            ?.use { it.readText() }
+            ?: fail("missing fixture $name") as Nothing
+
+    private fun roots(body: String) = ApiJson.decode("/v1/roots", body, gson, RootsResponse::class.java)
+
+    private fun tree(body: String) = ApiJson.decode("/v1/tree", body, gson, TreeResponse::class.java)
+
+    private fun contractFailure(body: String): HostFailure {
+        val error = try {
+            roots(body)
+            fail("expected the body to be rejected")
+            throw AssertionError("unreachable")
+        } catch (error: ApiContractException) {
+            error
+        }
+        return HostFailure.from(error)
+    }
+
+    // ---- /v1/roots: the shape that used to crash Browse --------------------
+
+    @Test
+    fun rootsFixtureParsesExactlyAsTheHostSendsIt() {
+        val response = roots(fixture("roots_response.json"))
+        assertEquals(2, response.roots.size)
+        assertEquals("root-notes", response.roots[0].rootId)
+        assertEquals("Notes", response.roots[0].name)
+        assertFalse(response.roots[0].isFile)
+        assertEquals("Specs", response.roots[1].name)
+        assertTrue("a single shared file must keep its kind", response.roots[1].isFile)
+    }
+
+    @Test
+    fun rootsWithoutKindAreTreatedAsFolders() {
+        val response = roots("""{"roots":[{"root_id":"r","name":"Docs"}]}""")
+        assertFalse(response.roots.single().isFile)
+    }
+
+    @Test
+    fun missingFilesAreReportedNotHidden() {
+        val response = tree(
+            """{"root_id":"r","dir":"","entries":[
+              {"name":"gone.md","rel_path":"gone.md","kind":"file","file_id":"f1","missing":true}
+            ]}""",
+        )
+        val entry = response.entries.single()
+        assertTrue(entry.missing)
+        assertFalse(entry.isDir)
+        assertEquals("f1", entry.fileId)
+    }
+
+    @Test
+    fun entriesDefaultToNotMissing() {
+        val response = tree(fixture("tree_response.json"))
+        assertTrue(response.entries.none { it.missing })
+    }
+
+    @Test
+    fun fileShareListingHoldsOneDocument() {
+        val response = tree(
+            """{"root_id":"r","dir":"","entries":[
+              {"name":"report.pdf","rel_path":"report.pdf","kind":"file","file_id":"f9","size":2048,"rev":4}
+            ]}""",
+        )
+        assertEquals(1, response.entries.size)
+        assertEquals("report.pdf", response.entries.single().relPath)
+    }
+
+    @Test
+    fun emptyRootsIsAnEmptyListNotAnError() {
+        assertTrue(roots("""{"roots":[]}""").roots.isEmpty())
+    }
+
+    @Test
+    fun missingRootsFieldDegradesToAnEmptyList() {
+        assertTrue(roots("""{"host_id":"abc"}""").roots.isEmpty())
+    }
+
+    @Test
+    fun nullRootsFieldDegradesToAnEmptyList() {
+        assertTrue(roots("""{"roots":null}""").roots.isEmpty())
+    }
+
+    /** The exact regression: the host used to answer `[ ... ]` at the root. */
+    @Test
+    fun bareArrayRootIsRejectedAsAContractFailure() {
+        val failure = contractFailure("""[{"root_id":"a","name":"A"}]""")
+        assertEquals(FailureKind.CONTRACT, failure.kind)
+        assertTrue(failure.detail.contains("a list"))
+        assertFalse("a parse failure is not a network outage", failure.title.contains("reach"))
+        assertFalse(failure.needsPairing)
+    }
+
+    @Test
+    fun malformedJsonIsRejected() {
+        assertEquals(FailureKind.CONTRACT, contractFailure("""{"roots": [""").kind)
+    }
+
+    @Test
+    fun htmlErrorPageIsRejected() {
+        val failure = contractFailure("<!doctype html><h1>Blocked</h1>")
+        assertEquals(FailureKind.CONTRACT, failure.kind)
+        assertTrue(failure.detail.contains("web page"))
+    }
+
+    @Test
+    fun emptyBodyIsRejected() {
+        assertEquals(FailureKind.CONTRACT, contractFailure("   ").kind)
+    }
+
+    @Test
+    fun jsonNullBodyIsRejected() {
+        assertEquals(FailureKind.CONTRACT, contractFailure("null").kind)
+    }
+
+    // ---- /v1/tree ----------------------------------------------------------
+
+    @Test
+    fun treeFixtureParsesFoldersAndFiles() {
+        val response = tree(fixture("tree_response.json"))
+        assertEquals("root-notes", response.rootId)
+        assertEquals("projects", response.dir)
+        assertEquals(2, response.entries.size)
+
+        val file = response.entries.first { it.name == "readme.md" }
+        assertEquals("file-readme", file.fileId)
+        assertFalse(file.isDir)
+        assertTrue(file.editable)
+        assertEquals(128L, file.size)
+        assertEquals(3L, file.rev)
+
+        val folder = response.entries.first { it.name == "drafts" }
+        assertTrue(folder.isDir)
+        assertNull(folder.fileId)
+        assertFalse(folder.editable)
+    }
+
+    @Test
+    fun emptyTreeIsAnEmptyList() {
+        val response = tree("""{"root_id":"r","dir":"","entries":[]}""")
+        assertTrue(response.entries.isEmpty())
+        assertNull(response.error)
+    }
+
+    @Test
+    fun nullTreeEntriesDegradeToAnEmptyList() {
+        assertTrue(tree("""{"root_id":"r","dir":"","entries":null}""").entries.isEmpty())
+    }
+
+    @Test
+    fun entriesWithMissingOptionalFieldsStillParse() {
+        val response = tree("""{"root_id":"r","dir":"","entries":[{"name":"a.md","rel_path":"a.md","kind":"file"}]}""")
+        val entry = response.entries.single()
+        assertEquals("a.md", entry.name)
+        assertEquals("a.md", entry.relPath)
+        assertEquals(0L, entry.size)
+        assertNull(entry.fileId)
+    }
+
+    @Test
+    fun arrayRootOnTreeIsRejected() {
+        val error = try {
+            tree("""[{"name":"a"}]""")
+            fail("expected rejection")
+            throw AssertionError("unreachable")
+        } catch (error: ApiContractException) {
+            error
+        }
+        assertEquals(FailureKind.CONTRACT, HostFailure.from(error).kind)
+    }
+
+    // ---- HTTP statuses -----------------------------------------------------
+
+    @Test
+    fun unauthorizedMeansPairingIsGone() {
+        val failure = HostFailure.from(ApiException(401, "GET /v1/roots failed"))
+        assertEquals(FailureKind.NOT_PAIRED, failure.kind)
+        assertTrue(failure.needsPairing)
+        assertFalse(failure.canRetry)
+    }
+
+    @Test
+    fun forbiddenMeansTheDeviceWasRevoked() {
+        val failure = HostFailure.from(ApiException(403, "GET /v1/roots failed"))
+        assertEquals(FailureKind.REVOKED, failure.kind)
+        assertTrue(failure.needsPairing)
+    }
+
+    @Test
+    fun notFoundIsAnAccessFailure() {
+        val failure = HostFailure.from(ApiException(404, "GET /v1/file/x failed"))
+        assertEquals(FailureKind.ACCESS, failure.kind)
+        assertTrue(failure.canRetry)
+    }
+
+    @Test
+    fun serverErrorsAreReportedAsPcProblems() {
+        val failure = HostFailure.from(ApiException(500, "GET /v1/tree failed"))
+        assertEquals(FailureKind.SERVER, failure.kind)
+        assertTrue(failure.canRetry)
+    }
+
+    // ---- Transport --------------------------------------------------------
+
+    @Test
+    fun transportFailuresAreClassifiedTruthfully() {
+        assertEquals(FailureKind.OFFLINE, HostFailure.from(UnknownHostException("192.168.1.9")).kind)
+        assertEquals(FailureKind.REFUSED, HostFailure.from(ConnectException("refused")).kind)
+        assertEquals(FailureKind.TIMEOUT, HostFailure.from(SocketTimeoutException("timeout")).kind)
+        assertEquals(FailureKind.TLS, HostFailure.from(SSLHandshakeException("bad cert")).kind)
+        assertEquals(FailureKind.INTERRUPTED, HostFailure.from(java.io.IOException("reset")).kind)
+    }
+
+    @Test
+    fun userFacingTextNeverLeaksExceptionNames() {
+        val samples = listOf<Throwable>(
+            ApiContractException("/v1/roots", "a list"),
+            ApiException(500, "boom"),
+            UnknownHostException("host"),
+            SSLHandshakeException("cert"),
+            IllegalStateException("Expected BEGIN_OBJECT but was BEGIN_ARRAY"),
+        )
+        for (sample in samples) {
+            val failure = HostFailure.from(sample)
+            val text = "${failure.title} ${failure.detail} ${failure.action}"
+            assertFalse("leaked java.* in: $text", text.contains("java."))
+            assertFalse("leaked exception suffix in: $text", text.contains("Exception"))
+            assertTrue("missing guidance for ${failure.kind}", failure.action.isNotBlank())
+            assertNotNull(failure.title)
+            assertTrue("drafts must always be reported safe", failure.draftsSafe)
+        }
+    }
+
+    @Test
+    fun cancelledWorkIsNotDisguisedAsAFailure() {
+        // HostFailure.from must never be reached for cancellation, but if a
+        // cancellation exception ever is, it must not claim a network outage.
+        val failure = HostFailure.from(kotlinx.coroutines.CancellationException("stop"))
+        assertFalse(failure.kind == FailureKind.OFFLINE)
+    }
+}

@@ -1,0 +1,161 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Entry, Root } from '../types';
+
+const api = vi.hoisted(() => ({
+  listRoots: vi.fn(),
+  listDir: vi.fn(),
+  indexRoots: vi.fn(),
+  pickFiles: vi.fn(),
+  pickFolder: vi.fn(),
+  addFiles: vi.fn(),
+  addFolder: vi.fn(),
+  listVersions: vi.fn(),
+  restoreVersion: vi.fn(),
+  openExternal: vi.fn(),
+  revealDocument: vi.fn(),
+  renameEntry: vi.fn(),
+  moveEntry: vi.fn(),
+  deleteEntry: vi.fn(),
+  errorText: (error: unknown) => String(error),
+}));
+
+vi.mock('../api', () => api);
+
+import { Browse } from '../views/Browse';
+
+const root: Root = {
+  root_id: 'root-1',
+  name: 'Docs',
+  path: 'C:\\Docs',
+  kind: 'folder',
+  access_mode: 'EDIT',
+  recursive: true,
+  paused: false,
+  missing: false,
+  file_count: 2,
+  granted_at: 0,
+  verified_at: null,
+};
+
+const folder: Entry = {
+  kind: 'folder',
+  name: 'Notes',
+  rel_path: 'Notes',
+  file_id: null,
+  size: 0,
+  rev: 0,
+  content_hash: null,
+  mtime: 0,
+  editable: false,
+  capability: 'folder',
+  mime: '',
+  missing: false,
+};
+
+const report: Entry = {
+  kind: 'file',
+  name: 'report.txt',
+  rel_path: 'report.txt',
+  file_id: 'file-1',
+  size: 24,
+  rev: 3,
+  content_hash: 'abc123',
+  mtime: Date.now() - 60_000,
+  editable: true,
+  capability: 'text',
+  mime: 'text/plain',
+  missing: false,
+};
+
+function renderBrowse() {
+  const notify = vi.fn();
+  render(
+    <Browse
+      onOpen={vi.fn()}
+      notify={notify}
+      onOpenSettings={vi.fn()}
+      onOpenDevices={vi.fn()}
+      host={null}
+      stats={{
+        roots: 1,
+        files: 2,
+        total_bytes: 24,
+        pending_ops: 0,
+        conflicts: 0,
+        versions: 2,
+        backups_bytes: 0,
+        db_bytes: 0,
+        data_dir: 'C:\\Data',
+      }}
+      deviceCount={1}
+    />,
+  );
+  return { notify };
+}
+
+afterEach(cleanup);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.listRoots.mockResolvedValue([root]);
+  api.listDir.mockResolvedValue([folder, report]);
+  api.indexRoots.mockResolvedValue({ roots: 1, files: 2, changed: 0, removed: 0, errors: [] });
+});
+
+// Portalled dialogs and the suspense fallback can take longer than the default
+// 1s on a cold, loaded jsdom run. These are still bounded waits.
+const FIND = { timeout: 4000 };
+
+describe('Files workspace', () => {
+  it('selects with Ctrl-click and opens the rename dialog from the context menu', async () => {
+    api.renameEntry.mockResolvedValue({ rel_path: 'summary.txt', name: 'summary.txt' });
+    const { notify } = renderBrowse();
+
+    const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+    fireEvent.click(row, { ctrlKey: true });
+    expect(screen.getByText('1 item selected')).toBeTruthy();
+
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Rename/ }, FIND));
+
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    const input = within(dialog).getByLabelText('New name') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'summary.txt' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Rename' }));
+
+    await waitFor(() =>
+      expect(api.renameEntry).toHaveBeenCalledWith('root-1', 'report.txt', 'summary.txt'),
+    );
+    expect(notify).toHaveBeenCalledWith('Renamed to summary.txt', 'success');
+  });
+
+  it('keeps folders visible when a type filter hides every file', async () => {
+    renderBrowse();
+    await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Media' }));
+
+    expect(screen.getByRole('row', { name: /Notes/ })).toBeTruthy();
+    expect(screen.queryByRole('row', { name: /report\.txt/ })).toBeNull();
+    // The file is hidden; the folder stays visible so navigation survives.
+    expect(document.querySelector('.filter-count')?.textContent).toBe('1 of 2');
+  });
+
+  it('asks for confirmation before deleting and reports a restorable file', async () => {
+    api.deleteEntry.mockResolvedValue({ name: 'report.txt', kind: 'file', restorable: true });
+    const { notify } = renderBrowse();
+
+    const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+    fireEvent.click(row);
+    const bar = screen.getByRole('region', { name: 'Selection actions' });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Delete' }));
+
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    expect(within(dialog).getByText(/Delete “report\.txt”\?/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(api.deleteEntry).toHaveBeenCalledWith('root-1', 'report.txt'));
+    expect(notify).toHaveBeenCalledWith('1 item deleted · 1 restorable from history', 'success');
+  });
+});

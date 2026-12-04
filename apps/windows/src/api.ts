@@ -1,0 +1,169 @@
+import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
+import type {
+  ActivityData,
+  Device,
+  DeleteResult,
+  DocumentView,
+  Entry,
+  EntryChange,
+  GrantReport,
+  HostInfo,
+  PairingSession,
+  RecentFile,
+  ResourceDevice,
+  Root,
+  SaveResult,
+  ScanSummary,
+  ServerStatus,
+  VersionInfo,
+  WorkspaceStats,
+} from './types';
+
+export function errorText(error: unknown): string {
+  const raw =
+    typeof error === 'string'
+      ? error
+      : error && typeof error === 'object' && 'message' in error
+        ? String((error as { message?: unknown }).message)
+        : String(error);
+
+  // Permission and dialog failures arrive as Rust strings. Translate the ones
+  // a person can act on instead of printing capability names.
+  if (/not allowed|denied|capability|acl/i.test(raw)) {
+    return 'Windows blocked the file picker. Close and reopen DocWorkspace, then try again. Your files were not touched.';
+  }
+  if (/no such file|not found|cannot find/i.test(raw)) {
+    return 'That location no longer exists. It may have been moved or renamed.';
+  }
+  if (/^\(?[A-Z_]{3,}\)?:?\s/.test(raw) || /^[a-z_]+:\s/.test(raw)) {
+    return raw.replace(/^[A-Z_]+:\s*/, '');
+  }
+  return raw;
+}
+
+export const hostInfo = () => invoke<HostInfo>('host_info');
+export const serverStatus = () => invoke<ServerStatus>('server_status');
+
+export const listRoots = () => invoke<Root[]>('list_roots');
+export const addRoot = (path: string) => invoke<Root>('add_root', { path });
+export const addFiles = (paths: string[]) => invoke<GrantReport>('add_files', { paths });
+export const addFolder = (path: string, recursive: boolean) =>
+  invoke<GrantReport>('add_folder', { path, recursive });
+export const removeRoot = (rootId: string) => invoke<void>('remove_root', { rootId });
+export const removeRoots = (rootIds: string[]) => invoke<void>('remove_roots', { rootIds });
+export const setRootAccess = (rootId: string, mode: 'VIEW' | 'EDIT') =>
+  invoke<void>('set_root_access', { rootId, mode });
+export const setRootPaused = (rootId: string, paused: boolean) =>
+  invoke<void>('set_root_paused', { rootId, paused });
+export const listResourceDevices = (rootId: string) =>
+  invoke<ResourceDevice[]>('list_resource_devices', { rootId });
+export const setResourceDevice = (rootId: string, deviceId: string, allowed: boolean) =>
+  invoke<void>('set_resource_device', { rootId, deviceId, allowed });
+export const indexRoots = () => invoke<ScanSummary>('index_roots');
+export const listDir = (rootId: string, dir: string) =>
+  invoke<Entry[]>('list_dir', { rootId, dir });
+
+/** File management on the PC. Each call is checked for share containment. */
+export const renameEntry = (rootId: string, relPath: string, newName: string) =>
+  invoke<EntryChange>('rename_entry', { rootId, relPath, newName });
+export const moveEntry = (rootId: string, relPath: string, destDir: string) =>
+  invoke<EntryChange>('move_entry', { rootId, relPath, destDir });
+export const deleteEntry = (rootId: string, relPath: string) =>
+  invoke<DeleteResult>('delete_entry', { rootId, relPath });
+
+export const readDocument = (fileId: string) =>
+  invoke<DocumentView>('read_document', { fileId });
+export const saveDocument = (fileId: string, content: string, baseRev: number) =>
+  invoke<SaveResult>('save_document', { fileId, content, baseRev });
+export const listVersions = (fileId: string) => invoke<VersionInfo[]>('list_versions', { fileId });
+export const restoreVersion = (versionId: string) =>
+  invoke<{ version_id: string; outcome: SaveResult }>('restore_version', { versionId });
+
+export const createPairingSession = () => invoke<PairingSession>('create_pairing_session');
+export const listDevices = () => invoke<Device[]>('list_devices');
+export const revokeDevice = (deviceId: string) => invoke<void>('revoke_device', { deviceId });
+
+export const workspaceStats = () => invoke<WorkspaceStats>('workspace_stats');
+export const recentFiles = (limit = 6) => invoke<RecentFile[]>('recent_files', { limit });
+export const activity = () => invoke<ActivityData>('activity');
+export const acknowledgeConflict = (id: string) => invoke<boolean>('acknowledge_conflict', { id });
+export const resolveUnknownOp = (opId: string) => invoke<void>('resolve_unknown_op', { opId });
+
+/** Hand a non-editable document to the app Windows has for it. */
+export const openExternal = (fileId: string) => invoke<void>('open_external', { fileId });
+/** Show the document selected in File Explorer. */
+export const revealDocument = (fileId: string) => invoke<void>('reveal_document', { fileId });
+
+/**
+ * Native picker filter groups. These are for convenience only: "All files"
+ * is always present, and nothing in the index, server or client filters by
+ * extension, so an unusual document is still visible after it is approved.
+ */
+const DOCUMENT_EXTENSIONS = [
+  'txt',
+  'md',
+  'markdown',
+  'pdf',
+  'docx',
+  'doc',
+  'json',
+  'xml',
+  'rtf',
+  'csv',
+  'log',
+  'yaml',
+  'yml',
+  'html',
+];
+const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'tif', 'tiff'];
+
+export async function pickFolder(): Promise<string | null> {
+  const result = await open({
+    directory: true,
+    multiple: false,
+    title: 'Choose a folder to share',
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+/** Folder picker in multiple mode; used by "Add folders". */
+export async function pickFolders(): Promise<string[]> {
+  const result = await open({
+    directory: true,
+    multiple: true,
+    title: 'Choose folders to share',
+  });
+  if (Array.isArray(result)) return result;
+  return typeof result === 'string' ? [result] : [];
+}
+
+export async function pickFile(): Promise<string | null> {
+  const result = await open({
+    directory: false,
+    multiple: false,
+    title: 'Choose a file to share',
+    filters: [
+      { name: 'Documents', extensions: DOCUMENT_EXTENSIONS },
+      { name: 'Images', extensions: IMAGE_EXTENSIONS },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+/** True multi-selection: one picker pass approves many individual files. */
+export async function pickFiles(): Promise<string[]> {
+  const result = await open({
+    directory: false,
+    multiple: true,
+    title: 'Choose files to share',
+    filters: [
+      { name: 'Documents', extensions: DOCUMENT_EXTENSIONS },
+      { name: 'Images', extensions: IMAGE_EXTENSIONS },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  });
+  if (Array.isArray(result)) return result;
+  return typeof result === 'string' ? [result] : [];
+}

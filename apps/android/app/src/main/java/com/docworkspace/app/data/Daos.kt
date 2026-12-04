@@ -1,0 +1,153 @@
+package com.docworkspace.app.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+
+@Dao
+interface HostDao {
+    @Query("SELECT * FROM hosts LIMIT 1")
+    suspend fun first(): HostEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(host: HostEntity)
+
+    @Query("DELETE FROM hosts")
+    suspend fun clear()
+}
+
+@Dao
+interface CacheDao {
+    @Query("SELECT * FROM cache_entries WHERE fileId = :fileId")
+    suspend fun find(fileId: String): CacheEntry?
+
+    @Query("SELECT * FROM cache_entries ORDER BY relPath")
+    suspend fun all(): List<CacheEntry>
+
+    @Query("SELECT * FROM cache_entries WHERE pinned = 1 ORDER BY relPath")
+    suspend fun pinned(): List<CacheEntry>
+
+    @Query("SELECT COUNT(*) FROM cache_entries WHERE pinned = 1")
+    suspend fun pinnedCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: CacheEntry)
+
+    @Query("UPDATE cache_entries SET lastAccess = :at WHERE fileId = :fileId")
+    suspend fun touch(fileId: String, at: Long)
+
+    @Query("UPDATE cache_entries SET rev = :rev, contentHash = :hash, size = :size, lastAccess = :at WHERE fileId = :fileId")
+    suspend fun updateRevision(fileId: String, rev: Long, hash: String, size: Long, at: Long)
+
+    @Query("UPDATE cache_entries SET pinned = :pinned, pinReason = :reason WHERE fileId = :fileId")
+    suspend fun setPinned(fileId: String, pinned: Boolean, reason: String?)
+
+    @Query("DELETE FROM cache_entries WHERE fileId = :fileId")
+    suspend fun delete(fileId: String)
+}
+
+@Dao
+interface DraftDao {
+    @Query("SELECT * FROM drafts WHERE fileId = :fileId")
+    suspend fun find(fileId: String): DraftEntity?
+
+    @Query("SELECT * FROM drafts")
+    suspend fun all(): List<DraftEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(draft: DraftEntity)
+
+    @Query("DELETE FROM drafts WHERE fileId = :fileId")
+    suspend fun delete(fileId: String)
+}
+
+@Dao
+interface OutboxDao {
+    @Query("SELECT * FROM outbox WHERE fileId = :fileId AND state IN ('QUEUED','SYNCING','UNKNOWN','ACKNOWLEDGED') ORDER BY createdAt DESC LIMIT 1")
+    suspend fun activeFor(fileId: String): OutboxEntity?
+
+    @Query("SELECT * FROM outbox WHERE state IN ('QUEUED','UNKNOWN','ACKNOWLEDGED') ORDER BY createdAt")
+    suspend fun pending(): List<OutboxEntity>
+
+    @Query("SELECT * FROM outbox ORDER BY createdAt DESC")
+    suspend fun all(): List<OutboxEntity>
+
+    @Query("SELECT * FROM outbox WHERE state = 'FAILED' ORDER BY createdAt")
+    suspend fun failed(): List<OutboxEntity>
+
+    /** New files and folders still owed to the PC, for the Browse list. */
+    @Query(
+        "SELECT * FROM outbox WHERE kind != 'replace_content' " +
+            "AND state IN ('QUEUED','SYNCING','UNKNOWN','ACKNOWLEDGED','FAILED') ORDER BY createdAt",
+    )
+    suspend fun creates(): List<OutboxEntity>
+
+    @Query("SELECT * FROM outbox WHERE opId = :opId")
+    suspend fun find(opId: String): OutboxEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(op: OutboxEntity)
+
+    @Update
+    suspend fun update(op: OutboxEntity)
+
+    @Query("DELETE FROM outbox WHERE opId = :opId")
+    suspend fun delete(opId: String)
+
+    @Query("SELECT COUNT(*) FROM outbox WHERE state IN ('QUEUED','SYNCING','UNKNOWN')")
+    suspend fun pendingCount(): Int
+
+    /**
+     * A row left in SYNCING means the process died mid-push. The original op id
+     * and payload are still intact, and the host is idempotent on that id, so
+     * the only safe move is to queue it again rather than strand it.
+     */
+    @Query("UPDATE outbox SET state = 'QUEUED' WHERE state = 'SYNCING'")
+    suspend fun requeueStale(): Int
+}
+
+@Dao
+interface MirrorDao {
+    @Query("SELECT * FROM mirrors ORDER BY updatedAt DESC")
+    suspend fun all(): List<MirrorEntity>
+
+    @Query("SELECT * FROM mirrors WHERE rootId = :rootId")
+    suspend fun find(rootId: String): MirrorEntity?
+
+    /** Shares that stay in step: their new PC files are pulled on each sync. */
+    @Query("SELECT * FROM mirrors WHERE mode = 'KEEP' AND state != 'CANCELLED'")
+    suspend fun keepers(): List<MirrorEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(job: MirrorEntity)
+
+    @Query("DELETE FROM mirrors WHERE rootId = :rootId")
+    suspend fun delete(rootId: String)
+
+    /** A pass interrupted by the app closing is parked, never shown as running. */
+    @Query("UPDATE mirrors SET state = 'PAUSED' WHERE state = 'RUNNING'")
+    suspend fun parkRunning(): Int
+}
+
+@Dao
+interface ConflictDao {
+    @Query("SELECT * FROM conflicts WHERE resolvedAt IS NULL ORDER BY createdAt DESC")
+    suspend fun open(): List<ConflictEntity>
+
+    @Query("SELECT * FROM conflicts WHERE fileId = :fileId AND resolvedAt IS NULL LIMIT 1")
+    suspend fun openFor(fileId: String): ConflictEntity?
+
+    @Query("SELECT * FROM conflicts WHERE id = :id")
+    suspend fun find(id: String): ConflictEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(conflict: ConflictEntity)
+
+    @Query("UPDATE conflicts SET resolvedAt = :at WHERE id = :id")
+    suspend fun resolve(id: String, at: Long)
+
+    @Query("SELECT COUNT(*) FROM conflicts WHERE resolvedAt IS NULL")
+    suspend fun openCount(): Int
+}

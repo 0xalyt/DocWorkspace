@@ -1,0 +1,154 @@
+package com.docworkspace.app.net
+
+import com.google.gson.annotations.SerializedName
+
+const val PROTO_VERSION = "1.0.0"
+
+data class HealthDto(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("app") val app: String = "",
+    @SerializedName("host_id") val hostId: String = "",
+    @SerializedName("host_name") val hostName: String = "",
+    @SerializedName("fingerprint") val fingerprint: String = "",
+    @SerializedName("port") val port: Int = 0,
+    @SerializedName("proto_version") val protoVersion: String = "",
+)
+
+data class PairRequest(
+    @SerializedName("code") val code: String,
+    @SerializedName("device_id") val deviceId: String,
+    @SerializedName("device_name") val deviceName: String,
+    @SerializedName("proto_version") val protoVersion: String = PROTO_VERSION,
+)
+
+data class PairResponse(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("token") val token: String? = null,
+    @SerializedName("host_id") val hostId: String? = null,
+    @SerializedName("host_name") val hostName: String? = null,
+    @SerializedName("error") val error: String? = null,
+    @SerializedName("detail") val detail: String? = null,
+)
+
+data class RootDto(
+    @SerializedName("root_id") val rootId: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("path") val path: String = "",
+    /** "folder" or "file". A file share holds exactly one document. */
+    @SerializedName("kind") val kind: String = "folder",
+    /** "EDIT" or "VIEW". Enforced by the PC, mirrored here for honest labels. */
+    @SerializedName("access_mode") val accessMode: String = "EDIT",
+    @SerializedName("recursive") val recursive: Boolean = true,
+    @SerializedName("paused") val paused: Boolean = false,
+    @SerializedName("missing") val missing: Boolean = false,
+    @SerializedName("file_count") val fileCount: Long = 0,
+    @SerializedName("granted_at") val grantedAt: Long = 0,
+    @SerializedName("verified_at") val verifiedAt: Long? = null,
+) {
+    val isFile: Boolean get() = kind == "file"
+
+    val canEdit: Boolean get() = accessMode == "EDIT" && !paused && !missing
+}
+
+data class RootsResponse(
+    // Raw field so a literal `"roots": null` degrades to an empty list instead
+    // of a NullPointerException deep in the UI.
+    @SerializedName("roots") private val rootsRaw: List<RootDto>? = null,
+) {
+    val roots: List<RootDto> get() = rootsRaw ?: emptyList()
+}
+
+data class EntryDto(
+    @SerializedName("file_id") val fileId: String? = null,
+    @SerializedName("name") val name: String = "",
+    @SerializedName("rel_path") val relPath: String = "",
+    @SerializedName("kind") val kind: String = "file",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("content_hash") val contentHash: String? = null,
+    @SerializedName("mtime") val mtime: Long = 0,
+    @SerializedName("editable") val editable: Boolean = false,
+    /** text, markdown, json, xml, pdf, word, rtf, image, audio, video, binary */
+    @SerializedName("capability") val capability: String = "",
+    @SerializedName("mime") val mime: String = "",
+    /** Still known to the PC, but gone from disk there. */
+    @SerializedName("missing") val missing: Boolean = false,
+) {
+    val isDir: Boolean get() = kind == "folder"
+
+    val isText: Boolean get() = capability in TEXT_CAPABILITIES
+
+    companion object {
+        val TEXT_CAPABILITIES = setOf("text", "markdown", "json", "xml")
+    }
+}
+
+data class TreeResponse(
+    @SerializedName("root_id") val rootId: String = "",
+    @SerializedName("dir") val dir: String = "",
+    @SerializedName("entries") private val entriesRaw: List<EntryDto>? = null,
+    @SerializedName("error") val error: String? = null,
+) {
+    val entries: List<EntryDto> get() = entriesRaw ?: emptyList()
+}
+
+/**
+ * Answer to `/v1/files`: every indexed file in a share, flattened. `truncated`
+ * means the PC capped the list, so the phone must not claim it has everything.
+ */
+data class AllFilesResponse(
+    @SerializedName("files") private val filesRaw: List<EntryDto>? = null,
+    @SerializedName("total") val total: Int = 0,
+    @SerializedName("total_bytes") val totalBytes: Long = 0,
+    @SerializedName("truncated") val truncated: Boolean = false,
+) {
+    val files: List<EntryDto> get() = filesRaw ?: emptyList()
+}
+
+data class FileMetaDto(
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("name") val name: String = "",
+    @SerializedName("rel_path") val relPath: String = "",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("content_hash") val contentHash: String = "",
+    @SerializedName("editable") val editable: Boolean = false,
+    @SerializedName("capability") val capability: String = "",
+    @SerializedName("mime") val mime: String = "",
+    @SerializedName("access_mode") val accessMode: String = "EDIT",
+)
+
+data class OpPushRequest(
+    @SerializedName("op_id") val opId: String,
+    @SerializedName("file_id") val fileId: String,
+    @SerializedName("base_rev") val baseRev: Long,
+    @SerializedName("kind") val kind: String = "replace_content",
+    @SerializedName("content_b64") val contentB64: String,
+    @SerializedName("content_hash") val contentHash: String? = null,
+    /** Creation only: the share, the folder inside it, and the exact name. */
+    @SerializedName("root_id") val rootId: String? = null,
+    @SerializedName("dir_path") val dirPath: String? = null,
+    @SerializedName("name") val name: String? = null,
+)
+
+data class OpResult(
+    @SerializedName("status") val status: String = "",
+    @SerializedName("op_id") val opId: String? = null,
+    /** Set by a create; the host's id for the newly created file. */
+    @SerializedName("file_id") val fileId: String? = null,
+    @SerializedName("new_rev") val newRev: Long = 0,
+    @SerializedName("content_hash") val contentHash: String? = null,
+    @SerializedName("error") val error: String? = null,
+    @SerializedName("detail") val detail: String? = null,
+    @SerializedName("conflict_file_id") val conflictFileId: String? = null,
+    @SerializedName("conflict_name") val conflictName: String? = null,
+    @SerializedName("current_rev") val currentRev: Long = 0,
+    @SerializedName("current_hash") val currentHash: String? = null,
+    @SerializedName("note") val note: String? = null,
+    /** Creation replies carry the name and kind, so a retry can be re-keyed. */
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("kind") val kind: String? = null,
+    @SerializedName("size") val size: Long = 0,
+)
+
+class ApiException(val code: Int, message: String, val body: String = "") : Exception(message)

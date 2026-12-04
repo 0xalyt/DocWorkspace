@@ -1,0 +1,71 @@
+package com.docworkspace.app
+
+import com.docworkspace.app.core.Capabilities
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CapabilitiesTest {
+
+    @Test
+    fun knownFormatsMapToHonestFamilies() {
+        assertEquals("markdown", Capabilities.forName("notes/readme.MD"))
+        assertEquals("pdf", Capabilities.forName("report.pdf"))
+        assertEquals("word", Capabilities.forName("letter.docx"))
+        assertEquals("image", Capabilities.forName("shot.WEBP"))
+        assertEquals("json", Capabilities.forName("data.json"))
+        assertEquals("xml", Capabilities.forName("feed.xml"))
+        assertEquals("text", Capabilities.forName("plain.txt"))
+        assertEquals("binary", Capabilities.forName("archive.qqq"))
+    }
+
+    @Test
+    fun unknownExtensionIsStillVisibleAsAFile() {
+        val capability = Capabilities.forName("backup.qqq")
+        assertEquals("File", Capabilities.label(capability))
+        assertEquals("Open in another app", Capabilities.actionLabel(capability))
+        assertFalse(Capabilities.canEditInApp(capability, 10))
+    }
+
+    @Test
+    fun filesWithoutExtensionAreTreatedAsText() {
+        assertEquals("text", Capabilities.forName("README"))
+        assertTrue(Capabilities.canEditInApp("text", 500))
+    }
+
+    @Test
+    fun pdfIsNeverEditableInApp() {
+        assertFalse(Capabilities.canEditInApp("pdf", 1000))
+        assertEquals("View in PDF app", Capabilities.actionLabel("pdf"))
+    }
+
+    @Test
+    fun largeTextIsReadOnly() {
+        assertTrue(Capabilities.canEditInApp("markdown", 100_000))
+        assertFalse(Capabilities.canEditInApp("markdown", Capabilities.MAX_EDITABLE_BYTES + 1))
+    }
+
+    @Test
+    fun hostCapabilityWinsWhenPresent() {
+        assertEquals("markdown", Capabilities.resolve("markdown", "strange.name"))
+        assertEquals("pdf", Capabilities.resolve("", "report.pdf"))
+    }
+
+    @Test
+    fun externalMimeNeverReturnsAWildcard() {
+        assertEquals("application/pdf", Capabilities.externalMime("pdf", "application/pdf", "a.pdf"))
+        assertEquals("application/pdf", Capabilities.externalMime("pdf", "", "a.pdf"))
+        assertEquals("text/plain", Capabilities.externalMime("text", "text/plain", "a.txt"))
+        assertEquals(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            Capabilities.externalMime("word", "application/octet-stream", "a.docx"),
+        )
+    }
+
+    @Test
+    fun unicodeAndLongNamesKeepTheirExtension() {
+        assertEquals("markdown", Capabilities.forName("mémo — résumé (final) v2.md"))
+        assertEquals("md", Capabilities.extension("mémo — résumé (final) v2.md"))
+    }
+}

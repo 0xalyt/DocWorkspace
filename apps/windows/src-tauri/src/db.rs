@@ -1,0 +1,331 @@
+use anyhow::{Context, Result};
+use rusqlite::Connection;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS roots (
+    id          TEXT PRIMARY KEY,
+    path        TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS files (
+    id            TEXT PRIMARY KEY,
+    root_id       TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,
+    rel_path      TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    size          INTEGER NOT NULL DEFAULT 0,
+    rev           INTEGER NOT NULL DEFAULT 1,
+    content_hash  TEXT NOT NULL DEFAULT '',
+    mtime         INTEGER NOT NULL DEFAULT 0,
+    deleted       INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_files_path ON files(root_id, rel_path);
+CREATE INDEX IF NOT EXISTS idx_files_root ON files(root_id);
+
+CREATE TABLE IF NOT EXISTS versions (
+    id            TEXT PRIMARY KEY,
+    file_id       TEXT NOT NULL,
+    rev           INTEGER NOT NULL,
+    content_hash  TEXT NOT NULL,
+    size          INTEGER NOT NULL,
+    path          TEXT NOT NULL,
+    created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_versions_file ON versions(file_id);
+
+CREATE TABLE IF NOT EXISTS ops (
+    op_id            TEXT PRIMARY KEY,
+    device_id        TEXT NOT NULL,
+    file_id          TEXT NOT NULL,
+    base_rev         INTEGER NOT NULL,
+    state            TEXT NOT NULL,
+    intent_hash      TEXT NOT NULL,
+    new_rev          INTEGER,
+    new_hash         TEXT,
+    conflict_file_id TEXT,
+    error            TEXT,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ops_state ON ops(state);
+
+CREATE TABLE IF NOT EXISTS devices (
+    device_id     TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    token_hash    TEXT NOT NULL,
+    paired_at     INTEGER NOT NULL,
+    last_seen_at  INTEGER,
+    revoked_at    INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS pairing_sessions (
+    id          TEXT PRIMARY KEY,
+    code        TEXT NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    used_at     INTEGER,
+    created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conflicts (
+    id                TEXT PRIMARY KEY,
+    op_id             TEXT NOT NULL,
+    file_id           TEXT NOT NULL,
+    conflict_file_id  TEXT NOT NULL,
+    device_id         TEXT NOT NULL,
+    reason            TEXT NOT NULL,
+    created_at        INTEGER NOT NULL,
+    acknowledged_at   INTEGER
+);
+
+-- Per-resource device access. No row means "every paired device may read",
+-- which keeps the common case simple; a row with allowed = 0 blocks one
+-- trusted device without touching the others.
+CREATE TABLE IF NOT EXISTS resource_devices (
+    root_id     TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,
+    device_id   TEXT NOT NULL,
+    allowed     INTEGER NOT NULL DEFAULT 1,
+    updated_at  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (root_id, device_id)
+);
+"#;
+
+/// Additive migrations for databases created by earlier builds. Every step is
+/// guarded, so opening an already-migrated database is a no-op.
+fn migrate(conn: &Connection) -> Result<()> {
+    let mut has_kind = false;
+    {
+        let mut stmt = conn.prepare("PRAGMA table_info(roots)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        for name in names.flatten() {
+            if name == "kind" {
+                has_kind = true;
+            }
+        }
+    }
+    if !has_kind {
+        // Older databases only ever shared folders; that is the default.
+        conn.execute(
+            "ALTER TABLE roots ADD COLUMN kind TEXT NOT NULL DEFAULT 'folder'",
+            [],
+        )?;
+    }
+
+    let cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(roots)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        names.flatten().collect()
+    };
+    let add = |name: &str, ddl: &str| -> Result<()> {
+        if !cols.iter().any(|c| c == name) {
+            conn.execute(&format!("ALTER TABLE roots ADD COLUMN {ddl}"), [])?;
+        }
+        Ok(())
+    };
+    // Existing grants were folders the user explicitly shared, so they keep
+    // full edit access and recursive indexing.
+    add("access_mode", "access_mode TEXT NOT NULL DEFAULT 'EDIT'")?;
+    add("recursive", "recursive INTEGER NOT NULL DEFAULT 1")?;
+    add("paused", "paused INTEGER NOT NULL DEFAULT 0")?;
+    add("granted_at", "granted_at INTEGER NOT NULL DEFAULT 0")?;
+    add("verified_at", "verified_at INTEGER")?;
+    conn.execute(
+        "UPDATE roots SET granted_at = created_at WHERE granted_at = 0",
+        [],
+    )?;
+
+    // Operation proof and diagnostics. `base_hash` is the index hash the edit
+    // was written against; recovery uses it to distinguish "the replace landed"
+    // from "someone else changed the file". `detail` carries the human reason
+    // for a rejection so an OpQuery can explain it after the response is lost.
+    let op_cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(ops)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        names.flatten().collect()
+    };
+    if !op_cols.iter().any(|c| c == "base_hash") {
+        conn.execute(
+            "ALTER TABLE ops ADD COLUMN base_hash TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    if !op_cols.iter().any(|c| c == "detail") {
+        conn.execute(
+            "ALTER TABLE ops ADD COLUMN detail TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    // Creation rows carry their target with the intent: op_id alone is not
+    // enough to recover a file that did not exist when the ledger was written.
+    for (name, ddl) in [
+        ("kind", "kind TEXT NOT NULL DEFAULT 'replace_content'"),
+        ("root_id", "root_id TEXT NOT NULL DEFAULT ''"),
+        ("dir_path", "dir_path TEXT NOT NULL DEFAULT ''"),
+        ("name", "name TEXT NOT NULL DEFAULT ''"),
+    ] {
+        if !op_cols.iter().any(|c| c == name) {
+            conn.execute(&format!("ALTER TABLE ops ADD COLUMN {ddl}"), [])?;
+        }
+    }
+    Ok(())
+}
+
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+impl Db {
+    fn open(path: &PathBuf) -> Result<Self> {
+        let conn = Connection::open(path)
+            .with_context(|| format!("opening database {}", path.display()))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        // FULL: a committed transaction is fsynced before we report success.
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch(SCHEMA).context("applying schema")?;
+        migrate(&conn).context("applying migrations")?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// A corrupt database must not stop the host from starting. Quarantine the
+    /// unreadable file and its WAL/SHM siblings, then create a fresh index. The
+    /// user's documents are untouched, but shares, versions and device tokens
+    /// are metadata that has to be set up again — hence the loud log line.
+    ///
+    /// Only a real corruption error is recovered this way: a permission or
+    /// disk-full failure is reported, because replacing the file would destroy
+    /// recoverable state without fixing the cause.
+    fn open_resilient(path: &PathBuf) -> Result<Self> {
+        match Self::open(path) {
+            Ok(db) => Ok(db),
+            Err(error) if is_corruption(&error) => {
+                let stamp = now_ms();
+                let quarantine = path.with_file_name(format!("docworkspace.db.corrupt-{stamp}"));
+                eprintln!(
+                    "[db] {error:#}; moving unreadable database to {} and starting a fresh index",
+                    quarantine.display()
+                );
+                std::fs::rename(path, &quarantine).with_context(|| {
+                    format!("quarantining database to {}", quarantine.display())
+                })?;
+                for suffix in ["-wal", "-shm"] {
+                    let sibling = PathBuf::from(format!("{}{suffix}", path.display()));
+                    let archived = PathBuf::from(format!("{}{suffix}", quarantine.display()));
+                    if sibling.exists() {
+                        let _ = std::fs::rename(&sibling, &archived);
+                    }
+                }
+                eprintln!(
+                    "[db] fresh index created; approved shares, version history and paired \
+                     devices must be set up again. Files on disk were not changed."
+                );
+                Self::open(path).context("opening a fresh database after corruption")
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn conn(&self) -> MutexGuard<'_, Connection> {
+        // A poisoned mutex only means some thread panicked while holding it; the
+        // connection itself is still usable for SQLite calls.
+        self.conn
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// A short-lived extra connection, used by helpers that may be called
+    /// while the main connection is already held. Re-locking the same mutex
+    /// there would deadlock.
+    pub fn read(&self) -> Result<Connection> {
+        let conn = Connection::open(db_path()).context("opening read connection")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(conn)
+    }
+}
+
+static DB: OnceLock<Db> = OnceLock::new();
+
+/// SQLite reports corruption with these phrases; anything else (permissions,
+/// a full disk, a locked file) must not cause a quarantine.
+fn is_corruption(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}").to_ascii_lowercase();
+    text.contains("database disk image is malformed")
+        || text.contains("file is not a database")
+        || text.contains("not a database")
+}
+
+pub fn db() -> &'static Db {
+    DB.get_or_init(|| {
+        let path = db_path();
+        Db::open_resilient(&path).unwrap_or_else(|e| panic!("database init failed: {e:#}"))
+    })
+}
+
+pub fn data_dir() -> PathBuf {
+    if let Ok(custom) = std::env::var("DOCWORKSPACE_DATA_DIR") {
+        let dir = PathBuf::from(custom);
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("DocWorkspace");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn db_path() -> PathBuf {
+    data_dir().join("docworkspace.db")
+}
+
+pub fn backups_dir() -> PathBuf {
+    let dir = data_dir().join("backups");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corrupt_database_is_quarantined_and_recreated() {
+        let dir = std::env::temp_dir().join(format!("docworkspace-db-test-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("docworkspace.db");
+        std::fs::write(&path, b"this is not a sqlite database").unwrap();
+
+        let db = Db::open_resilient(&path).expect("a fresh database should open");
+        assert!(path.exists());
+        assert!(db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM roots", [], |r| r.get::<_, i64>(0))
+            .is_ok());
+        let archived: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("docworkspace.db.corrupt-")
+            })
+            .collect();
+        assert_eq!(archived.len(), 1);
+        assert_eq!(
+            std::fs::read(archived[0].path()).unwrap(),
+            b"this is not a sqlite database"
+        );
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

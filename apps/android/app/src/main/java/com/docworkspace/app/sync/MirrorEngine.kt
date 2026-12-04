@@ -1,0 +1,408 @@
+package com.docworkspace.app.sync
+
+import com.docworkspace.app.core.StoragePolicy
+import com.docworkspace.app.data.AppDatabase
+import com.docworkspace.app.data.CacheEntry
+import com.docworkspace.app.data.FileStore
+import com.docworkspace.app.data.MirrorEntity
+import com.docworkspace.app.net.ApiException
+import com.docworkspace.app.net.EntryDto
+import com.docworkspace.app.net.HostApi
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Keeps a whole approved share on the phone.
+ *
+ * The rules are the same as every other download in this app, only repeated:
+ * bytes go to a sibling temp file, are verified against the PC's size, and are
+ * promoted into place before the cache row claims them. A file with a local
+ * draft or a queued edit is never replaced. Progress lives in Room, so a pass
+ * survives a process death and resumes from what is already verified.
+ *
+ * Two modes: [MODE_ONCE] downloads what is missing now, [MODE_KEEP] additionally
+ * pulls files created on the PC later — that is what makes \"create on Windows,
+ * edit on the phone\" work without hunting for a refresh button.
+ */
+class MirrorEngine(
+    private val db: AppDatabase,
+    private val files: FileStore,
+    private val api: suspend () -> HostApi?,
+    private val quotaBytes: () -> Long,
+) {
+
+    data class Plan(
+        val files: List<EntryDto>,
+        val pending: List<EntryDto>,
+        val totalBytes: Long,
+        val pendingBytes: Long,
+        val truncated: Boolean,
+        /** Indexed on the PC but not yet by it: no id, so not transferable. */
+        val unindexed: Int,
+        /** What this phone may still add: the smaller of quota and free disk. */
+        val roomBytes: Long,
+    ) {
+        val present: Int get() = files.size - pending.size
+    }
+
+    data class Report(
+        val downloaded: Int,
+        val skipped: Int,
+        val failed: Int,
+        val bytes: Long,
+        val state: String,
+        val message: String?,
+    )
+
+    companion object {
+        const val MODE_ONCE = "ONCE"
+        const val MODE_KEEP = "KEEP"
+
+        const val STATE_RUNNING = "RUNNING"
+        const val STATE_PAUSED = "PAUSED"
+        const val STATE_DONE = "DONE"
+        const val STATE_CANCELLED = "CANCELLED"
+
+        /** Matches the host and the single-file download ceiling. */
+        private const val MAX_TRANSFER_BYTES = 64L * 1024 * 1024
+
+        /** One pass never runs forever: the next sync continues where this one stopped. */
+        const val KEEP_UP_BATCH = 25
+
+        /**
+         * One pass at a time per process. The UI, a periodic sync and a resume
+         * must not download the same file twice or interleave job rows.
+         */
+        private val gate = Mutex()
+    }
+
+    suspend fun plan(rootId: String, dirPath: String): Result<Plan> = runCatching {
+        val client = requireClient()
+        planWith(client, rootId, dirPath)
+    }
+
+    private suspend fun planWith(client: HostApi, rootId: String, dirPath: String): Plan {
+        val listing = client.allFiles(rootId, dirPath.trim('/'))
+        val entries = db.cacheDao().all().associateBy { it.fileId }
+        val drafts = db.draftDao().all().map { it.fileId }.toSet()
+        val busy = db.outboxDao().all()
+            .filter { it.state in ACTIVE_OUTBOX }
+            .map { it.fileId }
+            .toSet()
+        val transferable = listing.files.filter { !it.fileId.isNullOrBlank() }
+        val pending = transferable.filter { file ->
+            val id = file.fileId ?: return@filter false
+            if (id in drafts || id in busy) return@filter false
+            val entry = entries[id]
+            entry == null ||
+                entry.rev != file.rev ||
+                entry.contentHash != (file.contentHash ?: "") ||
+                !File(entry.localPath).isFile
+        }
+        return Plan(
+            files = transferable,
+            pending = pending,
+            totalBytes = transferable.sumOf { it.size.coerceAtLeast(0) },
+            pendingBytes = pending.sumOf { it.size.coerceAtLeast(0) },
+            truncated = listing.truncated,
+            unindexed = listing.files.size - transferable.size,
+            // Stated before anything is downloaded, so the person never starts a
+            // pass that storage policy will halt on the first file.
+            roomBytes = minOf(
+                (quotaBytes() - files.usedBytes()).coerceAtLeast(0),
+                (files.freeBytes() - StoragePolicy.JOURNAL_RESERVE_BYTES).coerceAtLeast(0),
+            ),
+        )
+    }
+
+    /** Writes the durable intent first, then starts the pass. */
+    suspend fun start(rootId: String, rootName: String, dirPath: String, mode: String): Report =
+        gate.withLock {
+            val client = api() ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Your PC is not reachable")
+            val plan = try {
+                planWith(client, rootId, dirPath)
+            } catch (error: Exception) {
+                return@withLock Report(0, 0, 0, 0, STATE_PAUSED, failureText(error))
+            }
+            val job = MirrorEntity(
+                rootId = rootId,
+                rootName = rootName,
+                dirPath = dirPath.trim('/'),
+                mode = mode,
+                state = STATE_RUNNING,
+                total = plan.files.size,
+                done = plan.present,
+                skipped = 0,
+                failed = 0,
+                bytesTotal = plan.totalBytes,
+                bytesDone = plan.totalBytes - plan.pendingBytes,
+                message = if (plan.truncated) "The PC listed the first 5,000 files only" else null,
+                updatedAt = System.currentTimeMillis(),
+            )
+            db.mirrorDao().upsert(job)
+            runLocked(job, Int.MAX_VALUE, client)
+        }
+
+    /** Resume after a pause, the app restarting, or a storage limit bump. */
+    suspend fun resume(rootId: String): Report = gate.withLock {
+        val job = db.mirrorDao().find(rootId)
+            ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Nothing to resume")
+        val client = api() ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Your PC is not reachable")
+        val resumed = job.copy(state = STATE_RUNNING, updatedAt = System.currentTimeMillis())
+        db.mirrorDao().upsert(resumed)
+        runLocked(resumed, Int.MAX_VALUE, client)
+    }
+
+    /**
+     * The background half of KEEP: each sync pulls a bounded batch of files the
+     * PC has but this phone does not. Bounded so a first sync over a 5,000-file
+     * share cannot pin the radio for ten minutes.
+     */
+    suspend fun keepUp(batch: Int = KEEP_UP_BATCH): Int = gate.withLock {
+        val client = api() ?: return@withLock 0
+        // A pass the app's death interrupted was left claiming RUNNING. No pass
+        // can truly be running here — this Mutex is the only entry point — so
+        // parking it is honest and lets the batch below continue it.
+        db.mirrorDao().parkRunning()
+        var downloaded = 0
+        for (job in db.mirrorDao().keepers()) {
+            // A person who paused a share stays paused; only KEEP jobs that are
+            // idle or already finished take part.
+            if (job.state == STATE_PAUSED) continue
+            val running = job.copy(state = STATE_RUNNING, updatedAt = System.currentTimeMillis())
+            db.mirrorDao().upsert(running)
+            val report = try {
+                runLocked(running, batch, client)
+            } catch (error: Exception) {
+                pause(running, failureText(error))
+                continue
+            }
+            downloaded += report.downloaded
+        }
+        downloaded
+    }
+
+    suspend fun pause(rootId: String) {
+        val job = db.mirrorDao().find(rootId) ?: return
+        db.mirrorDao().upsert(
+            job.copy(state = STATE_PAUSED, message = "Paused. Nothing already downloaded was removed.", updatedAt = System.currentTimeMillis()),
+        )
+    }
+
+    /** Stop and forget the setting; verified copies stay usable as offline files. */
+    suspend fun cancel(rootId: String) {
+        val job = db.mirrorDao().find(rootId) ?: return
+        db.mirrorDao().upsert(
+            job.copy(state = STATE_CANCELLED, message = "Stopped. Files already here stay on this phone.", updatedAt = System.currentTimeMillis()),
+        )
+    }
+
+    suspend fun forget(rootId: String) = db.mirrorDao().delete(rootId)
+
+    suspend fun job(rootId: String): MirrorEntity? = db.mirrorDao().find(rootId)
+
+    suspend fun jobs(): List<MirrorEntity> = db.mirrorDao().all()
+
+    /** Parks passes that a killed process left claiming to run. */
+    suspend fun recover(): Int = db.mirrorDao().parkRunning()
+
+    private suspend fun runLocked(job: MirrorEntity, limit: Int, client: HostApi): Report {
+        val plan = try {
+            planWith(client, job.rootId, job.dirPath)
+        } catch (error: Exception) {
+            pause(job, failureText(error))
+            return Report(0, 0, 0, 0, STATE_PAUSED, failureText(error))
+        }
+        val pending = plan.pending.take(limit)
+        var downloaded = 0
+        var skipped = 0
+        var failed = 0
+        var bytes = 0L
+        var consecutiveFailures = 0
+        // One walk for the budget, then increment as files land: calling
+        // usedBytes() per file would walk the whole cache thousands of times.
+        var used = files.usedBytes()
+        val quota = quotaBytes()
+
+        for (file in pending) {
+            // The loop reads the row itself, so Pause and Stop from the UI take
+            // effect between files without cancelling a coroutine mid-transfer.
+            val current = db.mirrorDao().find(job.rootId) ?: break
+            if (current.state != STATE_RUNNING) break
+            val id = file.fileId ?: continue
+            val name = file.name.ifBlank { "document" }
+
+            if (file.size > MAX_TRANSFER_BYTES) {
+                skipped++
+                continue
+            }
+            val check = StoragePolicy.canPrepare(file.size, used, quota, files.freeBytes())
+            if (!check.allowed) {
+                pause(job, check.reason ?: "There is not enough room to keep this share")
+                break
+            }
+
+            val target = files.cacheFile(id, name)
+            val staging = files.tempFor(target)
+            try {
+                val result = client.downloadTo(id, staging)
+                if (file.size > 0 && result.size != file.size) {
+                    files.delete(staging)
+                    skipped++
+                    continue
+                }
+                files.promote(staging, target)
+                val now = System.currentTimeMillis()
+                val existing = db.cacheDao().find(id)
+                val entry = (existing ?: CacheEntry(
+                    fileId = id,
+                    hostId = db.hostDao().first()?.id ?: "",
+                    rootId = job.rootId,
+                    relPath = file.relPath.ifBlank { name },
+                    name = name,
+                    size = result.size,
+                    rev = result.rev,
+                    contentHash = result.contentHash,
+                    localPath = target.absolutePath,
+                    cachedAt = now,
+                    lastAccess = now,
+                    pinned = true,
+                    pinReason = job.mode,
+                )).copy(
+                    size = result.size,
+                    rev = if (result.rev > 0) result.rev else file.rev,
+                    contentHash = result.contentHash.ifBlank { file.contentHash ?: "" },
+                    localPath = target.absolutePath,
+                    relPath = file.relPath.ifBlank { existing?.relPath ?: name },
+                    name = name,
+                    lastAccess = now,
+                    pinned = true,
+                    pinReason = existing?.pinReason ?: job.mode,
+                    acknowledged = true,
+                    hostDeleted = false,
+                )
+                db.cacheDao().upsert(entry)
+                downloaded++
+                bytes += result.size
+                used += result.size
+                consecutiveFailures = 0
+            } catch (error: ApiException) {
+                files.delete(staging)
+                if (error.code == 404 || error.code == 410) {
+                    // The PC dropped this file after indexing it. Keep whatever
+                    // bytes are here, but stop claiming they are current.
+                    db.cacheDao().find(id)?.let {
+                        if (!it.hostDeleted) db.cacheDao().upsert(it.copy(hostDeleted = true))
+                    }
+                    skipped++
+                } else {
+                    failed++
+                    consecutiveFailures++
+                }
+            } catch (error: IOException) {
+                files.delete(staging)
+                failed++
+                consecutiveFailures++
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                files.delete(staging)
+                throw cancelled
+            }
+            // Three failures in a row is a real connection problem, not one odd
+            // file: stop honestly instead of burning the battery on the rest.
+            if (consecutiveFailures >= 3) {
+                pause(job, "The PC stopped responding. Retry when it is reachable.")
+                break
+            }
+            persist(job, plan, downloaded, skipped, failed, bytes, pending.size)
+        }
+
+        // Files the PC no longer lists are marked, not deleted: the person can
+        // still read them and open the PC app's version history.
+        if (limit == Int.MAX_VALUE && plan.pending.isEmpty()) {
+            markRemoved(job, plan)
+        }
+
+        val remaining = (plan.pending.size - downloaded - skipped - failed).coerceAtLeast(0)
+        val done = (plan.files.size - remaining).coerceAtLeast(0)
+        val bytesDone = (plan.totalBytes - plan.pendingBytes + bytes).coerceAtLeast(0)
+        val paused = db.mirrorDao().find(job.rootId)?.state == STATE_PAUSED
+        if (paused) {
+            return Report(downloaded, skipped, failed, bytes, STATE_PAUSED, db.mirrorDao().find(job.rootId)?.message)
+        }
+        val message = when {
+            remaining > 0 && job.mode == MODE_KEEP -> "$remaining more will arrive on the next sync"
+            remaining > 0 -> "$remaining still to download"
+            skipped > 0 -> "$done of ${plan.files.size} on this phone · $skipped skipped"
+            else -> "All ${plan.files.size} files are on this phone"
+        }
+        val finished = db.mirrorDao().find(job.rootId)?.copy(
+            total = plan.files.size,
+            done = done,
+            skipped = skipped,
+            failed = failed,
+            bytesTotal = plan.totalBytes,
+            bytesDone = bytesDone,
+            state = STATE_DONE,
+            message = message,
+            updatedAt = System.currentTimeMillis(),
+        )
+        if (finished != null) db.mirrorDao().upsert(finished)
+        return Report(downloaded, skipped, failed, bytes, STATE_DONE, message)
+    }
+
+    private suspend fun persist(
+        job: MirrorEntity,
+        plan: Plan,
+        downloaded: Int,
+        skipped: Int,
+        failed: Int,
+        bytes: Long,
+        requested: Int,
+    ) {
+        val now = System.currentTimeMillis()
+        val remaining = (requested - downloaded - skipped - failed).coerceAtLeast(0)
+        db.mirrorDao().upsert(
+            job.copy(
+                total = plan.files.size,
+                done = (plan.files.size - remaining).coerceAtLeast(0),
+                skipped = skipped,
+                failed = failed,
+                bytesTotal = plan.totalBytes,
+                bytesDone = (plan.totalBytes - plan.pendingBytes + bytes).coerceAtLeast(0),
+                message = if (remaining > 0) "$remaining left in this pass" else null,
+                updatedAt = now,
+            ),
+        )
+    }
+
+    private suspend fun pause(job: MirrorEntity, message: String) {
+        val current = db.mirrorDao().find(job.rootId) ?: return
+        db.mirrorDao().upsert(
+            current.copy(state = STATE_PAUSED, message = message, updatedAt = System.currentTimeMillis()),
+        )
+    }
+
+    private suspend fun markRemoved(job: MirrorEntity, plan: Plan) {
+        val listed = plan.files.mapNotNull { it.fileId }.toSet()
+        for (entry in db.cacheDao().all()) {
+            if (entry.rootId != job.rootId || entry.hostDeleted) continue
+            val stillThere = entry.fileId in listed ||
+                plan.files.any { it.relPath == entry.relPath }
+            if (!stillThere) db.cacheDao().upsert(entry.copy(hostDeleted = true))
+        }
+    }
+
+    private suspend fun requireClient(): HostApi =
+        api() ?: throw IllegalStateException("Pair with a PC first")
+
+    private fun failureText(error: Exception): String = when (error) {
+        is IllegalStateException -> error.message ?: "Your PC is not reachable"
+        is ApiException -> "The PC refused the request (${error.code})"
+        is IOException -> "The PC could not be reached. Nothing was lost."
+        else -> error.message ?: "Could not read this share"
+    }
+
+    private val ACTIVE_OUTBOX = setOf("QUEUED", "SYNCING", "UNKNOWN", "ACKNOWLEDGED")
+}

@@ -1,0 +1,1814 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
+import * as api from '../api';
+import {
+  Badge,
+  Banner,
+  Dialog,
+  Empty,
+  Icon,
+  IconButton,
+  SearchField,
+  SkeletonRows,
+  Spinner,
+  Tabs,
+} from '../components';
+import { FILTERS, matchesFilter } from '../fileFilters';
+import type { FilterKey } from '../fileFilters';
+import { formatBytes, plural, timeAgo } from '../format';
+import type { DeleteResult, Entry, EntryChange, HostInfo, Root, WorkspaceStats } from '../types';
+
+interface Props {
+  onOpen: (fileId: string) => void;
+  notify: (text: string, tone?: 'success' | 'warning' | 'danger') => void;
+  onOpenSettings: () => void;
+  onOpenDevices: () => void;
+  host: HostInfo | null;
+  stats: WorkspaceStats | null;
+  /** Null while the device list is still loading. */
+  deviceCount: number | null;
+}
+
+type SortKey = 'name' | 'newest' | 'size';
+
+const CAPABILITY_LABEL: Record<string, string> = {
+  text: 'Text document',
+  markdown: 'Markdown document',
+  json: 'JSON document',
+  xml: 'XML document',
+  pdf: 'PDF document',
+  word: 'Word document',
+  rtf: 'Rich text document',
+  image: 'Image',
+  audio: 'Audio',
+  video: 'Video',
+  binary: 'Binary file',
+  folder: 'Folder',
+};
+
+/** Last two segments, so a long path stays readable in a narrow rail. */
+function tailPath(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.slice(-2).join('\\');
+}
+
+/**
+ * Formats this window can display itself. They stay inside DocWorkspace even on a
+ * View-only share, where the editor opens read-only — handing them to Notepad
+ * would quietly turn a View-only grant into an editable file.
+ */
+const TEXT_CAPABILITIES = new Set(['text', 'markdown', 'json', 'xml']);
+
+/** Short badge for formats that leave the app; the details pane says where to. */
+const EXTERNAL_LABEL: Record<string, string> = {
+  pdf: 'PDF',
+  word: 'Word',
+  rtf: 'RTF',
+  image: 'Image',
+  audio: 'Audio',
+  video: 'Video',
+};
+
+function kindLabel(entry: Entry): string {
+  if (entry.kind === 'folder') return 'Folder';
+  return CAPABILITY_LABEL[entry.capability] ?? 'Document';
+}
+
+function parentOf(relPath: string): string {
+  return relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '';
+}
+
+/**
+ * First run is a short, honest setup: choose what to share, then pair a phone.
+ * Once a folder is shared the same route becomes the daily workspace.
+ */
+export function Browse({
+  onOpen,
+  notify,
+  onOpenSettings,
+  onOpenDevices,
+  host,
+  stats,
+  deviceCount,
+}: Props) {
+  const [roots, setRoots] = useState<Root[]>([]);
+  const [rootId, setRootId] = useState<string | null>(null);
+  const [dir, setDir] = useState('');
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [loadingRoots, setLoadingRoots] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [lastScan, setLastScan] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortKey>('name');
+  const [filter, setFilter] = useState<FilterKey>('all');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [primary, setPrimary] = useState<string | null>(null);
+  const [showDetails, setShowDetails] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry } | null>(null);
+  const [renaming, setRenaming] = useState<Entry | null>(null);
+  const [moving, setMoving] = useState<Entry | null>(null);
+  const [deleting, setDeleting] = useState<Entry[] | null>(null);
+  const firstScan = useRef(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const clearSelection = useCallback(() => {
+    setSelected([]);
+    setAnchor(null);
+    setPrimary(null);
+  }, []);
+
+  const loadRoots = useCallback(async () => {
+    try {
+      const list = await api.listRoots();
+      setRoots(list);
+      setRootId((current) =>
+        current && list.some((r) => r.root_id === current) ? current : list[0]?.root_id ?? null,
+      );
+      setError(null);
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setLoadingRoots(false);
+    }
+  }, []);
+
+  const scan = useCallback(
+    async (quiet = false) => {
+      setScanning(true);
+      try {
+        const summary = await api.indexRoots();
+        const detail = [
+          `${summary.files} file${summary.files === 1 ? '' : 's'}`,
+          summary.changed ? `${summary.changed} updated` : null,
+          summary.removed ? `${summary.removed} removed` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        setLastScan(detail);
+        if (summary.errors.length) setError(summary.errors.join(' · '));
+        if (!quiet) notify(`Index updated · ${detail}`, 'success');
+      } catch (e) {
+        setError(api.errorText(e));
+      } finally {
+        setScanning(false);
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    void loadRoots();
+  }, [loadRoots]);
+
+  useEffect(() => {
+    if (roots.length && !firstScan.current) {
+      firstScan.current = true;
+      void scan(true);
+    }
+  }, [roots, scan]);
+
+  useEffect(() => {
+    if (!rootId) {
+      setEntries([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    api
+      .listDir(rootId, dir)
+      .then((list) => {
+        if (!cancelled) {
+          setEntries(list);
+          setError(null);
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setError(api.errorText(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rootId, dir, lastScan, reloadKey]);
+
+  const addFilesNow = useCallback(async () => {
+    try {
+      const paths = await api.pickFiles();
+      if (paths.length === 0) return;
+      setAdding(true);
+      const report = await api.addFiles(paths);
+      await loadRoots();
+      if (report.added[0]) setRootId(report.added[0].root_id);
+      setDir('');
+      clearSelection();
+      await scan(true);
+      if (report.added.length > 0) {
+        notify(
+          report.added.length === 1
+            ? 'File shared · only that document is visible'
+            : `${report.added.length} files shared · their folders stay private`,
+          'success',
+        );
+      }
+      if (report.skipped.length > 0) {
+        setError(
+          `${report.skipped.length} ${report.skipped.length === 1 ? 'file was' : 'files were'} not added. ${report.skipped[0].path} — ${report.skipped[0].reason}`,
+        );
+      }
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setAdding(false);
+    }
+  }, [clearSelection, loadRoots, notify, scan]);
+
+  /** A folder is indexed recursively by default; Settings can narrow a grant later. */
+  const addFolderNow = useCallback(async () => {
+    try {
+      const path = await api.pickFolder();
+      if (!path) return;
+      setAdding(true);
+      const report = await api.addFolder(path, true);
+      await loadRoots();
+      if (report.added[0]) setRootId(report.added[0].root_id);
+      setDir('');
+      clearSelection();
+      await scan(true);
+      if (report.added.length > 0) {
+        notify('Folder shared and indexed, including nested folders', 'success');
+      }
+      if (report.skipped.length > 0) {
+        setError(report.skipped[0].reason);
+      }
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setAdding(false);
+    }
+  }, [clearSelection, loadRoots, notify, scan]);
+
+  const restoreMissing = useCallback(
+    async (entry: Entry) => {
+      if (!entry.file_id || restoring) return;
+      setRestoring(entry.file_id);
+      try {
+        const versions = await api.listVersions(entry.file_id);
+        if (!versions.length) {
+          setError(`${entry.name} is gone from this PC and no saved version exists to restore.`);
+          return;
+        }
+        const result = await api.restoreVersion(versions[0].version_id);
+        if (result.outcome.status === 'APPLIED') {
+          notify(`${entry.name} restored from revision ${versions[0].rev}`, 'success');
+          setReloadKey((value) => value + 1);
+        } else if (result.outcome.status === 'REJECTED') {
+          setError(
+            result.outcome.error === 'EXTERNAL_MODIFIED'
+              ? `${entry.name} changed outside DocWorkspace. Scan again, then restore.`
+              : `Could not restore ${entry.name}. Nothing was overwritten.`,
+          );
+        }
+      } catch (e) {
+        setError(api.errorText(e));
+      } finally {
+        setRestoring(null);
+      }
+    },
+    [notify, restoring],
+  );
+
+  const openEntry = useCallback(
+    async (entry: Entry) => {
+      setSelected([entry.rel_path]);
+      setAnchor(entry.rel_path);
+      setPrimary(entry.rel_path);
+      if (entry.missing) {
+        void restoreMissing(entry);
+        return;
+      }
+      if (entry.kind === 'folder') {
+        setDir(entry.rel_path);
+        setQuery('');
+        clearSelection();
+        return;
+      }
+      if (!entry.file_id) {
+        notify('This file is not indexed yet. Rescan to include it.', 'warning');
+        return;
+      }
+      if (!entry.editable && !TEXT_CAPABILITIES.has(entry.capability)) {
+        // Formats this window cannot display are handed to the app Windows has
+        // for them; the indexed path is re-checked for containment inside.
+        try {
+          await api.openExternal(entry.file_id);
+        } catch (e) {
+          notify(api.errorText(e), 'danger');
+        }
+        return;
+      }
+      onOpen(entry.file_id);
+    },
+    [clearSelection, notify, onOpen, restoreMissing],
+  );
+
+  const revealEntry = useCallback(
+    async (entry: Entry) => {
+      if (!entry.file_id) return;
+      try {
+        await api.revealDocument(entry.file_id);
+      } catch (e) {
+        notify(api.errorText(e), 'danger');
+      }
+    },
+    [notify],
+  );
+
+  /** Up one folder: the same move for the button and for Backspace. */
+  const goUp = useCallback(() => {
+    setDir((current) => (current.includes('/') ? current.slice(0, current.lastIndexOf('/')) : ''));
+    setQuery('');
+    clearSelection();
+  }, [clearSelection]);
+
+  // A new folder starts at the top. Keeping the previous offset makes a short
+  // folder look empty, which reads as loss.
+  useEffect(() => {
+    document.querySelector('main')?.scrollTo({ top: 0 });
+  }, [rootId, dir]);
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return entries
+      .filter((entry) => !needle || entry.name.toLowerCase().includes(needle))
+      .filter((entry) => matchesFilter(entry, filter))
+      .slice()
+      .sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+        if (sort === 'newest') return b.mtime - a.mtime;
+        if (sort === 'size') return b.size - a.size;
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      });
+  }, [entries, filter, query, sort]);
+
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const selectedEntries = useMemo(
+    () => visible.filter((entry) => selectedSet.has(entry.rel_path)),
+    [selectedSet, visible],
+  );
+  const primaryEntry = useMemo(
+    () => visible.find((entry) => entry.rel_path === primary) ?? null,
+    [primary, visible],
+  );
+  const currentRoot = roots.find((root) => root.root_id === rootId) ?? null;
+  const editableRoot = Boolean(
+    currentRoot && currentRoot.access_mode === 'EDIT' && !currentRoot.paused && !currentRoot.missing,
+  );
+
+  const selectRow = (entry: Entry, index: number, event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (event.shiftKey && anchor) {
+      const anchorIndex = visible.findIndex((item) => item.rel_path === anchor);
+      const start = anchorIndex < 0 ? index : Math.min(anchorIndex, index);
+      const end = anchorIndex < 0 ? index : Math.max(anchorIndex, index);
+      setSelected(visible.slice(start, end + 1).map((item) => item.rel_path));
+      setPrimary(entry.rel_path);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      setSelected((current) =>
+        current.includes(entry.rel_path)
+          ? current.filter((path) => path !== entry.rel_path)
+          : [...current, entry.rel_path],
+      );
+      setAnchor(entry.rel_path);
+      setPrimary(entry.rel_path);
+      return;
+    }
+    setSelected([entry.rel_path]);
+    setAnchor(entry.rel_path);
+    setPrimary(entry.rel_path);
+  };
+
+  const openMenu = useCallback((entry: Entry, x: number, y: number) => {
+    if (!selectedSet.has(entry.rel_path)) {
+      setSelected([entry.rel_path]);
+      setAnchor(entry.rel_path);
+      setPrimary(entry.rel_path);
+    }
+    setMenu({ x, y, entry });
+  }, [selectedSet]);
+
+  const startRename = useCallback((entry: Entry) => {
+    setMenu(null);
+    setRenaming(entry);
+  }, []);
+
+  // Desktop file-manager keys. None of them take a key away from a text field:
+  // a search term or a rename never loses a character.
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      const target = event.target as HTMLElement | null;
+      const inField =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable);
+
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'r') {
+        event.preventDefault();
+        setReloadKey((value) => value + 1);
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a' && !inField) {
+        event.preventDefault();
+        setSelected(visible.map((entry) => entry.rel_path));
+        setPrimary(visible[0]?.rel_path ?? null);
+        return;
+      }
+      if (event.key === 'F2' && !inField) {
+        const entry = visible.find((item) => item.rel_path === primary);
+        if (entry) {
+          event.preventDefault();
+          startRename(entry);
+        }
+        return;
+      }
+      if (event.key === 'Delete' && !inField && selected.length > 0) {
+        event.preventDefault();
+        const items = visible.filter((entry) => selectedSet.has(entry.rel_path));
+        if (items.length) setDeleting(items);
+        return;
+      }
+      if (event.key === 'Escape') {
+        if (selected.length) {
+          clearSelection();
+          event.preventDefault();
+          return;
+        }
+        if (query) setQuery('');
+        if (inField) target?.blur();
+        if (query || inField) event.preventDefault();
+        return;
+      }
+      if (event.key === 'Backspace' && !inField && !query && dir) {
+        event.preventDefault();
+        goUp();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [
+    clearSelection,
+    dir,
+    goUp,
+    primary,
+    query,
+    selected.length,
+    selectedSet,
+    startRename,
+    visible,
+  ]);
+
+  /** Arrow keys walk the list like a desktop file view; Enter commits. */
+  const onRowKey = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void openEntry(visible[index]);
+      return;
+    }
+    if (
+      event.key !== 'ArrowDown' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+    event.preventDefault();
+    let nextIndex = index;
+    if (event.key === 'ArrowDown') nextIndex = Math.min(visible.length - 1, index + 1);
+    if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1);
+    if (event.key === 'Home') nextIndex = 0;
+    if (event.key === 'End') nextIndex = visible.length - 1;
+    const next = visible[nextIndex];
+    if (!next) return;
+    setSelected([next.rel_path]);
+    setAnchor(next.rel_path);
+    setPrimary(next.rel_path);
+    const node = document.querySelector<HTMLElement>(
+      `[data-row-path="${CSS.escape(next.rel_path)}"]`,
+    );
+    node?.focus();
+  };
+
+  const copyPath = async (entry: Entry) => {
+    const full = currentRoot
+      ? `${currentRoot.path}\\${entry.rel_path.replace(/\//g, '\\')}`
+      : entry.rel_path;
+    try {
+      await navigator.clipboard.writeText(full);
+      notify('Path copied', 'success');
+    } catch {
+      setError('Windows did not allow the clipboard. The path is shown above.');
+    }
+  };
+
+  const segments = dir ? dir.split('/') : [];
+  const fileCount = stats?.files ?? 0;
+  const filtered = Boolean(query.trim()) || filter !== 'all';
+
+  if (loadingRoots) {
+    return (
+      <div className="page">
+        <div className="card">
+          <SkeletonRows rows={4} />
+        </div>
+      </div>
+    );
+  }
+
+  if (roots.length === 0) {
+    return (
+      <div className="page onboard">
+        <div className="onboard-head">
+          <div className="eyebrow">Set up in three steps</div>
+          <h1 className="hero-title">Your documents stay on this PC.</h1>
+          <p className="hero-lede">
+            DocWorkspace turns this computer into the home of your files and your phone into the
+            place you read and edit them. Nothing is uploaded, and nothing outside the folder you
+            approve is ever reachable.
+          </p>
+        </div>
+
+        <ol className="wizard" aria-label="Setup progress">
+          <li className="wizard-step is-current">
+            <span className="wizard-dot" aria-hidden>
+              1
+            </span>
+            <span className="wizard-text">
+              <strong>Share a folder</strong>
+              <span>Only this location becomes visible</span>
+            </span>
+          </li>
+          <li className="wizard-step">
+            <span className="wizard-dot" aria-hidden>
+              2
+            </span>
+            <span className="wizard-text">
+              <strong>Pair a phone</strong>
+              <span>One scan, then it stays trusted</span>
+            </span>
+          </li>
+          <li className="wizard-step">
+            <span className="wizard-dot" aria-hidden>
+              3
+            </span>
+            <span className="wizard-text">
+              <strong>Add documents</strong>
+              <span>Open one from Files to confirm editing and sync</span>
+            </span>
+          </li>
+        </ol>
+
+        <div className="onboard-grid">
+          <section className="card onboard-panel">
+            <div className="section-head">
+              <div>
+                <h2>Choose what to share</h2>
+                <div className="small faint">
+                  A folder is indexed in place — files are never copied or moved.
+                </div>
+              </div>
+            </div>
+
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-primary btn-lg"
+                onClick={() => void addFolderNow()}
+                disabled={adding}
+              >
+                <Icon name="folder" size={17} />
+                {adding ? 'Opening…' : 'Add a folder'}
+              </button>
+              <button className="btn btn-lg" onClick={() => void addFilesNow()} disabled={adding}>
+                <Icon name="file" size={16} />
+                Add files
+              </button>
+            </div>
+
+            <div className="onboard-boundary">
+              <div className="check-row">
+                <span className="tick">
+                  <Icon name="check" size={11} strokeWidth={2.4} />
+                </span>
+                <span>
+                  <strong>Everything else stays private.</strong> Your desktop, other drives and the
+                  rest of your user folder are never listed.
+                </span>
+              </div>
+              <div className="check-row">
+                <span className="tick">
+                  <Icon name="check" size={11} strokeWidth={2.4} />
+                </span>
+                <span>
+                  <strong>Files keep their place.</strong> Editing from the phone writes back to the
+                  original file with a durable backup of the previous bytes.
+                </span>
+              </div>
+              <div className="check-row">
+                <span className="tick">
+                  <Icon name="check" size={11} strokeWidth={2.4} />
+                </span>
+                <span>
+                  <strong>No account, no cloud.</strong> The phone talks to this PC directly over your
+                  own network with a pinned certificate.
+                </span>
+              </div>
+            </div>
+
+            <div className="divider" />
+            <div className="row">
+              <button className="btn btn-sm btn-ghost" onClick={onOpenDevices} disabled={adding}>
+                <Icon name="devices" size={15} />
+                Pair a phone
+              </button>
+              <button className="btn btn-sm btn-ghost" onClick={onOpenSettings}>
+                Storage and security
+              </button>
+            </div>
+          </section>
+
+          <div className="stack">
+            <section className="card card-pad">
+              <div className="section-head">
+                <h2>This PC</h2>
+                <Badge tone={host?.port ? 'success' : 'warning'}>
+                  {host?.port ? 'Host ready' : 'Starting'}
+                </Badge>
+              </div>
+              <dl className="detail-rows">
+                <div className="detail-row">
+                  <dt>Approved folders</dt>
+                  <dd>None yet</dd>
+                </div>
+                <div className="detail-row">
+                  <dt>Paired devices</dt>
+                  <dd>{deviceCount === null ? '—' : deviceCount || 'None yet'}</dd>
+                </div>
+                <div className="detail-row">
+                  <dt>Address</dt>
+                  <dd className="mono">{host?.url?.replace('https://', '') ?? '—'}</dd>
+                </div>
+              </dl>
+              <p className="small faint" style={{ marginTop: 10 }}>
+                {host?.port
+                  ? 'Listening on private networks only. Windows may ask once to allow it.'
+                  : 'The local service starts with the app and stops when you quit it.'}
+              </p>
+            </section>
+
+            <section className="card card-pad">
+              <h2>What the phone can do</h2>
+              <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+                <div className="detail-row">
+                  <dt>Browse and open</dt>
+                  <dd>Any indexed document</dd>
+                </div>
+                <div className="detail-row">
+                  <dt>Edit</dt>
+                  <dd>Text, Markdown and JSON</dd>
+                </div>
+                <div className="detail-row">
+                  <dt>Keep offline</dt>
+                  <dd>Only verified downloads</dd>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div style={{ minWidth: 0 }}>
+          <h1 style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {currentRoot?.kind === 'file' ? currentRoot.name : 'Files'}
+          </h1>
+          <p className="subtitle">
+            {plural(fileCount, 'document')} from{' '}
+            {roots.length === 1 ? 'one shared location' : `${roots.length} shared locations`} on this
+            PC.
+          </p>
+        </div>
+        <div className="row">
+          {scanning ? <Spinner label="Indexing…" /> : null}
+          <button
+            className="btn btn-ghost"
+            onClick={() => void scan()}
+            disabled={scanning}
+            title="Rescan shared folders for files changed outside DocWorkspace"
+            aria-label="Rescan shared folders"
+          >
+            <Icon name="refresh" size={15} />
+            Rescan
+          </button>
+          <button className="btn" onClick={() => void addFilesNow()} disabled={adding}>
+            <Icon name="file" size={16} />
+            Add files
+          </button>
+          <button
+            className="btn btn-primary"
+            onClick={() => void addFolderNow()}
+            disabled={adding}
+          >
+            <Icon name="folder" size={16} />
+            Add folder
+          </button>
+        </div>
+      </div>
+
+      {deviceCount === 0 ? (
+        <div className="nudge">
+          <span className="nudge-glyph">
+            <Icon name="devices" size={17} />
+          </span>
+          <div className="grow">
+            <strong>No phone paired yet.</strong>{' '}
+            <span className="small muted">
+              Pair once and the phone reconnects to this PC on its own — until you revoke it.
+            </span>
+          </div>
+          <button className="btn btn-sm" onClick={onOpenDevices}>
+            Show pairing code
+          </button>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div style={{ marginBottom: 14 }}>
+          <Banner
+            tone="danger"
+            actions={
+              <button className="btn btn-sm" onClick={() => setError(null)}>
+                Dismiss
+              </button>
+            }
+          >
+            <p>{error}</p>
+          </Banner>
+        </div>
+      ) : null}
+
+      <div className={showDetails ? 'workspace has-details' : 'workspace'}>
+        <aside className="card" aria-label="Shared locations">
+          <div className="section-head" style={{ padding: '14px 14px 6px', marginBottom: 0 }}>
+            <span className="eyebrow">Shared here</span>
+          </div>
+          <div className="roots">
+            {roots.map((root) => (
+              <button
+                key={root.root_id}
+                className="root-item"
+                aria-pressed={root.root_id === rootId}
+                onClick={() => {
+                  setRootId(root.root_id);
+                  setDir('');
+                  setQuery('');
+                  clearSelection();
+                }}
+                title={root.path}
+              >
+                <Icon name={root.kind === 'file' ? 'file' : 'folder'} size={16} />
+                <span className="root-label">
+                  <span className="root-name">{root.name}</span>
+                  <span className="root-path">{tailPath(root.path)}</span>
+                </span>
+                {root.paused ? <Badge tone="warning">Paused</Badge> : null}
+                {root.access_mode === 'VIEW' ? <Badge>View</Badge> : null}
+              </button>
+            ))}
+          </div>
+          <div style={{ padding: '6px 10px 12px' }}>
+            <div className="stack" style={{ gap: 4 }}>
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ width: '100%', justifyContent: 'flex-start' }}
+                onClick={() => void addFolderNow()}
+                disabled={adding}
+              >
+                <Icon name="folder" size={15} />
+                Add folder
+              </button>
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ width: '100%', justifyContent: 'flex-start' }}
+                onClick={() => void addFilesNow()}
+                disabled={adding}
+              >
+                <Icon name="plus" size={15} />
+                Add files
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <section className="card files-panel" aria-label="Documents" style={{ overflow: 'clip' }}>
+          {/* Narrow windows lose the roots rail; the same locations become a
+              scrollable strip above the list, so nothing is unreachable. One
+              root needs no switcher: the breadcrumb already names it. */}
+          {roots.length > 1 ? (
+            <div className="root-strip" role="group" aria-label="Shared locations">
+              {roots.map((root) => (
+                <button
+                  key={root.root_id}
+                  className="chip"
+                  aria-pressed={root.root_id === rootId}
+                  onClick={() => {
+                    setRootId(root.root_id);
+                    setDir('');
+                    setQuery('');
+                    clearSelection();
+                  }}
+                  title={root.path}
+                >
+                  <Icon name={root.kind === 'file' ? 'file' : 'folder'} size={14} />
+                  <span>{root.name}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="file-bar toolbar" role="toolbar" aria-label="File actions">
+            <div className="crumbs">
+              <button onClick={() => setDir('')} title="Top of this shared location">
+                <span className="row" style={{ gap: 6 }}>
+                  <Icon name="folder" size={14} />
+                  {currentRoot?.name ?? 'Home'}
+                </span>
+              </button>
+              {segments.map((segment, index) => {
+                const path = segments.slice(0, index + 1).join('/');
+                return (
+                  <span key={path} className="row" style={{ gap: 0 }}>
+                    <span className="sep" aria-hidden>
+                      ›
+                    </span>
+                    <button onClick={() => setDir(path)}>{segment}</button>
+                  </span>
+                );
+              })}
+            </div>
+            <div className="spacer" />
+            {dir ? (
+              <button className="btn btn-sm btn-ghost" onClick={goUp}>
+                Up
+              </button>
+            ) : null}
+            <IconButton
+              icon="refresh"
+              label="Refresh this folder"
+              title="Refresh this folder (Ctrl+R)"
+              small
+              onClick={() => setReloadKey((value) => value + 1)}
+              disabled={loading}
+            />
+            <SearchField
+              label="Search this folder"
+              value={query}
+              onChange={setQuery}
+              hotkey="Ctrl F"
+              inputRef={searchRef}
+            />
+            <Tabs
+              label="Sort"
+              value={sort}
+              onChange={(id) => setSort(id as SortKey)}
+              items={[
+                { id: 'name', label: 'Name' },
+                { id: 'newest', label: 'Recent' },
+                { id: 'size', label: 'Size' },
+              ]}
+            />
+            <IconButton
+              icon="info"
+              label={showDetails ? 'Hide details pane' : 'Show details pane'}
+              title={showDetails ? 'Hide details' : 'Show details'}
+              small
+              pressed={showDetails}
+              onClick={() => setShowDetails((value) => !value)}
+            />
+          </div>
+
+          {selectedEntries.length > 0 ? (
+            <div className="selection-bar" role="region" aria-label="Selection actions">
+              <strong>
+                {selectedEntries.length} {selectedEntries.length === 1 ? 'item' : 'items'} selected
+              </strong>
+              <span className="small faint selection-hint">
+                Ctrl-click adds · Shift-click selects a range
+              </span>
+              <div className="spacer" />
+              {selectedEntries.length === 1 ? (
+                <>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => startRename(selectedEntries[0])}
+                    disabled={!editableRoot}
+                    title={editableRoot ? 'Rename (F2)' : 'This share is View only or paused'}
+                  >
+                    <Icon name="pen" size={14} />
+                    Rename
+                  </button>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setMoving(selectedEntries[0])}
+                    disabled={!editableRoot}
+                    title={editableRoot ? 'Move to another folder' : 'This share is View only or paused'}
+                  >
+                    <Icon name="move" size={14} />
+                    Move
+                  </button>
+                </>
+              ) : null}
+              <button
+                className="btn btn-sm btn-ghost btn-danger-text"
+                onClick={() => setDeleting(selectedEntries)}
+                disabled={!editableRoot}
+                title={editableRoot ? 'Delete (Del)' : 'This share is View only or paused'}
+              >
+                <Icon name="trash" size={14} />
+                Delete
+              </button>
+              <button className="btn btn-sm btn-ghost" onClick={clearSelection}>
+                Clear
+              </button>
+            </div>
+          ) : null}
+
+          {entries.length > 0 ? (
+            <div className="filter-row" role="group" aria-label="Filter by type">
+              {FILTERS.map((item) => (
+                <button
+                  key={item.id}
+                  className="filter-chip"
+                  aria-pressed={filter === item.id}
+                  onClick={() => setFilter(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+              {filtered ? (
+                <span className="small faint filter-count" role="status" aria-live="polite">
+                  {visible.length} of {entries.length}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {loading ? (
+            <SkeletonRows rows={5} />
+          ) : visible.length === 0 ? (
+            <Empty
+              icon={filtered ? 'search' : 'folder'}
+              title={filtered ? 'Nothing matches' : 'This folder is empty'}
+              action={
+                filtered ? (
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setQuery('');
+                      setFilter('all');
+                    }}
+                  >
+                    Clear search and filters
+                  </button>
+                ) : (
+                  <button className="btn btn-sm" onClick={() => void scan()}>
+                    Scan again
+                  </button>
+                )
+              }
+            >
+              {filtered
+                ? 'Try a different word or type, or clear the filters to see everything in this folder.'
+                : 'Documents added here appear after a scan. Hidden files and dependency folders are skipped.'}
+            </Empty>
+          ) : (
+            <div role="table" aria-label="Documents in this folder" aria-rowcount={visible.length}>
+              <div className="doc-head" role="row">
+                <span role="columnheader">Name</span>
+                <span className="num" role="columnheader">
+                  Size
+                </span>
+                <span className="num" role="columnheader">
+                  Updated
+                </span>
+                <span className="num" role="columnheader">
+                  State
+                </span>
+              </div>
+              {visible.map((entry, index) => {
+                const isSelected = selectedSet.has(entry.rel_path);
+                return (
+                  <button
+                    key={entry.rel_path}
+                    role="row"
+                    data-row-path={entry.rel_path}
+                    className={`doc-row ${isSelected ? 'is-selected' : ''}`}
+                    onClick={(event) => selectRow(entry, index, event)}
+                    onDoubleClick={() => void openEntry(entry)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      openMenu(entry, event.clientX, event.clientY);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'F10' && event.shiftKey) {
+                        event.preventDefault();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        openMenu(entry, rect.left + 24, rect.top + 18);
+                        return;
+                      }
+                      if (event.key === 'ContextMenu') {
+                        event.preventDefault();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        openMenu(entry, rect.left + 24, rect.top + 18);
+                        return;
+                      }
+                      onRowKey(event, index);
+                    }}
+                    aria-selected={isSelected}
+                    aria-label={`${entry.name}, ${kindLabel(entry)}${isSelected ? ', selected' : ''}`}
+                    title="Double-click or press Enter to open · Right-click for actions"
+                  >
+                    <span className="doc-name" role="cell">
+                      <span className={`row-check ${isSelected ? 'is-on' : ''}`} aria-hidden>
+                        {isSelected ? <Icon name="check" size={10} strokeWidth={2.4} /> : null}
+                      </span>
+                      <span className={`icon-box ${entry.kind === 'folder' ? 'folder' : 'file'}`}>
+                        <Icon name={entry.kind === 'folder' ? 'folder' : 'file'} size={16} />
+                      </span>
+                      <span className="item-main">
+                        <span className="item-title">{entry.name}</span>
+                        {entry.missing ? (
+                          <span className="item-sub warn-text">
+                            {restoring === entry.file_id
+                              ? 'Restoring the last saved version…'
+                              : 'Missing from this PC · open to restore'}
+                          </span>
+                        ) : entry.kind === 'file' && !entry.file_id ? (
+                          <span className="item-sub">Waiting for a scan</span>
+                        ) : null}
+                      </span>
+                    </span>
+                    <span className="cell num" role="cell">
+                      {entry.kind === 'file' ? formatBytes(entry.size) : '—'}
+                    </span>
+                    <span className="cell num" role="cell">
+                      {entry.kind === 'file' ? timeAgo(entry.mtime) : '—'}
+                    </span>
+                    <span className="cell cell-end" role="cell">
+                      {entry.missing ? (
+                        <Badge tone="danger">Missing</Badge>
+                      ) : entry.kind === 'folder' ? (
+                        <Icon name="chevron" size={15} />
+                      ) : !entry.file_id ? (
+                        <Badge tone="warning">Not indexed</Badge>
+                      ) : !TEXT_CAPABILITIES.has(entry.capability) ? (
+                        <Badge>{EXTERNAL_LABEL[entry.capability] ?? 'File'}</Badge>
+                      ) : !entry.editable ? (
+                        <Badge>View only</Badge>
+                      ) : (
+                        <span className="state-quiet">Editable</span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {showDetails ? (
+          <aside className="card details" aria-label="Selection details">
+            <div className="details-head">
+              <span className="eyebrow">Details</span>
+              <button
+                className="btn btn-icon btn-ghost btn-sm"
+                aria-label="Hide details pane"
+                title="Hide details"
+                onClick={() => setShowDetails(false)}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+
+            {selectedEntries.length > 1 ? (
+              <div className="details-multi">
+                <span className="details-glyph">
+                  <Icon name="files" size={20} />
+                </span>
+                <div className="details-title">
+                  <span className="details-name">
+                    {selectedEntries.length} items selected
+                  </span>
+                  <span className="small faint">
+                    {plural(
+                      selectedEntries.filter((entry) => entry.kind === 'file').length,
+                      'document',
+                    )}
+                    {' · '}
+                    {plural(
+                      selectedEntries.filter((entry) => entry.kind === 'folder').length,
+                      'folder',
+                    )}
+                  </span>
+                </div>
+                <div className="details-actions">
+                  <button
+                    className="btn btn-sm btn-danger"
+                    onClick={() => setDeleting(selectedEntries)}
+                    disabled={!editableRoot}
+                  >
+                    <Icon name="trash" size={14} />
+                    Delete selected
+                  </button>
+                  <button className="btn btn-sm" onClick={clearSelection}>
+                    Clear selection
+                  </button>
+                </div>
+                <p className="small faint details-hint">
+                  Rename and move work on one item at a time. Ctrl-click adds, Shift-click selects a
+                  range.
+                </p>
+              </div>
+            ) : primaryEntry ? (
+              <>
+                <div className="details-main">
+                  <span
+                    className={`details-glyph ${primaryEntry.kind === 'folder' ? 'folder' : 'file'}`}
+                  >
+                    <Icon name={primaryEntry.kind === 'folder' ? 'folder' : 'file'} size={22} />
+                  </span>
+                  <div className="details-title">
+                    <span className="details-name">{primaryEntry.name}</span>
+                    <span className="small faint">{kindLabel(primaryEntry)}</span>
+                  </div>
+                </div>
+
+                <dl className="detail-rows">
+                  <div className="detail-row">
+                    <dt>Location</dt>
+                    <dd className="mono small">
+                      {currentRoot?.name}
+                      {primaryEntry.rel_path.includes('/')
+                        ? `\\${parentOf(primaryEntry.rel_path).replace(/\//g, '\\')}`
+                        : ''}
+                    </dd>
+                  </div>
+                  <div className="detail-row">
+                    <dt>Type</dt>
+                    <dd>{kindLabel(primaryEntry)}</dd>
+                  </div>
+                  {primaryEntry.kind === 'file' ? (
+                    <>
+                      <div className="detail-row">
+                        <dt>Size</dt>
+                        <dd>{formatBytes(primaryEntry.size)}</dd>
+                      </div>
+                      <div className="detail-row">
+                        <dt>Revision</dt>
+                        <dd>{primaryEntry.rev}</dd>
+                      </div>
+                      <div className="detail-row">
+                        <dt>Updated</dt>
+                        <dd>{timeAgo(primaryEntry.mtime)}</dd>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="detail-row">
+                    <dt>State</dt>
+                    <dd>
+                      {primaryEntry.missing
+                        ? 'Missing from this PC'
+                        : primaryEntry.kind === 'folder'
+                          ? 'Shared folder'
+                          : !primaryEntry.file_id
+                            ? 'Waiting for a scan'
+                            : primaryEntry.editable
+                              ? 'Editable here'
+                              : 'View only'}
+                    </dd>
+                  </div>
+                  {primaryEntry.content_hash ? (
+                    <div className="detail-row">
+                      <dt>Content</dt>
+                      <dd className="mono small">{primaryEntry.content_hash.slice(0, 16)}…</dd>
+                    </div>
+                  ) : null}
+                </dl>
+
+                <div className="details-actions">
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => void openEntry(primaryEntry)}
+                  >
+                    {primaryEntry.kind === 'folder'
+                      ? 'Open folder'
+                      : primaryEntry.editable || TEXT_CAPABILITIES.has(primaryEntry.capability)
+                        ? 'Open'
+                        : 'Open in default app'}
+                  </button>
+                  {primaryEntry.kind === 'file' && primaryEntry.file_id ? (
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => void revealEntry(primaryEntry)}
+                    >
+                      Show in folder
+                    </button>
+                  ) : null}
+                  <button className="btn btn-sm" onClick={() => void copyPath(primaryEntry)}>
+                    Copy path
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => startRename(primaryEntry)}
+                    disabled={!editableRoot}
+                    title={editableRoot ? 'Rename (F2)' : 'This share is View only or paused'}
+                  >
+                    <Icon name="pen" size={14} />
+                    Rename
+                  </button>
+                  <button
+                    className="btn btn-sm btn-danger-text"
+                    onClick={() => setDeleting([primaryEntry])}
+                    disabled={!editableRoot}
+                    title={editableRoot ? 'Delete' : 'This share is View only or paused'}
+                  >
+                    <Icon name="trash" size={14} />
+                    Delete
+                  </button>
+                </div>
+                <p className="small faint details-hint">
+                  Double-click a row or press Enter to open it. Right-click for more actions.
+                </p>
+              </>
+            ) : (
+              <div className="details-blank">
+                <span className="details-glyph">
+                  <Icon name="info" size={20} />
+                </span>
+                <p className="small muted">
+                  Select a document to see its location, revision and state.
+                </p>
+              </div>
+            )}
+          </aside>
+        ) : null}
+      </div>
+
+      <p className="page-foot small faint">
+        {lastScan ? `Last index: ${lastScan} · ` : ''}
+        Ctrl-click selects several · F2 renames · Del deletes · Ctrl+R refreshes
+      </p>
+
+      {menu ? (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          entry={menu.entry}
+          count={selectedEntries.length}
+          editable={editableRoot}
+          onClose={() => setMenu(null)}
+          onOpen={() => {
+            setMenu(null);
+            void openEntry(menu.entry);
+          }}
+          onRename={() => startRename(menu.entry)}
+          onMove={() => {
+            setMenu(null);
+            setMoving(menu.entry);
+          }}
+          onReveal={() => {
+            setMenu(null);
+            void revealEntry(menu.entry);
+          }}
+          onCopy={() => {
+            setMenu(null);
+            void copyPath(menu.entry);
+          }}
+          onDelete={() => {
+            setMenu(null);
+            setDeleting(
+              selectedEntries.length ? selectedEntries : [menu.entry],
+            );
+          }}
+        />
+      ) : null}
+
+      {renaming && rootId ? (
+        <RenameDialog
+          entry={renaming}
+          rootId={rootId}
+          onClose={() => setRenaming(null)}
+          onDone={(change) => {
+            setRenaming(null);
+            setSelected([change.rel_path]);
+            setAnchor(change.rel_path);
+            setPrimary(change.rel_path);
+            setReloadKey((value) => value + 1);
+            notify(`Renamed to ${change.name}`, 'success');
+          }}
+        />
+      ) : null}
+
+      {moving && rootId ? (
+        <MoveDialog
+          source={moving}
+          rootId={rootId}
+          onClose={() => setMoving(null)}
+          onDone={(change) => {
+            setMoving(null);
+            setSelected([change.rel_path]);
+            setAnchor(change.rel_path);
+            setPrimary(change.rel_path);
+            setReloadKey((value) => value + 1);
+            notify(`Moved to ${change.rel_path}`, 'success');
+          }}
+        />
+      ) : null}
+
+      {deleting && rootId ? (
+        <DeleteDialog
+          entries={deleting}
+          rootId={rootId}
+          onClose={() => setDeleting(null)}
+          onDone={(result) => {
+            setDeleting(null);
+            clearSelection();
+            setReloadKey((value) => value + 1);
+            if (result.failures.length) {
+              setError(result.failures.join(' · '));
+            }
+            if (result.deleted > 0) {
+              const restorable = result.restorable;
+              notify(
+                `${plural(result.deleted, 'item')} deleted${
+                  restorable > 0 ? ` · ${restorable} restorable from history` : ''
+                }`,
+                'success',
+              );
+            }
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Dialogs and the context menu                                        */
+/* ------------------------------------------------------------------ */
+
+function RenameDialog({
+  entry,
+  rootId,
+  onClose,
+  onDone,
+}: {
+  entry: Entry;
+  rootId: string;
+  onClose: () => void;
+  onDone: (change: EntryChange) => void;
+}) {
+  const [text, setText] = useState(entry.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const node = inputRef.current;
+    if (!node) return;
+    node.focus();
+    // Explorer selects the stem, not the extension, so typing a new name does
+    // not silently change the file type.
+    const dot = entry.kind === 'file' ? entry.name.lastIndexOf('.') : -1;
+    node.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
+  }, [entry.kind, entry.name]);
+
+  const submit = async () => {
+    if (busy) return;
+    const next = text.trim();
+    if (!next) {
+      setError('Enter a name.');
+      return;
+    }
+    if (next === entry.name) {
+      onClose();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const change = await api.renameEntry(rootId, entry.rel_path, next);
+      onDone(change);
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={`Rename ${entry.kind === 'folder' ? 'folder' : 'file'}`}
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
+            {busy ? 'Renaming…' : 'Rename'}
+          </button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <label className="field-label" htmlFor="rename-entry">
+          New name
+        </label>
+        <input
+          id="rename-entry"
+          ref={inputRef}
+          data-autofocus
+          className="field field-block"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          spellCheck={false}
+          autoComplete="off"
+        />
+        {entry.kind === 'file' ? (
+          <p className="small faint form-note">
+            The extension is part of the name. Changing it changes how the file opens.
+          </p>
+        ) : null}
+        {error ? <p className="form-error">{error}</p> : null}
+      </form>
+    </Dialog>
+  );
+}
+
+function MoveDialog({
+  source,
+  rootId,
+  onClose,
+  onDone,
+}: {
+  source: Entry;
+  rootId: string;
+  onClose: () => void;
+  onDone: (change: EntryChange) => void;
+}) {
+  const [path, setPath] = useState('');
+  const [folders, setFolders] = useState<Entry[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setFolders(null);
+    api
+      .listDir(rootId, path)
+      .then((list) => {
+        if (!cancelled) setFolders(list.filter((entry) => entry.kind === 'folder'));
+      })
+      .catch((e) => {
+        if (!cancelled) setError(api.errorText(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, rootId]);
+
+  const sourceParent = parentOf(source.rel_path);
+  const insideSource = (candidate: string) =>
+    source.kind === 'folder' &&
+    (candidate === source.rel_path || candidate.startsWith(`${source.rel_path}/`));
+  const samePlace = path === sourceParent;
+  const segments = path ? path.split('/') : [];
+
+  const submit = async () => {
+    if (busy || samePlace) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const change = await api.moveEntry(rootId, source.rel_path, path);
+      onDone(change);
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={`Move “${source.name}”`}
+      onClose={onClose}
+      wide
+      actions={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            className="btn btn-primary"
+            onClick={() => void submit()}
+            disabled={busy || samePlace}
+            title={samePlace ? 'This is already its folder' : 'Move here'}
+          >
+            {busy ? 'Moving…' : 'Move here'}
+          </button>
+        </>
+      }
+    >
+      <div className="move-crumbs">
+        <button className="btn btn-sm btn-ghost" onClick={() => setPath('')} disabled={!path}>
+          <Icon name="folder" size={14} />
+          Shared folder
+        </button>
+        {segments.map((segment, index) => {
+          const next = segments.slice(0, index + 1).join('/');
+          return (
+            <span key={next} className="row" style={{ gap: 0 }}>
+              <span className="crumb-sep" aria-hidden>
+                /
+              </span>
+              <button className="btn btn-sm btn-ghost" onClick={() => setPath(next)}>
+                {segment}
+              </button>
+            </span>
+          );
+        })}
+        {path ? (
+          <button
+            className="btn btn-sm btn-ghost"
+            onClick={() =>
+              setPath(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
+            }
+          >
+            Up
+          </button>
+        ) : null}
+      </div>
+
+      <div className="move-list" role="listbox" aria-label="Destination folders">
+        {folders === null ? (
+          <div className="card-pad">
+            <Spinner label="Reading folders…" />
+          </div>
+        ) : folders.length === 0 ? (
+          <p className="small faint card-pad" style={{ paddingTop: 4 }}>
+            No folders inside this one. Move here, or go back up.
+          </p>
+        ) : (
+          folders.map((folder) => (
+            <button
+              key={folder.rel_path}
+              role="option"
+              aria-selected={false}
+              className="move-folder"
+              disabled={insideSource(folder.rel_path)}
+              title={
+                insideSource(folder.rel_path) ? 'A folder cannot move inside itself' : folder.name
+              }
+              onClick={() => setPath(folder.rel_path)}
+            >
+              <Icon name="folder" size={16} />
+              <span>{folder.name}</span>
+              <Icon name="chevron" size={14} />
+            </button>
+          ))
+        )}
+      </div>
+
+      {samePlace ? (
+        <p className="small faint form-note">This item is already in that folder.</p>
+      ) : null}
+      {error ? <p className="form-error">{error}</p> : null}
+    </Dialog>
+  );
+}
+
+function DeleteDialog({
+  entries,
+  rootId,
+  onClose,
+  onDone,
+}: {
+  entries: Entry[];
+  rootId: string;
+  onClose: () => void;
+  onDone: (result: { deleted: number; restorable: number; failures: string[] }) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const folders = entries.filter((entry) => entry.kind === 'folder').length;
+  const files = entries.length - folders;
+
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    const outcomes: DeleteResult[] = [];
+    const failures: string[] = [];
+    for (const entry of entries) {
+      try {
+        outcomes.push(await api.deleteEntry(rootId, entry.rel_path));
+      } catch (e) {
+        failures.push(`${entry.name}: ${api.errorText(e)}`);
+      }
+    }
+    setBusy(false);
+    onDone({
+      deleted: outcomes.length,
+      restorable: outcomes.filter((outcome) => outcome.restorable).length,
+      failures,
+    });
+  };
+
+  return (
+    <Dialog
+      title={
+        entries.length === 1 ? `Delete “${entries[0].name}”?` : `Delete ${entries.length} items?`
+      }
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn btn-danger" onClick={() => void submit()} disabled={busy}>
+            {busy ? 'Deleting…' : entries.length === 1 ? 'Delete' : 'Delete all'}
+          </button>
+        </>
+      }
+    >
+      <p className="small muted">
+        {files > 0
+          ? 'Deleted files leave this folder and stay listed as Missing, where opening one restores the saved version. Files up to 8 MB are kept in version history.'
+          : 'This removes the selected folders.'}
+        {folders > 0 ? ' Folders are only removed when they are empty.' : ''}
+      </p>
+      {entries.length > 1 ? (
+        <ul className="delete-list">
+          {entries.slice(0, 6).map((entry) => (
+            <li key={entry.rel_path}>
+              <Icon name={entry.kind === 'folder' ? 'folder' : 'file'} size={13} />
+              <span>{entry.name}</span>
+            </li>
+          ))}
+          {entries.length > 6 ? <li className="small faint">and {entries.length - 6} more</li> : null}
+        </ul>
+      ) : null}
+    </Dialog>
+  );
+}
+
+function ContextMenu({
+  x,
+  y,
+  entry,
+  count,
+  editable,
+  onClose,
+  onOpen,
+  onRename,
+  onMove,
+  onReveal,
+  onCopy,
+  onDelete,
+}: {
+  x: number;
+  y: number;
+  entry: Entry;
+  count: number;
+  editable: boolean;
+  onClose: () => void;
+  onOpen: () => void;
+  onRename: () => void;
+  onMove: () => void;
+  onReveal: () => void;
+  onCopy: () => void;
+  onDelete: () => void;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(false);
+  close.current = onClose;
+
+  useEffect(() => {
+    // Keep the trigger, not the menu item: StrictMode replays this effect and a
+    // second pass would otherwise capture the item focused by the first.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && !panel.current?.contains(focused)) {
+      previousFocus.current = focused;
+    }
+    panel.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        restoreFocus.current = true;
+        close.current();
+        return;
+      }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const items = Array.from(
+        panel.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [],
+      );
+      if (items.length === 0) return;
+      event.preventDefault();
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next =
+        event.key === 'ArrowDown'
+          ? (index + 1) % items.length
+          : (index - 1 + items.length) % items.length;
+      items[next].focus();
+    };
+    window.addEventListener('keydown', handler);
+    return () => {
+      window.removeEventListener('keydown', handler);
+      // Escape returns the caret to the row that opened the menu. Choosing an
+      // item does not: that action opens a dialog which takes focus itself.
+      if (restoreFocus.current) previousFocus.current?.focus();
+    };
+  }, []);
+
+  const left = Math.min(x, Math.max(8, window.innerWidth - 240));
+  const top = Math.min(y, Math.max(8, window.innerHeight - 320));
+
+  return createPortal(
+    <div className="menu-scrim" role="presentation" onMouseDown={onClose}>
+      <div
+        ref={panel}
+        className="context-menu"
+        role="menu"
+        aria-label={count > 1 ? `${count} selected items` : entry.name}
+        style={{ left, top }}
+        onMouseDown={(event) => event.stopPropagation()}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        <div className="menu-label">
+          {count > 1 ? `${count} items selected` : entry.name}
+        </div>
+        <button role="menuitem" onClick={onOpen}>
+          <Icon name={entry.kind === 'folder' ? 'folder' : 'file'} size={15} />
+          {entry.kind === 'folder' ? 'Open folder' : 'Open'}
+        </button>
+        <button role="menuitem" onClick={onReveal} disabled={!entry.file_id}>
+          <Icon name="search" size={15} />
+          Show in File Explorer
+        </button>
+        <button role="menuitem" onClick={onCopy}>
+          <Icon name="files" size={15} />
+          Copy path
+        </button>
+        <div className="menu-sep" role="separator" />
+        <button role="menuitem" onClick={onRename} disabled={!editable || count > 1}>
+          <Icon name="pen" size={15} />
+          Rename<span className="menu-key">F2</span>
+        </button>
+        <button role="menuitem" onClick={onMove} disabled={!editable || count > 1}>
+          <Icon name="move" size={15} />
+          Move to…
+        </button>
+        <div className="menu-sep" role="separator" />
+        <button role="menuitem" className="menu-danger" onClick={onDelete} disabled={!editable}>
+          <Icon name="trash" size={15} />
+          Delete<span className="menu-key">Del</span>
+        </button>
+      </div>
+    </div>,
+    document.body,
+  );
+}

@@ -1,0 +1,228 @@
+export interface HostInfo {
+  host_id: string;
+  host_name: string;
+  port: number;
+  url: string;
+  fingerprint: string;
+  proto_version: string;
+  sealed: boolean;
+}
+
+export interface Root {
+  root_id: string;
+  name: string;
+  path: string;
+  /** "folder" or "file" — a file share exposes exactly one document. */
+  kind: 'folder' | 'file';
+  /** "VIEW" or "EDIT". */
+  access_mode: 'VIEW' | 'EDIT';
+  recursive: boolean;
+  paused: boolean;
+  missing: boolean;
+  file_count: number;
+  granted_at: number;
+  verified_at: number | null;
+}
+
+export interface SkippedGrant {
+  path: string;
+  reason: string;
+}
+
+export interface GrantReport {
+  added: Root[];
+  skipped: SkippedGrant[];
+}
+
+export interface ResourceDevice {
+  device_id: string;
+  name: string;
+  paired_at: number;
+  revoked: boolean;
+  allowed: boolean;
+}
+
+export interface Entry {
+  kind: 'folder' | 'file';
+  name: string;
+  rel_path: string;
+  file_id: string | null;
+  size: number;
+  rev: number;
+  content_hash: string | null;
+  mtime: number;
+  editable: boolean;
+  /** text, markdown, json, xml, pdf, word, rtf, image, audio, video, folder, binary */
+  capability: string;
+  mime: string;
+  /** Known to the workspace, but gone from disk. */
+  missing: boolean;
+}
+
+export interface DocumentView {
+  file_id: string;
+  name: string;
+  rel_path: string;
+  content: string;
+  rev: number;
+  size: number;
+  content_hash: string;
+  editable: boolean;
+}
+
+export type SaveResult =
+  | {
+      status: 'APPLIED';
+      op_id: string;
+      file_id: string;
+      new_rev: number;
+      content_hash: string;
+      size: number;
+    }
+  | {
+      status: 'CONFLICT';
+      op_id: string;
+      file_id: string;
+      reason: string;
+      current_rev: number;
+      current_hash: string;
+      current_size: number;
+      conflict_file_id: string;
+      conflict_name: string;
+    }
+  | { status: 'REJECTED'; op_id: string; error: string; detail: string }
+  | { status: 'IN_PROGRESS'; op_id: string };
+
+export interface ScanSummary {
+  roots: number;
+  files: number;
+  changed: number;
+  removed: number;
+  errors: string[];
+}
+
+export interface PairingSession {
+  session_id: string;
+  code: string;
+  expires_at: number;
+  url: string;
+  fingerprint: string;
+  host_name: string;
+  qr_payload: string;
+}
+
+export interface Device {
+  device_id: string;
+  name: string;
+  paired_at: number;
+  last_seen_at: number | null;
+  revoked: boolean;
+  revoked_at: number | null;
+  /** Shares this device may read right now (paused and denied excluded). */
+  access_roots: string[];
+}
+
+export interface EntryChange {
+  rel_path: string;
+  name: string;
+}
+
+export interface DeleteResult {
+  name: string;
+  kind: string;
+  restorable: boolean;
+}
+
+export interface VersionInfo {
+  version_id: string;
+  rev: number;
+  size: number;
+  created_at: number;
+}
+
+export interface RecentFile {
+  file_id: string;
+  name: string;
+  rel_path: string;
+  root_name: string;
+  size: number;
+  rev: number;
+  updated_at: number;
+}
+
+export interface WorkspaceStats {
+  roots: number;
+  files: number;
+  total_bytes: number;
+  pending_ops: number;
+  conflicts: number;
+  versions: number;
+  backups_bytes: number;
+  db_bytes: number;
+  data_dir: string;
+}
+
+export interface PendingOp {
+  op_id: string;
+  file_id: string;
+  state: string;
+  base_rev: number;
+  created_at: number;
+  error: string | null;
+  device_id: string;
+  device_name: string;
+  file_name: string | null;
+  rel_path: string | null;
+  root_name: string | null;
+}
+
+export interface RecentOp {
+  op_id: string;
+  state: string;
+  created_at: number;
+  updated_at: number;
+  error: string | null;
+  device_id: string;
+  device_name: string;
+  file_name: string | null;
+  rel_path: string | null;
+  root_name: string | null;
+}
+
+export interface ConflictItem {
+  id: string;
+  file_id: string;
+  conflict_file_id: string;
+  device_name: string;
+  reason: string;
+  created_at: number;
+  file_name: string | null;
+  file_rel_path: string | null;
+  conflict_name: string | null;
+  conflict_rel_path: string | null;
+  conflict_rev: number | null;
+}
+
+export interface RecoveryReport {
+  completed?: number;
+  rolled_back?: number;
+  unknown?: number;
+  temp_files_removed?: number;
+  notes?: string[];
+}
+
+export interface ActivityData {
+  pending_ops: PendingOp[];
+  conflicts: ConflictItem[];
+  recent_ops: RecentOp[];
+  recovery: RecoveryReport;
+}
+
+export interface ServerStatus {
+  running: boolean;
+  port: number;
+  url: string;
+  proto_version: string;
+}
+
+export type Tab = 'overview' | 'browse' | 'activity' | 'devices' | 'settings';

@@ -1,0 +1,49 @@
+# Dependencies and build output — never committed
+node_modules/
+dist/
+dist-ssr/
+build/
+.gradle/
+target/
+*.tsbuildinfo
+
+# Android build output
+apps/android/app/build/
+apps/android/.gradle/
+apps/android/local.properties
+
+# Signing material — must never enter the repository
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+.github/secrets/
+
+# Local data and logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.bak
+logs/
+
+# Editor and OS noise
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Python cache from the old scratch scripts
+__pycache__/
+*.pyc
+
+# Scratch artefacts from earlier repair sessions
+*.broken
+*.new
+*.old
+_*.py
+_*.ps1
+recovered/
+fns/

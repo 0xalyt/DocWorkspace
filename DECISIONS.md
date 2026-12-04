@@ -1,0 +1,380 @@
+# DECISIONS.md
+
+**Project:** Offline-First Windows–Android Document Workspace  
+**Phase:** 0.2 - Finalize Architecture, Protocol and Data-Loss Recovery  
+**Status:** PROPOSED (Pending User Approval)  
+**Last Updated:** 2026-10-27  
+
+This document records the Architecture Decision Records (ADRs) for the critical decisions identified. All items are **proposed defaults** - user approval is required before implementation. 
+
+
+---
+
+## A-01 — Transport and Authentication
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Security/Networking  
+
+### Decision
+- Use **TLS 1.3** through established, maintained cross-platform libraries (e.g., `rustls` on Windows/Tauri, `Conscrypt`/platform TLS on Android).
+- Pin the PC's server public key during trusted QR pairing (certificate/key pinning).
+- Authenticate individual paired devices using per-device credentials (unique keys/identities per device).
+- Support revocation, key rotation, and re-pairing.
+
+### Rationale
+- Avoids implementing custom cryptographic primitives (matches security best practice)
+- TLS 1.3 provides modern security, broad compatibility, and well-audited implementations
+- Key pinning prevents MITM even if CA infrastructure were compromised
+- Per-device auth enables granular revocation without breaking all devices
+
+### Alternatives Considered
+| Alternative | Pros | Cons | Recommendation |
+|-------------|------|------|---------------|
+| **Noise Protocol Framework** | Simpler for peer-to-peer, forward secrecy by design, no cert complexity | Less commonly integrated in some stacks, requires careful implementation review, less "off-the-shelf" TLS tooling | Viable, but TLS 1.3 with pinning is more conservative and interoperable. If Noise is strongly preferred, require security review before adoption. |
+| **mTLS with system CAs** | Standard PKI | Vulnerable to CA compromise, complex for LAN-only use | Not recommended for local-network only scenario |
+| **Custom crypto** | Full control | High risk of implementation errors | **Explicitly rejected** per requirements |
+
+### Trade-offs
+- TLS 1.3 is slightly more complex than Noise but uses battle-tested libraries
+- Key pinning adds operational complexity for key rotation/re-pairing
+- Must ensure libraries are actively maintained
+
+### Approval Required
+**YES** - Must confirm TLS 1.3 + pinning approach before pairing implementation.
+
+
+---
+
+
+## A-02 — Update Strategy
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Data Integrity/File Formats  
+
+### Decision
+- **Default to complete-content replacement** for DOCX, PDF, images, and other opaque formats.
+- **Patches/merges only** for explicitly supported formats with defined algorithms, validation, and tests.
+- Always retain a safe fallback to full-content replacement.
+
+### Rationale
+- DOCX is a ZIP of XML - structural merges are complex and error-prone
+- PDF is binary/opaque with complex internal structure - safe semantic merging is generally not feasible
+- Images/binaries have no semantic merge that preserves intent
+- Prevents corruption from incorrect patch application
+
+### Alternatives Considered
+| Alternative | Pros | Cons | Recommendation |
+|-------------|------|------|---------------|
+| **Always allow patches** | Bandwidth efficient | High corruption risk for opaque formats, unsafe | Rejected |
+| **Format-specific delta algorithms** | Efficient for some formats | Complex, format-specific bugs, maintenance burden | Only for formats where safe algorithm exists AND tested |
+| **Full replacement only** | Safe, simple, correct | More bandwidth for large files | **Recommended default** |
+
+### Trade-offs
+- Higher bandwidth usage for large opaque files
+- Simpler and safer implementation
+- Must clearly communicate to users
+
+### Approval Required
+**YES** - Lock this policy before implementing sync for any file type.
+
+
+---
+
+
+## A-03 — Commit and Unknown Outcomes
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Data Loss Prevention  
+
+### Decision
+Define `COMMITTED` precisely as:
+> Host has durably written the new file state (write to temp in same volume, fsync file handle, fsync directory), incremented revision, recorded op in applied/idempotency ledger, verified content hash, and updated revision index. Client reaches COMMITTED only after receiving `OpAck{status: APPLIED, opId, fileId, new_rev, content_hash, size}` AND verifying it matches expectations.
+
+Add:
+- **Durable operation IDs** (client-generated, globally unique, e.g., ULID/UUIDv7)
+- **Idempotency records** on host (persisted, survive restart)
+- **Revision checking** with optimistic locking
+- **`OpQuery` request** returning `APPLIED{new_rev, content_hash, size}`, `UNKNOWN`, or `IN_PROGRESS`
+
+### Critical Rule
+**Never return UNKNOWN for an operation that actually committed merely because an acknowledgment or secondary database update was lost.**  
+If outcome cannot be proven, preserve available versions and enter explicit recovery state. Never guess success or failure.
+
+### Rationale
+Addresses the ACK-lost window - the highest data-loss risk. Host must be able to answer definitively based on its applied ledger.
+
+### Trade-offs
+- Requires persistent idempotency log on host
+- More complex reconciliation
+- Cannot eliminate all hardware failure scenarios
+
+### Approval Required
+**YES** - Must lock before sync engine implementation.
+
+
+---
+
+
+## A-04 — Discovery
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Security/Networking  
+
+### Decision
+- **Pair through QR code or short-lived pairing code** (out-of-band, trusted channel)
+- **Local discovery may locate a host** (for convenience), but discovery messages **cannot** authenticate a device, grant permissions, or establish trust
+- Support **manual connection information** (IP:port) as fallback
+- Unauthenticated discovery traffic must be ignored for all sensitive operations
+
+### Rationale
+Prevents discovery spoofing while maintaining usability on local network.
+
+### Alternatives Considered
+| Alternative | Pros | Cons | Recommendation |
+|-------------|------|------|---------------|
+| **Unauthenticated broadcast auto-trust** | Very convenient | Major security risk (MITM/spoofing) | Rejected |
+| **mDNS/Bonjour only** | Standard discovery | Can be spoofed on untrusted LANs | Discovery for location only, never for auth |
+| **QR pairing only** | Most secure | Less convenient if QR scanning fails | Must have manual fallback |
+
+### Trade-offs
+- Slightly more steps for first connection
+- Significantly more secure
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## A-05 — Eviction
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Storage/Data Protection  
+
+### Decision
+**Never evict** the only recoverable copy of:
+- Dirty working document
+- Edit journal
+- Pending operation
+- Conflict version
+- In-use editor document
+- Active transfer (in progress)
+- Conflict copy files
+
+**Refuse new offline preparation** when there is insufficient reserved space for journal + requested content.
+
+### Eviction Policy
+- LRU for evictable items only
+- Pinned items tracked by `pinned_reason` with multiple pin sources (journal, pending_sync, conflict, in_use, transfer)
+- Always check if item is the only copy before eviction
+- Reserved space = configurable minimum for journal + safety margin
+
+### Rationale
+Prevents data loss from aggressive cache eviction.
+
+### Trade-offs
+- Cache may fill up and prevent new downloads
+- Must clearly communicate to user
+- Requires accurate tracking of "only copy" status
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## A-06 — Conflicts
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Data Loss Prevention/UX  
+
+### Decision
+- **Never silently auto-resolve conflicts in initial release**
+- Preserve **both versions** with clear conflict copies
+- Explain conflict clearly (base revision mismatch, concurrent edits, delete/edit race)
+- Offer explicit user-controlled resolution including **Keep Both**
+- Block auto-sync until resolved or explicitly handled per policy
+- Log all resolution actions in audit trail
+
+### Rationale
+Conflicts indicate data divergence - user must make the final decision.
+
+### Trade-offs
+- More user friction
+- Safer, prevents silent data loss
+- Correct for document collaboration scenarios
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## A-07 — Delete/Edit Races
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Data Loss Prevention  
+
+### Decision
+If the PC deletes a file while Android has pending edits:
+- **Preserve local edits** (do not discard)
+- Enter `CONFLICT(DELETED_ON_HOST)`
+- **Do not automatically resurrect** the file
+- **Do not automatically discard** local edits
+- Require explicit user resolution: Keep Both (save local as new file), Discard Local (with confirmation), or other explicit actions
+- Create conflict copy of local version if needed
+
+### Rationale
+User intent on offline edits must be preserved even if file was deleted on PC.
+
+### Trade-offs
+- May create orphaned local copies
+- Prevents accidental data loss
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## A-08 — Offline Preparation
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Storage/UX  
+
+### Decision
+- **Require sufficient local content and journal storage** before enabling offline editing
+- Show estimated storage and check available space before download
+- Clearly distinguish states: `REMOTE`, `CACHED`, `OFFLINE_PREPARED`, `DIRTY_LOCAL`, `PENDING_SYNC`, `COMMITTED`, `CONFLICT`, `DELETED`, `ERROR`
+- **Strict enforcement**: Do not allow "edit offline" for uncached arbitrary content
+- Provide space estimation including overhead (journal, working copy)
+
+### Rationale
+Matches requirement for minimal phone storage while ensuring edits are possible offline.
+
+### Trade-offs
+- More explicit steps for user
+- Prevents false promises of offline editing
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## A-09 — Retention
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Storage/Recovery  
+
+### Decision
+- **Pending operations and unresolved conflicts must never be silently pruned**
+- Define safe compaction for settled revisions and operation records without breaking idempotency or recovery
+- Do **not** adopt arbitrary deletion policy without documenting consequences
+- Retain idempotency records for sufficient time to handle retries/reconciliation (bounded but safe)
+- Compaction only allowed for operations with verified COMMITTED status and no pending dependencies
+
+### Rationale
+Recovery depends on ability to answer OpQuery and replay journal.
+
+### Trade-offs
+- Storage grows with pending operations/conflicts
+- Must be managed explicitly
+- Critical for correctness
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## A-10 — Key Storage
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Security  
+
+### Decision
+- Use **Android Keystore** and **Windows-protected credential storage** (DPAPI/Credential Manager)
+- Prefer **hardware-backed protection** when available (StrongBox on Android, TPM on Windows)
+- Document secure fallbacks if hardware protection unavailable
+- **Require re-pairing** if credentials become unrecoverable (no plaintext key recovery)
+- Keys never logged, exported unnecessarily, or stored in plaintext
+
+### Rationale
+Platform-native secure storage is preferred over custom solutions.
+
+### Trade-offs
+- Behavior varies by device/hardware
+- Re-pairing required if keystore cleared
+- Must document reduced guarantees for fallback cases
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## A-11 — File Identity
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Identity/Sync  
+
+### Decision
+- Use **stable host-issued file IDs**
+- Maintain **path history** for tracking moves/renames
+- Content hashes may help identify changes but **must not independently identify a rename when duplicates are possible**
+- **Ambiguous cases require user confirmation**
+- Track (root_id, rel_path_canonical) as primary mapping, with file_id as stable key
+- inode/volume as hints only, not sole identity
+
+### Rationale
+Prevents incorrect file mapping on rename/duplicate scenarios.
+
+### Trade-offs
+- More complex identity tracking
+- User confirmation needed in ambiguous cases
+- Correctness over automation
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## A-12 — Editing Model
+
+**Status:** PROPOSED - REQUIRES APPROVAL  
+**Category:** Architecture  
+
+### Decision
+- **All changes originate in a durable local working copy or journal** and enter the synchronization queue
+- **Do not add a separate live-write API** that bypasses revision checks, journaling, and conflict handling
+- Edits are queued and synced when connection available (not live remote writes)
+- Terminology: use "queue local edits for sync" not "edit remotely"
+- State machine must enforce journaling-first for all edits
+
+### Rationale
+Ensures all changes go through safety checks and are recoverable.
+
+### Trade-offs
+- Not "live collaborative editing" - it's offline-first with sync
+- Correctness and recoverability prioritized
+
+### Approval Required
+**YES**
+
+
+---
+
+
+## Summary
+
+All 12 decisions are **PROPOSED** and require explicit user approval before implementation. No decisions have been assumed approved. Trade-offs and alternatives are documented as requested.

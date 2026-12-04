@@ -1,0 +1,1687 @@
+use anyhow::{Context, Result};
+use rusqlite::params;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use crate::db;
+use crate::paths;
+use crate::util;
+
+/// One approved resource. A folder grant exposes its permitted contents; a
+/// file grant exposes exactly one document and never its parent folder.
+#[derive(Serialize, Clone)]
+pub struct RootView {
+    pub root_id: String,
+    pub name: String,
+    pub path: String,
+    /// "folder" or "file".
+    pub kind: String,
+    /// "VIEW" or "EDIT".
+    pub access_mode: String,
+    /// Folders only: whether nested folders are included.
+    pub recursive: bool,
+    /// Paused resources stay granted but refuse new reads and writes.
+    pub paused: bool,
+    /// The approved object is no longer at its recorded path.
+    pub missing: bool,
+    pub file_count: i64,
+    pub granted_at: i64,
+    pub verified_at: Option<i64>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Entry {
+    pub kind: String,
+    pub name: String,
+    pub rel_path: String,
+    pub file_id: Option<String>,
+    pub size: i64,
+    pub rev: i64,
+    pub content_hash: Option<String>,
+    pub mtime: i64,
+    pub editable: bool,
+    /// Content family, independent of whether it can be edited here:
+    /// text, markdown, json, xml, pdf, word, rtf, image, audio, video, binary.
+    pub capability: String,
+    pub mime: String,
+    /// The file is still known to the workspace but is gone from disk.
+    pub missing: bool,
+}
+
+#[derive(Serialize)]
+pub struct SkippedGrant {
+    pub path: String,
+    pub reason: String,
+}
+
+/// Result of adding one or more picks. Every selected item is accounted for:
+/// an item is either added or explained in `skipped`, never silently dropped.
+#[derive(Serialize)]
+pub struct GrantReport {
+    pub added: Vec<RootView>,
+    pub skipped: Vec<SkippedGrant>,
+}
+
+#[derive(Serialize)]
+pub struct ResourceDevice {
+    pub device_id: String,
+    pub name: String,
+    pub paired_at: i64,
+    pub revoked: bool,
+    pub allowed: bool,
+}
+
+#[derive(Serialize)]
+pub struct ScanSummary {
+    pub roots: i64,
+    pub files: i64,
+    pub changed: i64,
+    pub removed: i64,
+    pub errors: Vec<String>,
+}
+
+pub fn list_roots() -> Result<Vec<RootView>> {
+    let conn = db::db().read()?;
+    let mut stmt = conn.prepare(
+        "SELECT r.id, r.name, r.path, r.kind, r.access_mode, r.recursive, r.paused, r.granted_at, r.verified_at,
+                (SELECT COUNT(*) FROM files f WHERE f.root_id = r.id AND f.deleted = 0)
+         FROM roots r
+         ORDER BY CASE WHEN r.kind = 'folder' THEN 0 ELSE 1 END, r.name COLLATE NOCASE",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let path = crate::paths::display_path(&row.get::<_, String>(2)?);
+        let kind: String = row.get(3)?;
+        let present = if kind == "file" {
+            Path::new(&path).is_file()
+        } else {
+            Path::new(&path).is_dir()
+        };
+        Ok(RootView {
+            root_id: row.get(0)?,
+            name: row.get(1)?,
+            path,
+            kind,
+            access_mode: row.get(4)?,
+            recursive: row.get::<_, i64>(5)? != 0,
+            paused: row.get::<_, i64>(6)? != 0,
+            missing: !present,
+            file_count: row.get(9)?,
+            granted_at: row.get(7)?,
+            verified_at: row.get(8)?,
+        })
+    })?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+/// True when this device may read the resource at all. Paused and explicitly
+/// denied resources are refused on every endpoint, not just hidden in the UI.
+pub fn device_can_access(root_id: &str, device_id: &str) -> bool {
+    let Ok(conn) = db::db().read() else {
+        return false;
+    };
+    let paused: Option<i64> = conn
+        .query_row("SELECT paused FROM roots WHERE id = ?1", [root_id], |r| {
+            r.get(0)
+        })
+        .ok();
+    if paused.unwrap_or(1) != 0 {
+        return false;
+    }
+    let denied: i64 = conn
+        .query_row(
+            "SELECT allowed FROM resource_devices WHERE root_id = ?1 AND device_id = ?2",
+            params![root_id, device_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(1);
+    denied != 0
+}
+
+/// Editing requires the resource itself to be in "View and edit" mode and
+/// active. Per-format editability is checked separately.
+pub fn root_edit_allowed(root_id: &str) -> bool {
+    let Ok(conn) = db::db().read() else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT access_mode, paused FROM roots WHERE id = ?1",
+        [root_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+    )
+    .map(|(mode, paused)| mode == "EDIT" && paused == 0)
+    .unwrap_or(false)
+}
+
+pub fn set_access_mode(root_id: &str, mode: &str) -> Result<()> {
+    let mode = mode.to_uppercase();
+    if mode != "VIEW" && mode != "EDIT" {
+        anyhow::bail!("access mode must be VIEW or EDIT");
+    }
+    let conn = db::db().conn();
+    let changed = conn.execute(
+        "UPDATE roots SET access_mode = ?1 WHERE id = ?2",
+        params![mode, root_id],
+    )?;
+    if changed == 0 {
+        anyhow::bail!("resource not found");
+    }
+    Ok(())
+}
+
+pub fn set_paused(root_id: &str, paused: bool) -> Result<()> {
+    let conn = db::db().conn();
+    let changed = conn.execute(
+        "UPDATE roots SET paused = ?1 WHERE id = ?2",
+        params![if paused { 1 } else { 0 }, root_id],
+    )?;
+    if changed == 0 {
+        anyhow::bail!("resource not found");
+    }
+    Ok(())
+}
+
+pub fn set_device_access(root_id: &str, device_id: &str, allowed: bool) -> Result<()> {
+    let conn = db::db().conn();
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM devices WHERE device_id = ?1 AND revoked_at IS NULL",
+        [device_id],
+        |r| r.get(0),
+    )?;
+    if exists == 0 {
+        anyhow::bail!("device is not paired");
+    }
+    conn.execute(
+        "INSERT INTO resource_devices (root_id, device_id, allowed, updated_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(root_id, device_id) DO UPDATE SET allowed = excluded.allowed, updated_at = excluded.updated_at",
+        params![root_id, device_id, if allowed { 1 } else { 0 }, db::now_ms()],
+    )?;
+    Ok(())
+}
+
+pub fn resource_devices(root_id: &str) -> Result<Vec<ResourceDevice>> {
+    let conn = db::db().read()?;
+    let mut stmt = conn.prepare(
+        "SELECT d.device_id, d.name, d.paired_at, d.revoked_at,
+                COALESCE(rd.allowed, 1)
+         FROM devices d
+         LEFT JOIN resource_devices rd ON rd.device_id = d.device_id AND rd.root_id = ?1
+         ORDER BY d.revoked_at IS NOT NULL, d.paired_at DESC",
+    )?;
+    let rows = stmt.query_map([root_id], |row| {
+        Ok(ResourceDevice {
+            device_id: row.get(0)?,
+            name: row.get(1)?,
+            paired_at: row.get(2)?,
+            revoked: row.get::<_, Option<i64>>(3)?.is_some(),
+            allowed: row.get::<_, i64>(4)? != 0,
+        })
+    })?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+/// Content family used by both apps to describe a file honestly. This never
+/// filters a listing: an unknown file is still shown, as `binary`.
+pub fn capability_for(name: &str) -> &'static str {
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    const IMAGE: &[&str] = &[
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "tif", "tiff", "heic",
+    ];
+    const AUDIO: &[&str] = &["mp3", "wav", "m4a", "flac", "ogg", "aac"];
+    const VIDEO: &[&str] = &["mp4", "mkv", "mov", "webm", "avi", "m4v"];
+    if ext == "md" || ext == "markdown" || ext == "mdx" {
+        "markdown"
+    } else if ext == "json" || ext == "jsonc" {
+        "json"
+    } else if ext == "xml" || ext == "html" || ext == "htm" || ext == "xhtml" {
+        "xml"
+    } else if ext == "pdf" {
+        "pdf"
+    } else if ext == "doc" || ext == "docx" {
+        "word"
+    } else if ext == "rtf" {
+        "rtf"
+    } else if IMAGE.contains(&ext.as_str()) {
+        "image"
+    } else if AUDIO.contains(&ext.as_str()) {
+        "audio"
+    } else if VIDEO.contains(&ext.as_str()) {
+        "video"
+    } else if is_text_editable(name, 0) {
+        "text"
+    } else {
+        "binary"
+    }
+}
+
+pub fn mime_for(name: &str) -> &'static str {
+    match capability_for(name) {
+        "markdown" => "text/markdown",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "pdf" => "application/pdf",
+        "word" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "rtf" => "application/rtf",
+        "image" => "image/*",
+        "audio" => "audio/*",
+        "video" => "video/*",
+        "text" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+pub fn root_path(root_id: &str) -> Result<PathBuf> {
+    let conn = db::db().read()?;
+    let path: String = conn
+        .query_row("SELECT path FROM roots WHERE id = ?1", [root_id], |row| {
+            row.get(0)
+        })
+        .context("root not found")?;
+    Ok(PathBuf::from(path))
+}
+
+/// True when this root is a single shared file rather than a folder.
+pub fn root_is_file(root_id: &str) -> bool {
+    let Ok(conn) = db::db().read() else {
+        return false;
+    };
+    conn.query_row("SELECT kind FROM roots WHERE id = ?1", [root_id], |row| {
+        row.get::<_, String>(0)
+    })
+    .map(|kind| kind == "file")
+    .unwrap_or(false)
+}
+
+/// Resolve a path for writing inside a root. A file share accepts only its own
+/// file name, so a peer can never reach a sibling in the same folder.
+pub fn resolve_target(root_id: &str, rel: &str, allow_missing: bool) -> Result<PathBuf> {
+    let root = root_path(root_id)?;
+    if root_is_file(root_id) {
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if rel.replace('\\', "/") != name {
+            anyhow::bail!("PATH_NOT_ALLOWED: this share exposes a single file");
+        }
+        if !root.is_file() && !allow_missing {
+            anyhow::bail!("file is unavailable: {}", root.display());
+        }
+        return Ok(root);
+    }
+    paths::resolve_write(&root, rel)
+}
+
+/// Resolve an existing file for reading inside a root, honouring file shares.
+pub fn resolve_read_target(root_id: &str, rel: &str) -> Result<PathBuf> {
+    let root = root_path(root_id)?;
+    if root_is_file(root_id) {
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if rel.replace('\\', "/") != name {
+            anyhow::bail!("PATH_NOT_ALLOWED: this share exposes a single file");
+        }
+        if !root.is_file() {
+            anyhow::bail!("file is unavailable");
+        }
+        return Ok(root);
+    }
+    paths::resolve_read(&root, rel)
+}
+
+fn clean_path(text: &str) -> String {
+    let trimmed = text.trim().trim_end_matches(['\\', '/']);
+    crate::paths::display_path(trimmed)
+}
+
+fn path_eq(a: &str, b: &str) -> bool {
+    clean_path(a).eq_ignore_ascii_case(&clean_path(b))
+}
+
+fn is_inside(child: &str, parent: &str) -> bool {
+    let child = clean_path(child);
+    let parent = clean_path(parent);
+    if child.eq_ignore_ascii_case(&parent) {
+        return false;
+    }
+    let prefix = format!("{parent}\\");
+    child.to_lowercase().starts_with(&prefix.to_lowercase())
+        || child
+            .to_lowercase()
+            .starts_with(&format!("{}/", parent.to_lowercase()))
+}
+
+/// Add a single resource with explicit properties. Used by the folder action
+/// and kept as the primitive behind the multi-file action.
+fn insert_grant(canonical: &Path, kind: &str, recursive: bool) -> Result<RootView> {
+    let display = crate::paths::display_from_path(canonical);
+    let name = canonical
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| display.clone());
+    let conn = db::db().conn();
+    let id = uuid::Uuid::now_v7().to_string();
+    let now = db::now_ms();
+    conn.execute(
+        "INSERT INTO roots (id, path, name, kind, created_at, access_mode, recursive, paused, granted_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'EDIT', ?6, 0, ?5)",
+        params![id, display, name, kind, now, if recursive { 1 } else { 0 }],
+    )?;
+    Ok(RootView {
+        root_id: id,
+        name,
+        path: display,
+        kind: kind.to_string(),
+        access_mode: "EDIT".into(),
+        recursive,
+        paused: false,
+        missing: false,
+        file_count: 0,
+        granted_at: now,
+        verified_at: None,
+    })
+}
+
+/// Add one or many individual files. A file grant covers exactly that file:
+/// the containing folder and every sibling stay unauthorized.
+pub fn add_files(paths: &[String]) -> Result<GrantReport> {
+    let roots = list_roots()?;
+    let mut report = GrantReport {
+        added: Vec::new(),
+        skipped: Vec::new(),
+    };
+    for raw in paths {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let canonical = match Path::new(raw).canonicalize() {
+            Ok(path) => path,
+            Err(_) => {
+                report.skipped.push(SkippedGrant {
+                    path: crate::paths::display_path(raw),
+                    reason: "This file is no longer at that location.".into(),
+                });
+                continue;
+            }
+        };
+        if !canonical.is_file() {
+            report.skipped.push(SkippedGrant {
+                path: crate::paths::display_from_path(&canonical),
+                reason: "Only files can be added here. Use Add folder for a folder.".into(),
+            });
+            continue;
+        }
+        let display = crate::paths::display_from_path(&canonical);
+        let duplicate = roots.iter().any(|r| path_eq(&r.path, &display));
+        let covered = roots
+            .iter()
+            .find(|r| r.kind == "folder" && is_inside(&display, &r.path));
+        let already_added = report.added.iter().any(|r| path_eq(&r.path, &display));
+        if duplicate || already_added {
+            report.skipped.push(SkippedGrant {
+                path: display,
+                reason: "Already approved.".into(),
+            });
+            continue;
+        }
+        if let Some(folder) = covered {
+            report.skipped.push(SkippedGrant {
+                path: display,
+                reason: format!(
+                    "Already reachable through the approved folder “{}”. A separate file grant would duplicate it.",
+                    folder.name
+                ),
+            });
+            continue;
+        }
+        let root = insert_grant(&canonical, "file", false)?;
+        report.added.push(root);
+    }
+    Ok(report)
+}
+
+/// Add a folder. Nested folders are included only when `recursive` is true.
+pub fn add_folder(path: &str, recursive: bool) -> Result<GrantReport> {
+    let canonical = Path::new(path)
+        .canonicalize()
+        .with_context(|| format!("cannot open: {path}"))?;
+    let display = crate::paths::display_from_path(&canonical);
+    let mut report = GrantReport {
+        added: Vec::new(),
+        skipped: Vec::new(),
+    };
+    if !canonical.is_dir() {
+        report.skipped.push(SkippedGrant {
+            path: display,
+            reason: "Only a folder can be added here. Use Add files for files.".into(),
+        });
+        return Ok(report);
+    }
+    let roots = list_roots()?;
+    if let Some(existing) = roots.iter().find(|r| path_eq(&r.path, &display)) {
+        report.skipped.push(SkippedGrant {
+            path: display,
+            reason: format!("“{}” is already approved.", existing.name),
+        });
+        return Ok(report);
+    }
+    if let Some(parent) = roots
+        .iter()
+        .find(|r| r.kind == "folder" && is_inside(&display, &r.path))
+    {
+        report.skipped.push(SkippedGrant {
+            path: display,
+            reason: format!(
+                "Already inside the approved folder “{}”, so its contents are already reachable.",
+                parent.name
+            ),
+        });
+        return Ok(report);
+    }
+    if let Some(child) = roots
+        .iter()
+        .find(|r| r.kind == "folder" && is_inside(&r.path, &display))
+    {
+        report.skipped.push(SkippedGrant {
+            path: display,
+            reason: format!(
+                "This folder contains the approved folder “{}”. Approve them separately so each grant stays explicit.",
+                child.name
+            ),
+        });
+        return Ok(report);
+    }
+    let root = insert_grant(&canonical, "folder", recursive)?;
+    report.added.push(root);
+    Ok(report)
+}
+
+/// Compatibility entry point for older callers: chooses by filesystem type.
+pub fn add_root(path: &str) -> Result<RootView> {
+    let canonical = Path::new(path)
+        .canonicalize()
+        .with_context(|| format!("cannot open: {path}"))?;
+    let report = if canonical.is_dir() {
+        add_folder(path, true)?
+    } else if canonical.is_file() {
+        add_files(&[path.to_string()])?
+    } else {
+        anyhow::bail!("choose a folder or a file");
+    };
+    report.added.into_iter().next().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}",
+            report
+                .skipped
+                .first()
+                .map(|s| s.reason.clone())
+                .unwrap_or_else(|| "nothing was added".into())
+        )
+    })
+}
+
+pub fn remove_roots(root_ids: &[String]) -> Result<()> {
+    let conn = db::db().conn();
+    for root_id in root_ids {
+        // State that pointed at those files has to go with them; otherwise a
+        // pending edit for a share nobody shares any more keeps appearing in
+        // Activity forever. The real documents on disk are never touched here.
+        conn.execute(
+            "DELETE FROM conflicts WHERE file_id IN (SELECT id FROM files WHERE root_id = ?1) OR conflict_file_id IN (SELECT id FROM files WHERE root_id = ?1)",
+            [root_id],
+        )?;
+        conn.execute(
+            "DELETE FROM ops WHERE file_id IN (SELECT id FROM files WHERE root_id = ?1)",
+            [root_id],
+        )?;
+        conn.execute("DELETE FROM files WHERE root_id = ?1", [root_id])?;
+        conn.execute("DELETE FROM resource_devices WHERE root_id = ?1", [root_id])?;
+        conn.execute("DELETE FROM roots WHERE id = ?1", [root_id])?;
+    }
+    Ok(())
+}
+
+pub fn remove_root(root_id: &str) -> Result<()> {
+    remove_roots(&[root_id.to_string()])
+}
+
+/// The new identity of an item after a rename or a move.
+#[derive(Serialize)]
+pub struct EntryChange {
+    pub rel_path: String,
+    pub name: String,
+}
+
+#[derive(Serialize)]
+pub struct DeleteResult {
+    pub name: String,
+    pub kind: String,
+    /// True when the bytes are in version history, so the file can be restored.
+    pub restorable: bool,
+}
+
+fn normalized_rel(rel: &str) -> String {
+    rel.replace('\\', "/").trim_matches('/').to_string()
+}
+
+/// Resolve a file or folder the window is allowed to change. The relative path
+/// comes from the index, is re-validated, and the canonical result must stay
+/// inside the approved root — the same containment rule as a read.
+fn resolve_change_target(root_id: &str, rel: &str) -> Result<PathBuf> {
+    if root_is_file(root_id) {
+        anyhow::bail!(
+            "This is a single shared file. Remove the share instead of renaming, moving or deleting it."
+        );
+    }
+    let root = root_path(root_id)?;
+    let canonical = root
+        .canonicalize()
+        .with_context(|| format!("The shared folder is unavailable: {}", root.display()))?;
+    let rel_path = paths::validate_rel(rel)?;
+    if rel_path.as_os_str().is_empty() {
+        anyhow::bail!("Choose a file or folder inside the share.");
+    }
+    let real = canonical
+        .join(&rel_path)
+        .canonicalize()
+        .context("That item is no longer on disk. Rescan the folder and try again.")?;
+    if !real.starts_with(&canonical) || real == canonical {
+        anyhow::bail!("PATH_NOT_ALLOWED: escapes approved root");
+    }
+    Ok(real)
+}
+
+fn file_at_path(root_id: &str, rel: &str) -> Option<FileRow> {
+    let conn = db::db().read().ok()?;
+    conn.query_row(
+        "SELECT id, root_id, rel_path, name, size, rev, content_hash, deleted FROM files
+         WHERE root_id = ?1 AND rel_path = ?2",
+        params![root_id, rel],
+        |row| {
+            Ok(FileRow {
+                id: row.get(0)?,
+                root_id: row.get(1)?,
+                rel_path: row.get(2)?,
+                name: row.get(3)?,
+                size: row.get(4)?,
+                rev: row.get(5)?,
+                content_hash: row.get(6)?,
+                deleted: row.get::<_, i64>(7)? != 0,
+            })
+        },
+    )
+    .ok()
+}
+
+/// Carry file ids, revisions and version history across a path change. File ids
+/// are what the phone and the version table reference, so a rename must not
+/// look like "delete one file, create another".
+fn remap_index_paths(
+    root_id: &str,
+    old_rel: &str,
+    new_rel: &str,
+    renamed_name: Option<&str>,
+) -> Result<()> {
+    let conn = db::db().conn();
+    let dest_prefix = format!("{new_rel}/");
+    let old_prefix = format!("{old_rel}/");
+
+    let live: Vec<String> =
+        match conn.prepare("SELECT rel_path FROM files WHERE root_id = ?1 AND deleted = 0") {
+            Ok(mut stmt) => stmt
+                .query_map([root_id], |row| row.get::<_, String>(0))
+                .map(|rows| rows.filter_map(|r| r.ok()).collect())
+                .unwrap_or_default(),
+            Err(e) => return Err(e.into()),
+        };
+    if live
+        .iter()
+        .any(|p| p == new_rel || p.starts_with(&dest_prefix))
+    {
+        anyhow::bail!(
+            "Another indexed item already uses that name. Rescan the folder and try again."
+        );
+    }
+
+    // A row for a file that is already gone at the destination would collide
+    // with the unique path index; it is stale by definition and is dropped.
+    let gone: Vec<(String, String)> =
+        match conn.prepare("SELECT id, rel_path FROM files WHERE root_id = ?1 AND deleted = 1") {
+            Ok(mut stmt) => stmt
+                .query_map([root_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map(|rows| rows.filter_map(|r| r.ok()).collect())
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+    for (id, path) in gone {
+        if path == new_rel || path.starts_with(&dest_prefix) {
+            let _ = conn.execute("DELETE FROM files WHERE id = ?1", [&id]);
+        }
+    }
+
+    let rows: Vec<(String, String)> =
+        match conn.prepare("SELECT id, rel_path FROM files WHERE root_id = ?1") {
+            Ok(mut stmt) => stmt
+                .query_map([root_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map(|rows| rows.filter_map(|r| r.ok()).collect())
+                .unwrap_or_default(),
+            Err(e) => return Err(e.into()),
+        };
+    for (id, path) in rows {
+        let next = if path == old_rel {
+            Some(new_rel.to_string())
+        } else {
+            path.strip_prefix(&old_prefix)
+                .map(|rest| format!("{new_rel}/{rest}"))
+        };
+        let Some(next) = next else { continue };
+        let result = if path == old_rel {
+            match renamed_name {
+                Some(name) => conn.execute(
+                    "UPDATE files SET rel_path = ?1, name = ?2, updated_at = ?3 WHERE id = ?4",
+                    params![next, name, db::now_ms(), id],
+                ),
+                None => conn.execute(
+                    "UPDATE files SET rel_path = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![next, db::now_ms(), id],
+                ),
+            }
+        } else {
+            conn.execute(
+                "UPDATE files SET rel_path = ?1, updated_at = ?2 WHERE id = ?3",
+                params![next, db::now_ms(), id],
+            )
+        };
+        result?;
+    }
+    Ok(())
+}
+
+/// Rename a file or folder in place. The name rules are the same ones the host
+/// applies to a phone-created file, so Explorer and the phone agree on what a
+/// legal name is.
+pub fn rename_entry(root_id: &str, rel_path: &str, new_name: &str) -> Result<EntryChange> {
+    if !root_edit_allowed(root_id) {
+        anyhow::bail!("This share is View only or paused. Change its access in Settings first.");
+    }
+    let new_name = new_name.trim();
+    if let Some(detail) = crate::ops::validate_new_name(new_name) {
+        anyhow::bail!("{detail}");
+    }
+    let old_rel = normalized_rel(rel_path);
+    let source = resolve_change_target(root_id, &old_rel)?;
+    let old_name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .context("That item has no name.")?;
+    if old_name == new_name {
+        return Ok(EntryChange {
+            rel_path: old_rel,
+            name: old_name,
+        });
+    }
+    let parent = source.parent().context("That item has no parent folder.")?;
+    let target = parent.join(new_name);
+    // NTFS is case-insensitive, so a case-only rename cannot go straight to a
+    // name that already "exists" as the same entry. Step through a temp name.
+    let case_only = new_name.eq_ignore_ascii_case(&old_name);
+    if target.exists() && !case_only {
+        anyhow::bail!("An item with that name already exists here.");
+    }
+    if case_only && target.exists() {
+        let temp = parent.join(format!(".dw-rename-{}.tmp", uuid::Uuid::now_v7()));
+        std::fs::rename(&source, &temp).context("Windows refused the rename.")?;
+        if let Err(error) = std::fs::rename(&temp, &target) {
+            let _ = std::fs::rename(&temp, &source);
+            return Err(error).context("Windows refused the rename.");
+        }
+    } else {
+        std::fs::rename(&source, &target)
+            .context("Windows refused the rename. The item may be open in another app.")?;
+    }
+    util::flush_dir(parent);
+    let parent_rel = old_rel
+        .rsplit_once('/')
+        .map(|(p, _)| p.to_string())
+        .unwrap_or_default();
+    let new_rel = if parent_rel.is_empty() {
+        new_name.to_string()
+    } else {
+        format!("{parent_rel}/{new_name}")
+    };
+    remap_index_paths(root_id, &old_rel, &new_rel, Some(new_name))?;
+    Ok(EntryChange {
+        rel_path: new_rel,
+        name: new_name.to_string(),
+    })
+}
+
+/// Move a file or folder to another folder inside the same share.
+pub fn move_entry(root_id: &str, rel_path: &str, dest_dir: &str) -> Result<EntryChange> {
+    if !root_edit_allowed(root_id) {
+        anyhow::bail!("This share is View only or paused. Change its access in Settings first.");
+    }
+    let old_rel = normalized_rel(rel_path);
+    let source = resolve_change_target(root_id, &old_rel)?;
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .context("That item has no name.")?;
+    let parent = source.parent().context("That item has no parent folder.")?;
+    let dest_rel = normalized_rel(dest_dir);
+    if paths::validate_rel(&dest_rel).is_err() {
+        anyhow::bail!("The destination must be inside the shared folder.");
+    }
+    let root = root_path(root_id)?;
+    let dest = paths::resolve_dir(&root, &dest_rel)
+        .context("That destination folder no longer exists.")?;
+    if dest == parent {
+        return Ok(EntryChange {
+            rel_path: old_rel,
+            name,
+        });
+    }
+    if source.is_dir() && (dest == source || dest.starts_with(&source)) {
+        anyhow::bail!("A folder cannot be moved inside itself.");
+    }
+    let target = dest.join(&name);
+    if target.exists() {
+        anyhow::bail!("The destination already has an item named {name}.");
+    }
+    std::fs::rename(&source, &target)
+        .context("Windows refused the move. The item may be open in another app.")?;
+    util::flush_dir(&dest);
+    util::flush_dir(parent);
+    let new_rel = if dest_rel.is_empty() {
+        name.clone()
+    } else {
+        format!("{dest_rel}/{name}")
+    };
+    remap_index_paths(root_id, &old_rel, &new_rel, None)?;
+    Ok(EntryChange {
+        rel_path: new_rel,
+        name,
+    })
+}
+
+/// Delete a file, keeping its current bytes in version history so the existing
+/// restore path can bring it back. Folders are only removed when empty, which
+/// makes a recursive delete impossible from a single click.
+pub fn delete_entry(root_id: &str, rel_path: &str) -> Result<DeleteResult> {
+    if !root_edit_allowed(root_id) {
+        anyhow::bail!("This share is View only or paused. Change its access in Settings first.");
+    }
+    let rel = normalized_rel(rel_path);
+    let source = resolve_change_target(root_id, &rel)?;
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .context("That item has no name.")?;
+    let parent = source.parent().context("That item has no parent folder.")?;
+    if source.is_dir() {
+        let empty = std::fs::read_dir(&source)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false);
+        if !empty {
+            anyhow::bail!("That folder is not empty. Move or delete the items inside it first.");
+        }
+        std::fs::remove_dir(&source).context("Windows refused to remove the folder.")?;
+        util::flush_dir(parent);
+        return Ok(DeleteResult {
+            name,
+            kind: "folder".into(),
+            restorable: false,
+        });
+    }
+    let row = file_at_path(root_id, &rel);
+    let restorable = match &row {
+        Some(file) => {
+            store_version_file(&file.id, file.rev, &file.content_hash, file.size, &source)
+        }
+        None => false,
+    };
+    std::fs::remove_file(&source)
+        .context("Windows refused to delete the file. It may be open in another app.")?;
+    if let Some(file) = row {
+        let conn = db::db().conn();
+        let _ = conn.execute(
+            "UPDATE files SET deleted = 1, updated_at = ?1 WHERE id = ?2",
+            params![db::now_ms(), file.id],
+        );
+    }
+    util::flush_dir(parent);
+    Ok(DeleteResult {
+        name,
+        kind: "file".into(),
+        restorable,
+    })
+}
+
+pub fn is_editable_public(rel_path: &str, size: i64) -> bool {
+    is_text_editable(rel_path, size)
+}
+
+pub fn is_text_editable(rel_path: &str, size: i64) -> bool {
+    let ext = Path::new(rel_path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    const TEXT: &[&str] = &[
+        "txt", "md", "markdown", "json", "xml", "csv", "tsv", "log", "yaml", "yml", "toml", "ini",
+        "html", "htm", "css", "js", "ts", "jsx", "tsx", "rs", "py", "java", "kt", "c", "h", "cpp",
+        "hpp", "go", "sh", "sql", "cfg", "conf", "tex", "rst",
+    ];
+    TEXT.contains(&ext.as_str()) && size <= 8 * 1024 * 1024
+}
+
+/// A scan hashes the whole approved tree. Manual scans queue behind each other;
+/// the background reconciler skips a pass instead of stacking up.
+static SCAN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Walk every approved root and reconcile the index with the filesystem.
+pub fn scan_roots() -> Result<ScanSummary> {
+    let _guard = SCAN_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    scan_roots_locked()
+}
+
+/// Periodic reconciliation: returns None when a scan is already running, so a
+/// slow disk can never queue an unbounded number of scans.
+pub fn scan_roots_if_idle() -> Option<Result<ScanSummary>> {
+    match SCAN_LOCK.try_lock() {
+        Ok(_guard) => Some(scan_roots_locked()),
+        Err(_) => None,
+    }
+}
+
+fn scan_roots_locked() -> Result<ScanSummary> {
+    let roots = list_roots()?;
+    let mut summary = ScanSummary {
+        roots: roots.len() as i64,
+        files: 0,
+        changed: 0,
+        removed: 0,
+        errors: Vec::new(),
+    };
+    for root in &roots {
+        match scan_root(root) {
+            Ok((files, changed, removed)) => {
+                summary.files += files;
+                summary.changed += changed;
+                summary.removed += removed;
+            }
+            Err(e) => summary.errors.push(format!("{}: {e}", root.name)),
+        }
+    }
+    Ok(summary)
+}
+
+fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
+    // Resolve without requiring the shared file itself to exist: a vanished
+    // file must be reconciled (and tombstoned), not turned into a scan error.
+    let declared = PathBuf::from(&root.path);
+    let (_root_path, candidates): (PathBuf, Vec<(PathBuf, String)>) = if root.kind == "file" {
+        let name = declared
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .with_context(|| format!("shared file has no name: {}", root.path))?;
+        let parent = declared
+            .parent()
+            .with_context(|| format!("shared file has no folder: {}", root.path))?;
+        let real_parent = parent
+            .canonicalize()
+            .with_context(|| format!("folder is unavailable: {}", parent.display()))?;
+        let path = real_parent.join(&name);
+        let list = if path.is_file() {
+            vec![(path, name)]
+        } else {
+            Vec::new()
+        };
+        (real_parent, list)
+    } else {
+        // Canonicalize before walking: `rel_from_root` canonicalizes its own root
+        // argument, and on Windows a `\\?\` prefix would otherwise make every
+        // strip_prefix fail and index nothing at all.
+        let canonical = declared
+            .canonicalize()
+            .with_context(|| format!("folder is unavailable: {}", root.path))?;
+        if !canonical.is_dir() {
+            anyhow::bail!("folder is unavailable");
+        }
+        let mut list: Vec<(PathBuf, String)> = Vec::new();
+        let walker = walkdir::WalkDir::new(&canonical)
+            .follow_links(false)
+            // A non-recursive folder grant indexes only the files directly in
+            // it; nested folders stay out of the index and out of browse.
+            .max_depth(if root.recursive { usize::MAX } else { 1 })
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                !(e.depth() > 0
+                    && (name.starts_with('.') || name == "node_modules" || name == "target"))
+            });
+        for entry in walker {
+            let entry = match entry {
+                Ok(e) => e,
+                // A single unreadable file must not abort the whole scan.
+                Err(_) => continue,
+            };
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            match paths::rel_from_root(&canonical, path) {
+                Ok(rel) => list.push((path.to_path_buf(), rel)),
+                Err(_) => continue,
+            }
+        }
+        (canonical, list)
+    };
+
+    // Hash before taking the database lock. The scan used to hold the single
+    // SQLite connection for its whole duration, so a large root blocked every
+    // HTTP request and could make a commit look like a network failure.
+    struct Scanned {
+        path: PathBuf,
+        rel: String,
+        name: String,
+        size: i64,
+        mtime: i64,
+        hash: String,
+    }
+    let scanned: Vec<Scanned> = candidates
+        .into_iter()
+        .filter_map(|(path, rel)| {
+            let metadata = std::fs::metadata(&path).ok()?;
+            let size = metadata.len() as i64;
+            let mtime = metadata
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let hash = util::blake3_file(&path).ok()?;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel.clone());
+            Some(Scanned {
+                path,
+                rel,
+                name,
+                size,
+                mtime,
+                hash,
+            })
+        })
+        .collect();
+
+    let conn = db::db().conn();
+    let tx = conn.unchecked_transaction()?;
+    let mut seen: Vec<(String, String)> = Vec::new();
+    let mut files = 0i64;
+    let mut changed = 0i64;
+
+    for item in scanned {
+        let Scanned {
+            path,
+            rel,
+            name,
+            size: sampled_size,
+            mtime: sampled_mtime,
+            hash: sampled_hash,
+        } = item;
+        let path = path.as_path();
+        // Re-stat inside the lock. If the file changed while we were hashing,
+        // hash again rather than recording a revision for bytes that are gone.
+        let metadata = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        let now_size = metadata.len() as i64;
+        let now_mtime = metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let (size, mtime, hash) = if now_size == sampled_size && now_mtime == sampled_mtime {
+            (sampled_size, sampled_mtime, sampled_hash)
+        } else {
+            match util::blake3_file(path) {
+                Ok(hash) => (now_size, now_mtime, hash),
+                Err(_) => continue,
+            }
+        };
+
+        let existing: Option<(String, i64, String)> = tx
+            .query_row(
+                "SELECT id, rev, content_hash FROM files WHERE root_id = ?1 AND rel_path = ?2",
+                params![root.root_id, rel],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok();
+
+        match existing {
+            None => {
+                let id = uuid::Uuid::now_v7().to_string();
+                tx.execute(
+                    "INSERT INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, 0, ?8)",
+                    params![id, root.root_id, rel, name, size, hash, mtime, db::now_ms()],
+                )?;
+                // Keep a restorable copy from the moment a file is first seen,
+                // so a file that vanishes later is never unrecoverable.
+                record_safety_snapshot(&tx, &id, 1, &hash, size, path);
+                seen.push((id, rel));
+                files += 1;
+                changed += 1;
+            }
+            Some((id, rev, current_hash)) => {
+                let content_changed = current_hash != hash;
+                if content_changed {
+                    tx.execute(
+                        "UPDATE files SET name = ?1, size = ?2, rev = ?3, content_hash = ?4, mtime = ?5, deleted = 0, updated_at = ?6 WHERE id = ?7",
+                        params![name, size, rev + 1, hash, mtime, db::now_ms(), id],
+                    )?;
+                    record_safety_snapshot(&tx, &id, rev + 1, &hash, size, path);
+                    changed += 1;
+                } else {
+                    // Same content: keep the revision, refresh metadata only.
+                    tx.execute(
+                        "UPDATE files SET name = ?1, size = ?2, mtime = ?3, deleted = 0 WHERE id = ?4",
+                        params![name, size, mtime, id],
+                    )?;
+                    // Covers a database upgraded from a build that never kept
+                    // snapshots: the first scan gives every file one.
+                    record_safety_snapshot(&tx, &id, rev, &current_hash, size, path);
+                }
+                seen.push((id, rel));
+                files += 1;
+            }
+        }
+    }
+
+    // Tombstone files that disappeared from this root.
+    let mut dtmt =
+        tx.prepare("SELECT id, rel_path FROM files WHERE root_id = ?1 AND deleted = 0")?;
+    let known: Vec<(String, String)> = dtmt
+        .query_map([&root.root_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(dtmt);
+
+    let mut removed = 0i64;
+    for (id, _rel) in known {
+        if !seen.iter().any(|(seen_id, _)| seen_id == &id) {
+            tx.execute(
+                "UPDATE files SET deleted = 1, updated_at = ?1 WHERE id = ?2",
+                params![db::now_ms(), id],
+            )?;
+            removed += 1;
+        }
+    }
+
+    tx.execute(
+        "UPDATE roots SET verified_at = ?1 WHERE id = ?2",
+        params![db::now_ms(), root.root_id],
+    )?;
+    tx.commit()?;
+    Ok((files, changed, removed))
+}
+
+/// Keep one restorable copy of a file's current content, so a file that is
+/// later deleted outside DocWorkspace can still be rolled back. Bounded by
+/// size and count so protection never silently eats the disk.
+/// Store one file version on its own connection. Used before a delete, where
+/// the caller is not already inside the scan's transaction.
+fn store_version_file(file_id: &str, rev: i64, hash: &str, size: i64, source: &Path) -> bool {
+    const MAX_SNAPSHOT_BYTES: i64 = 8 * 1024 * 1024;
+    const KEEP: usize = 20;
+    if size <= 0 || size > MAX_SNAPSHOT_BYTES || hash.is_empty() {
+        return false;
+    }
+    let conn = db::db().conn();
+    let newest: Option<String> = conn
+        .query_row(
+            "SELECT content_hash FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            [file_id],
+            |row| row.get(0),
+        )
+        .ok();
+    if newest.as_deref() == Some(hash) {
+        return true;
+    }
+    let dir = db::backups_dir().join(file_id);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let target = dir.join(format!("{rev}-{}.bak", db::now_ms()));
+    if std::fs::copy(source, &target).is_err() {
+        let _ = std::fs::remove_file(&target);
+        return false;
+    }
+    if let Ok(handle) = std::fs::File::open(&target) {
+        let _ = handle.sync_all();
+    }
+    let stored = conn
+        .execute(
+            "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                uuid::Uuid::now_v7().to_string(),
+                file_id,
+                rev,
+                hash,
+                size,
+                target.to_string_lossy().to_string(),
+                db::now_ms()
+            ],
+        )
+        .is_ok();
+    if stored {
+        let rows: Vec<(String, String)> = match conn
+            .prepare("SELECT id, path FROM versions WHERE file_id = ?1 ORDER BY created_at DESC")
+        {
+            Ok(mut stmt) => stmt
+                .query_map([file_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map(|r| r.filter_map(|x| x.ok()).collect())
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        for (id, path) in rows.into_iter().skip(KEEP) {
+            let _ = conn.execute("DELETE FROM versions WHERE id = ?1", [&id]);
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    stored
+}
+
+/// Copy the current bytes into version history before they are replaced or
+/// removed. Returns true when a version with this exact content is stored (or
+/// already was), so a caller can truthfully promise that the file is restorable.
+fn record_safety_snapshot(
+    tx: &rusqlite::Transaction,
+    file_id: &str,
+    rev: i64,
+    hash: &str,
+    size: i64,
+    source: &Path,
+) -> bool {
+    const MAX_SNAPSHOT_BYTES: i64 = 8 * 1024 * 1024;
+    const KEEP: usize = 20;
+    if size <= 0 || size > MAX_SNAPSHOT_BYTES || hash.is_empty() {
+        return false;
+    }
+    let newest: Option<String> = tx
+        .query_row(
+            "SELECT content_hash FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            [file_id],
+            |row| row.get(0),
+        )
+        .ok();
+    if newest.as_deref() == Some(hash) {
+        return true;
+    }
+    let dir = db::backups_dir().join(file_id);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let target = dir.join(format!("{rev}-{}.bak", db::now_ms()));
+    if std::fs::copy(source, &target).is_err() {
+        let _ = std::fs::remove_file(&target);
+        return false;
+    }
+    if let Ok(handle) = std::fs::File::open(&target) {
+        let _ = handle.sync_all();
+    }
+    let stored = tx.execute(
+        "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            uuid::Uuid::now_v7().to_string(),
+            file_id,
+            rev,
+            hash,
+            size,
+            target.to_string_lossy().to_string(),
+            db::now_ms()
+        ],
+    );
+    prune_snapshot_files(tx, file_id, KEEP);
+    stored.is_ok()
+}
+
+fn prune_snapshot_files(tx: &rusqlite::Transaction, file_id: &str, keep: usize) {
+    let rows: Vec<(String, String)> = match tx
+        .prepare("SELECT id, path FROM versions WHERE file_id = ?1 ORDER BY created_at DESC")
+    {
+        Ok(mut stmt) => stmt
+            .query_map([file_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map(|r| r.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => return,
+    };
+    for (id, path) in rows.into_iter().skip(keep) {
+        let _ = tx.execute("DELETE FROM versions WHERE id = ?1", [&id]);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+pub fn list_dir(root_id: &str, dir: &str) -> Result<Vec<Entry>> {
+    let root = root_path(root_id)?;
+    let can_edit = root_edit_allowed(root_id);
+    let conn = db::db().conn();
+
+    // A file share exposes exactly one document, at its root level only.
+    if root_is_file(root_id) {
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if !dir.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let row: Option<(String, i64, i64, String, i64, bool)> = conn
+            .query_row(
+                "SELECT id, size, rev, content_hash, mtime, deleted FROM files WHERE root_id = ?1 AND rel_path = ?2",
+                params![root_id, name],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get::<_, i64>(5)? != 0,
+                    ))
+                },
+            )
+            .ok();
+        let on_disk = root.is_file();
+        return Ok(match row {
+            Some((file_id, size, rev, content_hash, mtime, deleted)) => vec![Entry {
+                kind: "file".into(),
+                name: name.clone(),
+                rel_path: name.clone(),
+                file_id: Some(file_id),
+                size,
+                rev,
+                content_hash: Some(content_hash),
+                mtime,
+                editable: on_disk && !deleted && can_edit && is_text_editable(&name, size),
+                capability: capability_for(&name).into(),
+                mime: mime_for(&name).into(),
+                missing: deleted || !on_disk,
+            }],
+            None => vec![Entry {
+                kind: "file".into(),
+                name: name.clone(),
+                rel_path: name.clone(),
+                file_id: None,
+                size: 0,
+                rev: 0,
+                content_hash: None,
+                mtime: 0,
+                editable: false,
+                capability: capability_for(&name).into(),
+                mime: mime_for(&name).into(),
+                missing: !on_disk,
+            }],
+        });
+    }
+
+    let dir_path = paths::resolve_dir(&root, dir)?;
+    let normalize = |p: &str| p.replace('\\', "/");
+    let dir_rel = paths::rel_from_root(&root, &dir_path).unwrap_or_default();
+    let mut entries: Vec<Entry> = Vec::new();
+
+    // One query for the whole folder instead of one per file. A 1,500-file
+    // folder used to issue 1,500 round trips while the window was waiting to
+    // paint the list; the same rows arrive here in a single read.
+    let prefix = if dir_rel.is_empty() {
+        String::new()
+    } else {
+        format!("{dir_rel}/")
+    };
+    let indexed: HashMap<String, (String, i64, i64, String, i64)> = match conn.prepare(
+        "SELECT id, rel_path, size, rev, content_hash, mtime FROM files
+         WHERE root_id = ?1 AND deleted = 0 AND (
+           (?2 = '' AND instr(rel_path, '/') = 0)
+           OR (?2 <> '' AND substr(rel_path, 1, length(?3)) = ?3
+               AND instr(substr(rel_path, length(?3) + 1), '/') = 0)
+         )",
+    ) {
+        Ok(mut stmt) => stmt
+            .query_map(params![root_id, &dir_rel, &prefix], |row| {
+                Ok((
+                    row.get::<_, String>(1)?.replace('\\', "/"),
+                    (
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, i64>(5)?,
+                    ),
+                ))
+            })
+            .map(|rows| rows.filter_map(|row| row.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => HashMap::new(),
+    };
+
+    for item in std::fs::read_dir(&dir_path)? {
+        let item = match item {
+            Ok(i) => i,
+            Err(_) => continue,
+        };
+        let name = item.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        let rel_path = if dir_rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{dir_rel}/{name}")
+        };
+        let rel_path = normalize(&rel_path);
+        let file_type = match item.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if file_type.is_dir() {
+            entries.push(Entry {
+                kind: "folder".into(),
+                name,
+                rel_path,
+                file_id: None,
+                size: 0,
+                rev: 0,
+                content_hash: None,
+                mtime: 0,
+                editable: false,
+                capability: "folder".into(),
+                mime: String::new(),
+                missing: false,
+            });
+        } else if file_type.is_file() {
+            let row = indexed.get(&rel_path).cloned();
+            match row {
+                Some((file_id, size, rev, content_hash, mtime)) => {
+                    let editable = can_edit && is_text_editable(&rel_path, size);
+                    entries.push(Entry {
+                        kind: "file".into(),
+                        name: name.clone(),
+                        rel_path,
+                        file_id: Some(file_id),
+                        size,
+                        rev,
+                        content_hash: Some(content_hash),
+                        mtime,
+                        editable,
+                        capability: capability_for(&name).into(),
+                        mime: mime_for(&name).into(),
+                        missing: false,
+                    });
+                }
+                None => {
+                    // Not indexed yet: still show it, so a file created seconds
+                    // ago is browsable after a rescan.
+                    let size = item.metadata().map(|m| m.len() as i64).unwrap_or(0);
+                    let editable = can_edit && is_text_editable(&rel_path, size);
+                    entries.push(Entry {
+                        kind: "file".into(),
+                        name: name.clone(),
+                        rel_path: rel_path.clone(),
+                        file_id: None,
+                        size,
+                        rev: 0,
+                        content_hash: None,
+                        mtime: 0,
+                        editable,
+                        capability: capability_for(&name).into(),
+                        mime: mime_for(&name).into(),
+                        missing: false,
+                    });
+                }
+            }
+        }
+    }
+
+    // Files that vanished from disk stay visible (with `missing: true`) as long
+    // as the workspace still knows about them, so a deletion is explained
+    // instead of silently shrinking the folder, and history stays reachable.
+    let gone: Vec<(String, String, String, i64, i64, String)> = match conn.prepare(
+        "SELECT id, rel_path, name, size, rev, content_hash FROM files
+         WHERE root_id = ?1 AND deleted = 1",
+    ) {
+        Ok(mut stmt) => stmt
+            .query_map([root_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })
+            .map(|r| r.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    for (file_id, rel_path, name, size, rev, content_hash) in gone {
+        let normalized = normalize(&rel_path);
+        let parent = normalized
+            .rsplit_once('/')
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_default();
+        if parent != dir_rel {
+            continue;
+        }
+        if entries
+            .iter()
+            .any(|e| e.file_id.as_deref() == Some(file_id.as_str()))
+        {
+            continue;
+        }
+        entries.push(Entry {
+            kind: "file".into(),
+            name: name.clone(),
+            rel_path: normalized,
+            file_id: Some(file_id),
+            size,
+            rev,
+            content_hash: Some(content_hash),
+            mtime: 0,
+            editable: false,
+            capability: capability_for(&name).into(),
+            mime: mime_for(&name).into(),
+            missing: true,
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        let kind_order = |k: &str| if k == "folder" { 0 } else { 1 };
+        kind_order(&a.kind)
+            .cmp(&kind_order(&b.kind))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
+/// One file in a whole approved share, flattened. The phone's "keep this on my
+/// phone" pass needs every document's id, revision and size at once; walking
+/// the tree folder by folder cost one round trip per directory and made a
+/// 40-folder share feel like a scan instead of a download.
+pub struct FlatFile {
+    pub file_id: String,
+    pub rel_path: String,
+    pub name: String,
+    pub size: i64,
+    pub rev: i64,
+    pub content_hash: String,
+    pub mtime: i64,
+    pub editable: bool,
+    pub capability: String,
+}
+
+/// Every indexed file under `dir`, recursively. The index is authoritative: a
+/// file it does not know has no id and could not be fetched, so it is left out
+/// until a rescan registers it. `limit` bounds the reply; the caller reports
+/// truncation instead of quietly listing part of a share as if it were all.
+pub fn list_files_flat(root_id: &str, dir: &str, limit: usize) -> Result<Vec<FlatFile>> {
+    let root = root_path(root_id)?;
+    let can_edit = root_edit_allowed(root_id);
+    let dir_rel = if root_is_file(root_id) {
+        String::new()
+    } else {
+        // Validate the folder through the same resolver every write uses, so a
+        // crafted `dir` cannot reach outside the approved root.
+        let dir_path = paths::resolve_dir(&root, dir)?;
+        paths::rel_from_root(&root, &dir_path).unwrap_or_default()
+    };
+    let prefix = if dir_rel.is_empty() {
+        String::new()
+    } else {
+        format!("{dir_rel}/")
+    };
+    let conn = db::db().conn();
+    let mut stmt = conn.prepare(
+        "SELECT id, rel_path, name, size, rev, content_hash, mtime FROM files
+         WHERE root_id = ?1 AND deleted = 0
+           AND (?2 = '' OR substr(rel_path, 1, length(?3)) = ?3)
+         ORDER BY rel_path
+         LIMIT ?4",
+    )?;
+    let rows = stmt.query_map(params![root_id, &dir_rel, &prefix, limit as i64], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, i64>(6)?,
+        ))
+    })?;
+    let mut files = Vec::new();
+    for row in rows {
+        let (file_id, rel_path, name, size, rev, content_hash, mtime) = row?;
+        let rel_path = rel_path.replace('\\', "/");
+        let hidden = rel_path
+            .split('/')
+            .any(|part| part.starts_with('.') || part == "node_modules");
+        if hidden {
+            continue;
+        }
+        let editable = can_edit && is_text_editable(&rel_path, size);
+        files.push(FlatFile {
+            file_id,
+            name: name.clone(),
+            rel_path,
+            size,
+            rev,
+            content_hash,
+            mtime,
+            editable,
+            capability: capability_for(&name).into(),
+        });
+    }
+    Ok(files)
+}
+
+pub struct FileRow {
+    pub id: String,
+    pub root_id: String,
+    pub rel_path: String,
+    pub name: String,
+    pub size: i64,
+    pub rev: i64,
+    pub content_hash: String,
+    pub deleted: bool,
+}
+
+pub fn file_row(file_id: &str) -> Option<FileRow> {
+    let conn = db::db().read().ok()?;
+    conn.query_row(
+        "SELECT id, root_id, rel_path, name, size, rev, content_hash, deleted FROM files WHERE id = ?1",
+        [file_id],
+        |row| {
+            Ok(FileRow {
+                id: row.get(0)?,
+                root_id: row.get(1)?,
+                rel_path: row.get(2)?,
+                name: row.get(3)?,
+                size: row.get(4)?,
+                rev: row.get(5)?,
+                content_hash: row.get(6)?,
+                deleted: row.get::<_, i64>(7)? != 0,
+            })
+        },
+    )
+    .ok()
+}
+
+/// Register a newly written file (e.g. a conflict copy) in the index.
+pub fn register_new_file(root_id: &str, rel_path: &str, size: i64, hash: &str) -> Result<String> {
+    let id = uuid::Uuid::now_v7().to_string();
+    let name = Path::new(rel_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| rel_path.to_string());
+    let conn = db::db().read().context("register new file")?;
+    conn.execute(
+        "INSERT INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, 0, ?8)
+         ON CONFLICT(root_id, rel_path) DO UPDATE SET size = excluded.size, content_hash = excluded.content_hash, deleted = 0, updated_at = excluded.updated_at",
+        params![id, root_id, rel_path, name, size, hash, db::now_ms(), db::now_ms()],
+    )?;
+    let actual: String = conn.query_row(
+        "SELECT id FROM files WHERE root_id = ?1 AND rel_path = ?2",
+        params![root_id, rel_path],
+        |row| row.get(0),
+    )?;
+    Ok(actual)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_text_editable;
+
+    #[test]
+    fn editability_by_extension() {
+        assert!(is_text_editable("notes/todo.md", 100));
+        assert!(is_text_editable("data.json", 10));
+        assert!(!is_text_editable("photo.png", 100));
+        assert!(!is_text_editable("huge.txt", 9 * 1024 * 1024));
+    }
+
+    #[test]
+    fn capabilities_do_not_hide_unknown_files() {
+        assert_eq!(super::capability_for("a/readme.md"), "markdown");
+        assert_eq!(super::capability_for("report.PDF"), "pdf");
+        assert_eq!(super::capability_for("letter.docx"), "word");
+        assert_eq!(super::capability_for("shot.webp"), "image");
+        assert_eq!(super::capability_for("blob.qqq"), "binary");
+        assert_eq!(
+            super::mime_for("letter.docx").contains("wordprocessingml"),
+            true
+        );
+    }
+
+    #[test]
+    fn folder_overlap_is_detected() {
+        assert!(super::is_inside(r"C:\Docs\Work\a.txt", r"C:\Docs"));
+        assert!(!super::is_inside(r"C:\Docs", r"C:\Docs"));
+        assert!(!super::is_inside(r"C:\Docs2\a.txt", r"C:\Docs"));
+        assert!(super::path_eq(r"C:\Docs\", r"c:\docs"));
+    }
+}

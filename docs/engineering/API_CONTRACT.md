@@ -1,0 +1,89 @@
+# DocWorkspace — API Contract (host surface used by the clients)
+
+Canonical detail lives in `PROTOCOL_SPEC.md` and the host implementation
+(`apps/windows/src-tauri/src/server.rs`, `PROTO_VERSION = "1.0.0"`). This page is
+the short contract both clients code against; it must be changed with the code,
+not independently.
+
+## Transport
+
+- HTTPS only, TLS 1.3, self-signed host certificate pinned by fingerprint at
+  pairing. There is no cleartext fallback and no "trust any certificate" path.
+- `Authorization` header carries the per-device token issued at pairing. A
+  missing or unknown token is `401 UNAUTHORIZED`; a known but revoked device is
+  `401` with `code: "DEVICE_REVOKED"` so the client can stop retrying and say so.
+- Every path is resolved inside an approved root; attempts to escape it are
+  refused (`403`), including `..` and symlink/reparse traversal.
+
+## Routes
+
+| Method | Path | Purpose | Notes |
+| --- | --- | --- | --- |
+| GET | `/v1/health` | liveness + `proto_version` | unauthenticated |
+| POST | `/v1/pair` | redeem a one-time pairing code | single use, expires in 5 minutes |
+| GET | `/v1/roots` | approved roots | **object** `{ "roots": [...] }`, never a bare array |
+| GET | `/v1/tree` | folder listing | same envelope style as `/v1/roots` |
+| GET | `/v1/file/:file_id` | document metadata | stable file identity, current revision |
+| GET | `/v1/file/:file_id/content` | document bytes | hash and size accompany the body |
+| POST | `/v1/ops` | submit a write or a creation | `replace_content` carries `op_id` + `file_id` + `base_rev`; `create_file`/`create_folder` carry `root_id`, `dir_path`, `name` |
+| POST | `/v1/ops/query` | resolve an operation | response includes `status`, and for `REJECTED`/`CONFLICT` the `error`/`detail` and current revision |
+| GET | `/v1/conflicts` | conflicts awaiting review | both versions are preserved |
+
+## Write semantics
+
+- `op_id` is client-generated and stable across retries; replaying the same
+  `op_id` returns the recorded outcome instead of writing twice.
+- `base_rev` is the revision the client last read. A stale value returns
+  `409` / `CONFLICT` with `reason`, `current_rev`, `current_hash`,
+  `conflict_file_id` and `conflict_name`; the host has already written the
+  client's content beside the original, so nothing is lost.
+- `APPLIED` is returned only after the durable journal entry, the temporary
+  file, the flush, the atomic replace and the hash verification have completed.
+- `REJECTED` includes an `error` and human `detail`. The pair is written to the
+  durable `ops` row before the response, so it survives a lost response and a
+  host restart.
+- `EXTERNAL_MODIFIED` is returned as a `CONFLICT`, not a rejection: the host
+  adopts the bytes that exist on disk as revision + 1, preserves the incoming
+  content as a conflict copy, and reports `current_rev` / `current_hash` for
+  that refreshed revision. A retry based on those values can apply; nothing is
+  overwritten.
+- A failure after the intent row exists (full disk, read-only file, sharing
+  violation, replace failure) is terminal in the ledger. `/v1/ops/query` answers
+  `REJECTED` with the classified code, never `IN_PROGRESS` forever.
+- Unknown outcomes are queryable through `/v1/ops/query`; the host never guesses
+  and the UI must not either.
+
+### Creation (additive, 2026-11-28)
+
+- `kind` may be `create_file` or `create_folder`. `file_id` is then absent and
+  `root_id`, `dir_path` (empty for the share root) and `name` are required.
+- Replies are the ordinary `OpResult`. An applied creation returns `file_id`,
+  `new_rev`, `content_hash`, `name` and `kind`; a folder returns an empty
+  `file_id` and `new_rev: 0`.
+- A create is idempotent on `op_id`, refuses an existing name with different
+  bytes (`NAME_TAKEN`), refuses traversal/reserved names (`INVALID_NAME`),
+  refuses a missing folder (`DIRECTORY_NOT_FOUND`), a single-file share
+  (`NOT_A_FOLDER`) and a View-only/paused share (`READ_ONLY`,
+  `RESOURCE_UNAVAILABLE`). It never overwrites.
+- Reusing an op id with different content or destination is `OP_ID_REUSED`.
+- `/v1/ops/query` answers creations too, including `name` and `kind`.
+
+## Client rules
+
+1. Parse `/v1/roots` and `/v1/tree` as envelopes. The Android regression
+   (`Expected BEGIN_OBJECT but was BEGIN_ARRAY`) was this mismatch; the host now
+   emits the documented object and Android has a unit test on the captured body.
+2. Classify failures before showing them: network unavailable, timeout, host
+   unreachable, TLS/pin failure, unauthorized, revoked, permission denied,
+   response mismatch, server error, file access error, recovery required. Raw
+   exceptions and Rust strings are diagnostics, not user copy.
+3. Never claim `Saved on PC` from a local draft or a queued WorkManager run —
+   only from an `APPLIED` response (or a reconciled `ops/query` result).
+
+## Contract tests
+
+- Rust: `apps/windows/src-tauri/src/protocol_tests.rs` (`cargo test --release`).
+- Host behaviour over real TLS: `_e2e_host.py` (health, proto version, auth,
+  single-use code, roots envelope, unicode names, traversal, stale revision,
+  idempotent replay, conflict preservation, revocation after restart).
+- Android: unit tests decode the exact payloads captured from the host.

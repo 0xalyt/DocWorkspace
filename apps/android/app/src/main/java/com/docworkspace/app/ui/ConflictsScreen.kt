@@ -1,0 +1,369 @@
+package com.docworkspace.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.docworkspace.app.core.Tone
+import com.docworkspace.app.data.ConflictEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Conflicts, written for a person rather than for a protocol. Both versions
+ * exist at once; nothing is merged or dropped until the user chooses, and each
+ * choice says exactly what happens to the other side.
+ */
+@Composable
+fun ConflictsScreen(controller: AppController) {
+    val repo = controller.repo
+    val scope = rememberCoroutineScope()
+    var conflicts by remember { mutableStateOf<List<ConflictEntity>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var busyId by remember { mutableStateOf<String?>(null) }
+    var expanded by remember { mutableStateOf<String?>(null) }
+    var confirmAction by remember { mutableStateOf<Pair<ConflictEntity, String>?>(null) }
+
+    suspend fun reload() {
+        conflicts = withContext(Dispatchers.IO) { repo.conflicts() }
+        loading = false
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    fun resolve(conflict: ConflictEntity, action: String) {
+        if (busyId != null) return
+        busyId = conflict.id
+        scope.launch {
+            val result: Result<String> = withContext(Dispatchers.IO) {
+                runCatching {
+                    when (action) {
+                        "mine" -> {
+                            val report = repo.keepMine(conflict)
+                            if (report.applied > 0) "Your version replaced the copy on the PC."
+                            else report.message ?: "The PC did not accept the change, so nothing was replaced."
+                        }
+
+                        "host" -> if (repo.keepHost(conflict)) {
+                            "The PC version is now on this phone. Your edit was discarded."
+                        } else {
+                            error("Could not download the PC version. Stay on the same Wi-Fi and try again.")
+                        }
+
+                        else -> if (repo.keepBoth(conflict)) {
+                            "Your edit is saved as a separate file on your PC. The PC version stays as the document."
+                        } else {
+                            error("Could not keep both versions. Stay on the same Wi-Fi and try again.")
+                        }
+                    }
+                }
+            }
+            busyId = null
+            reload()
+            controller.afterConflictChange()
+            result.onSuccess {
+                controller.setNotice("Decision saved", it, Tone.SUCCESS)
+            }.onFailure {
+                controller.setNotice("Still unresolved", it.message ?: "Try again", Tone.DANGER)
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(
+            title = "Conflicts",
+            subtitle = if (conflicts.isEmpty()) {
+                "Nothing needs a decision"
+            } else {
+                "${conflicts.size} document${if (conflicts.size == 1) "" else "s"} changed in two places"
+            },
+            trailing = { QuietButton("Refresh") { scope.launch { reload() } } },
+        )
+
+        if (loading) {
+            SkeletonRows(rows = 3)
+            return@Column
+        }
+
+        if (conflicts.isEmpty()) {
+            EmptyState(
+                icon = DocIconKind.Check,
+                title = "Nothing to review",
+                body = "If the same document changes on your phone and your PC, both versions are kept and this is where you choose between them.",
+                actionLabel = "Back to browsing",
+                onAction = { controller.selectTab(Tab.BROWSE) },
+            )
+            return@Column
+        }
+
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(conflicts, key = { it.id }) { conflict ->
+                ConflictCard(
+                    conflict = conflict,
+                    busy = busyId == conflict.id,
+                    expanded = expanded == conflict.id,
+                    onTogglePreview = {
+                        expanded = if (expanded == conflict.id) null else conflict.id
+                    },
+                    onResolve = { action ->
+                        if (action == "both") {
+                            resolve(conflict, action)
+                        } else {
+                            confirmAction = conflict to action
+                        }
+                    },
+                )
+            }
+            item(key = "footer") {
+                Text(
+                    "DocWorkspace never merges documents for you. Both versions stay intact until you decide.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                )
+            }
+        }
+    }
+
+    val choosing = confirmAction
+    if (choosing != null) {
+        val conflict = choosing.first
+        val useMine = choosing.second == "mine"
+        ConfirmDialog(
+            title = if (useMine) "Use this phone's version?" else "Use the PC version?",
+            body = if (useMine) {
+                "Your version becomes the document on the PC, replacing its current copy. " +
+                    "The older PC revision remains in the PC's version history."
+            } else {
+                "Your edit on this phone is discarded. The PC version becomes the copy on this phone."
+            },
+            confirmLabel = if (useMine) "Use my version" else "Discard my edit",
+            destructive = true,
+            onConfirm = { resolve(conflict, choosing.second) },
+            onDismiss = { confirmAction = null },
+        )
+    }
+}
+
+@Composable
+private fun ConflictCard(
+    conflict: ConflictEntity,
+    busy: Boolean,
+    expanded: Boolean,
+    onTogglePreview: () -> Unit,
+    onResolve: (String) -> Unit,
+) {
+    CardSurface(padding = 16) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DocColors.WarningSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DocIcon(DocIconKind.Alert, DocColors.Warning, size = 17.dp)
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        conflict.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DocColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "Changed on your phone and on your PC",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Your edit was based on revision ${conflict.localBaseRev}. The PC is at revision ${conflict.hostRev}, " +
+                    "so its copy changed after you started. Both versions were kept.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Muted,
+            )
+
+            Spacer(Modifier.height(12.dp))
+            VersionPanel(
+                label = "On this phone",
+                detail = "Your edit · revision ${conflict.localBaseRev}",
+                tone = DocColors.AccentSoft,
+                dot = DocColors.Accent,
+                preview = if (expanded) conflict.localContent.take(1200) else null,
+                onToggle = onTogglePreview,
+                expanded = expanded,
+            )
+            Spacer(Modifier.height(8.dp))
+            VersionPanel(
+                label = "On the PC",
+                detail = "Newer copy · revision ${conflict.hostRev}",
+                tone = DocColors.Subtle,
+                dot = DocColors.Muted,
+                preview = null,
+                onToggle = null,
+                expanded = false,
+            )
+
+            Spacer(Modifier.height(14.dp))
+            if (busy) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        color = DocColors.Muted,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text("Applying your choice…", style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
+                }
+            } else {
+                ChoiceRow(
+                    title = "Use my version",
+                    detail = "Replaces the PC copy with what you wrote here.",
+                    primary = true,
+                    onClick = { onResolve("mine") },
+                )
+                Spacer(Modifier.height(7.dp))
+                ChoiceRow(
+                    title = "Use the PC version",
+                    detail = "Your edit is discarded and the PC copy comes to this phone.",
+                    primary = false,
+                    onClick = { onResolve("host") },
+                )
+                Spacer(Modifier.height(7.dp))
+                ChoiceRow(
+                    title = "Keep both",
+                    detail = "Your edit is saved as a separate file on your PC.",
+                    primary = false,
+                    onClick = { onResolve("both") },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionPanel(
+    label: String,
+    detail: String,
+    tone: androidx.compose.ui.graphics.Color,
+    dot: androidx.compose.ui.graphics.Color,
+    preview: String?,
+    onToggle: (() -> Unit)?,
+    expanded: Boolean,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(tone)
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(dot)
+            Spacer(Modifier.width(7.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = DocColors.Foreground)
+            Spacer(Modifier.weight(1f))
+            if (onToggle != null) {
+                Text(
+                    if (expanded) "Hide" else "Preview",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .pressable(label = if (expanded) "Hide preview" else "Preview your version", onClick = onToggle)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
+        if (preview != null) {
+            Spacer(Modifier.height(9.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(DocColors.Elevated)
+                    .padding(10.dp),
+            ) {
+                Text(
+                    if (preview.isBlank()) "(empty)" else preview,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = DocColors.Foreground,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceRow(
+    title: String,
+    detail: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (primary) DocColors.Ink else DocColors.Subtle)
+            .pressable(label = title, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (primary) DocColors.OnInk else DocColors.Foreground,
+            )
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (primary) DocColors.OnInk.copy(alpha = 0.75f) else DocColors.Muted,
+            )
+        }
+    }
+}

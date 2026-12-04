@@ -1,0 +1,1461 @@
+/* ============================================================
+   DocWorkspace — design system layer (Phase 6)
+   Loaded after index.css: the single place where the scale is
+   defined and where new component contracts live. Values here
+   are the canonical tokens documented in
+   docs/design/DESIGN_SYSTEM.md. The Android palette and scale
+   in ui/Theme.kt mirror these numbers.
+   ============================================================ */
+
+:root {
+  /* ---- spacing: 2px base, 4px rhythm ---- */
+  --space-0: 0;
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 14px;
+  --space-8: 16px;
+  --space-10: 20px;
+  --space-12: 24px;
+  --space-14: 28px;
+  --space-16: 32px;
+  --space-20: 40px;
+  --space-24: 48px;
+  --space-28: 56px;
+
+  /* ---- type scale ---- */
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, Inter,
+    system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+  --text-2xs: 11px;
+  --text-xs: 11.5px;
+  --text-sm: 12px;
+  --text-sm-plus: 12.5px;
+  --text-base: 13px;
+  --text-base-plus: 13.5px;
+  --text-md: 14px;
+  --text-lg: 15px;
+  --text-xl: 17px;
+  --text-2xl: 20px;
+  --text-3xl: 26px;
+  --text-4xl: 32px;
+  --leading-tight: 1.15;
+  --leading-snug: 1.35;
+  --leading-normal: 1.55;
+  --leading-relaxed: 1.65;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --tracking-tight: -0.015em;
+  --tracking-tighter: -0.028em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.07em;
+
+  /* ---- icon and control sizes ---- */
+  --icon-xs: 12px;
+  --icon-sm: 14px;
+  --icon-md: 16px;
+  --icon-lg: 18px;
+  --icon-xl: 20px;
+  --icon-2xl: 22px;
+  --control-sm: 30px;
+  --control-md: 36px;
+  --control-lg: 42px;
+  --row-min: 40px;
+
+  /* ---- radii and hairline ---- */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+  --hairline: 1px;
+
+  /* ---- elevation ---- */
+  --elevation-0: none;
+  --elevation-1: 0 1px 2px rgba(14, 22, 38, 0.06);
+  --elevation-2: 0 8px 24px rgba(14, 22, 38, 0.08);
+  --elevation-3: 0 24px 64px rgba(8, 12, 20, 0.28);
+  --elevation-inset: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+  /* ---- motion ---- */
+  --motion-fast: 110ms;
+  --motion-base: 170ms;
+  --motion-slow: 260ms;
+  --motion-slower: 300ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  /* ---- layering and focus ---- */
+  --z-sticky: 2;
+  --z-menu: 65;
+  --z-overlay: 70;
+  --z-toast: 80;
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --focus-color: var(--accent);
+
+  /* ---- legacy aliases kept for the existing sheet ---- */
+  --dur: var(--motion-base);
+  --dur-fast: var(--motion-fast);
+  --dur-slow: var(--motion-slower);
+  --ease: var(--motion-ease);
+  --ease-in: var(--motion-ease-in);
+  --r-sm: var(--radius-sm);
+  --r: var(--radius-md);
+  --r-lg: var(--radius-lg);
+  --r-xl: var(--radius-xl);
+  --shadow-1: var(--elevation-1);
+  --shadow-2: var(--elevation-2);
+}
+
+/* Tertiary text carries file metadata at 11–12.5px, so it must clear 4.5:1
+   on the canvas and on a raised surface, not merely look quiet. */
+:root {
+  --text-3: #66707e;
+  /* Labels on solid semantic fills. Dark mode flips these: the fill is light,
+     so a white label would fail contrast. */
+  --on-danger: #ffffff;
+  --on-warning: #ffffff;
+  --on-success: #ffffff;
+}
+
+:root[data-theme='dark'] {
+  --text-3: #8e9aad;
+  --on-danger: #21100e;
+  --on-warning: #241605;
+  --on-success: #06130e;
+  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --elevation-2: 0 12px 36px rgba(0, 0, 0, 0.42);
+  --elevation-3: 0 28px 72px rgba(0, 0, 0, 0.58);
+  --elevation-inset: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --focus-color: var(--accent);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --text-3: #4d5668;
+    --line: #b3bdcc;
+    --line-2: #949fb1;
+  }
+
+  :root[data-theme='dark'] {
+    --text-3: #c3cfdf;
+    --line: #42516d;
+    --line-2: #5b6e93;
+  }
+}
+
+/* ============================================================
+   Typography and rhythm
+   ============================================================ */
+
+body {
+  font-family: var(--font-ui);
+  font-size: var(--text-base-plus);
+  line-height: var(--leading-normal);
+}
+
+h1,
+h2 {
+  font-family: var(--font-display);
+}
+
+h1 {
+  font-size: clamp(23px, 0.9vw + 16px, var(--text-3xl));
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-tighter);
+  font-weight: var(--weight-semibold);
+}
+
+h2 {
+  font-size: var(--text-lg);
+  line-height: var(--leading-snug);
+  letter-spacing: var(--tracking-tight);
+  font-weight: var(--weight-semibold);
+}
+
+h3 {
+  font-size: var(--text-md);
+  line-height: var(--leading-snug);
+  font-weight: var(--weight-semibold);
+}
+
+.subtitle {
+  margin-top: var(--space-2);
+  font-size: var(--text-base-plus);
+  line-height: var(--leading-relaxed);
+  color: var(--text-2);
+  max-width: 68ch;
+}
+
+.eyebrow {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wide);
+  color: var(--text-3);
+}
+
+.small {
+  font-size: var(--text-sm-plus);
+  line-height: 1.5;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: -0.1px;
+}
+
+.page {
+  padding: var(--space-7) clamp(14px, 2.4vw, var(--space-16)) var(--space-14);
+}
+
+.page.onboard {
+  padding-top: var(--space-8);
+}
+
+/* 32px is the ceiling: this is a workspace, not a landing page. */
+.hero-title {
+  font-size: clamp(26px, 1.3vw + 15px, var(--text-4xl));
+  line-height: 1.1;
+  letter-spacing: var(--tracking-tighter);
+  max-width: 24ch;
+}
+
+.setup-hero h1 {
+  font-size: clamp(24px, 1vw + 15px, 28px);
+  letter-spacing: var(--tracking-tighter);
+}
+
+.hero-lede,
+.subtitle {
+  text-wrap: pretty;
+}
+
+/* Metadata stays small but legible; 12.5px is the floor in a file table. */
+.cell,
+.item-sub,
+.file-meta,
+.tl-meta,
+.badge,
+.detail-row,
+.kv {
+  font-size: var(--text-sm-plus);
+}
+
+.cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.badge {
+  height: 20px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.01em;
+}
+
+.doc-head {
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-wide);
+}
+
+/* Paragraphs in cards and empty states get a readable measure, never one
+   long line across a 1400px window. */
+.card-pad p,
+.dialog p,
+.empty p {
+  max-width: 72ch;
+}
+
+/* A banner is a row, not an article: keep its sentence on one line beside the
+   action at normal window widths instead of wrapping early. */
+.banner p {
+  max-width: 92ch;
+}
+
+/* ============================================================
+   Focus
+   ============================================================ */
+
+/* The ring follows the element's own radius, so a pill stays a pill and a
+   16px card keeps its corners while focused. This rule used to set
+   `border-radius`, which snapped every focused control to 6px — a visible
+   shape change caused purely by keyboard focus. */
+:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: var(--focus-offset);
+}
+
+/* Inside clipped rows the ring sits inside the bounds instead of being cut. */
+.doc-row:focus-visible,
+.file-row:focus-visible,
+.list-item:focus-visible,
+.root-item:focus-visible,
+.doc-card:focus-visible,
+.approved-row:focus-visible {
+  outline-offset: -2px;
+  border-radius: 0;
+}
+
+.field:focus,
+.field:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 4px var(--accent-soft);
+}
+
+/* The document title is a working heading, not a cover title. */
+.doc-title {
+  font-size: clamp(21px, 0.7vw + 15px, 24px);
+  line-height: 1.2;
+}
+
+.editor {
+  line-height: 1.75;
+}
+
+/* Device facts: a quiet label and a readable value, not one grey sentence. */
+.device-fact-label {
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-right: var(--space-2);
+}
+
+.device-facts {
+  gap: var(--space-2) var(--space-5);
+}
+
+/* ============================================================
+   Controls
+   ============================================================ */
+
+.btn {
+  height: var(--control-md);
+  min-height: var(--control-md);
+  padding: 0 var(--space-5);
+  gap: var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+}
+
+.btn-sm {
+  height: var(--control-sm);
+  min-height: var(--control-sm);
+  padding: 0 var(--space-4);
+  font-size: var(--text-sm-plus);
+}
+
+.btn-lg {
+  height: var(--control-lg);
+  min-height: var(--control-lg);
+  padding: 0 var(--space-6);
+  font-size: var(--text-base-plus);
+  border-radius: var(--radius-md);
+}
+
+.btn-icon {
+  width: var(--control-md);
+  padding: 0;
+}
+
+.btn-icon.btn-sm {
+  width: var(--control-sm);
+}
+
+.field {
+  height: var(--control-md);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-base);
+}
+
+.field::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+/* Desktop icon action: 36px hit area, 16px glyph, one hover layer. */
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-md);
+  height: var(--control-md);
+  flex: none;
+  padding: 0;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-base) var(--motion-ease),
+    color var(--motion-base) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+
+.icon-btn.sm {
+  width: var(--control-sm);
+  height: var(--control-sm);
+}
+
+@media (hover: hover) {
+  .icon-btn:hover:not(:disabled) {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.icon-btn[aria-pressed='true'] {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+}
+
+.icon-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* ---- tabs ---- */
+
+.tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.tabs [role='tab'] {
+  height: 26px;
+  padding: 0 var(--space-5);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--text-sm-plus);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-base) var(--motion-ease),
+    color var(--motion-base) var(--motion-ease),
+    box-shadow var(--motion-base) var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .tabs [role='tab']:hover {
+    color: var(--text);
+  }
+}
+
+.tabs [role='tab'][aria-selected='true'] {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow:
+    var(--elevation-1),
+    inset 0 0 0 var(--hairline) color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.tabs [role='tab']:focus-visible {
+  outline-offset: -1px;
+}
+
+/* ---- toolbar ---- */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: var(--hairline) solid var(--line);
+  background: var(--surface);
+}
+
+.toolbar .spacer {
+  flex: 1;
+}
+
+.toolbar .divider-v {
+  width: var(--hairline);
+  height: 20px;
+  background: var(--line);
+  margin: 0 var(--space-1);
+}
+
+/* ---- search ---- */
+
+.search-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.search-field > svg {
+  position: absolute;
+  left: var(--space-4);
+  color: var(--text-3);
+  pointer-events: none;
+  transition: color var(--motion-base) var(--motion-ease);
+}
+
+.search-field:focus-within > svg {
+  color: var(--accent);
+}
+
+.search-field .field {
+  width: 208px;
+  max-width: 100%;
+  padding-left: 33px;
+  padding-right: 50px;
+}
+
+.search-field .kbd {
+  position: absolute;
+  right: var(--space-3);
+  pointer-events: none;
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid var(--line);
+  border-bottom-color: var(--line-2);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+/* ---- status ---- */
+
+.status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.status-indicator .dot {
+  width: 8px;
+  height: 8px;
+}
+
+.sync-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-base) var(--motion-ease),
+    background-color var(--motion-base) var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .sync-status:hover {
+    border-color: var(--line-2);
+    background: var(--surface-2);
+  }
+}
+
+.sync-status .sync-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sync-status .sync-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
+}
+
+.sync-status .sync-meta {
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The setup progress keeps its compact rail; only the inner track changes. */
+.home-progress {
+  height: auto;
+  background: none;
+  overflow: visible;
+}
+
+/* ---- progress ---- */
+
+.progress {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+  transition: width var(--motion-slow) var(--motion-ease);
+}
+
+.progress.is-indeterminate > span {
+  width: 34%;
+  animation: progress-slide 1.1s var(--motion-ease-standard) infinite;
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(310%);
+  }
+}
+
+/* ============================================================
+   Document cards
+   ============================================================ */
+
+.doc-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.doc-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-base) var(--motion-ease),
+    box-shadow var(--motion-base) var(--motion-ease),
+    transform var(--motion-base) var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .doc-card:hover {
+    border-color: var(--line-2);
+    box-shadow: var(--elevation-1);
+    transform: translateY(-1px);
+  }
+}
+
+.doc-card:active {
+  transform: translateY(0);
+}
+
+.doc-card-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.doc-card-name {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-card-path {
+  font-size: var(--text-sm);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-card-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+.doc-card-foot .spacer {
+  flex: 1;
+}
+
+/* ============================================================
+   Error state
+   ============================================================ */
+
+.error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-6);
+  border: var(--hairline) solid color-mix(in srgb, var(--danger) 26%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.error-state h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--danger);
+}
+
+.error-state p {
+  color: color-mix(in srgb, var(--danger) 82%, var(--text));
+  font-size: var(--text-base);
+  max-width: 68ch;
+}
+
+.error-state .row {
+  margin-top: var(--space-2);
+}
+
+/* ---- skeleton text ---- */
+
+.skeleton-text {
+  height: 10px;
+  border-radius: var(--radius-xs);
+}
+
+/* ============================================================
+   Bottom-sheet behaviour
+   A dialog stays a centred window on desktop; in a narrow window it
+   becomes a sheet anchored to the bottom edge with a drag handle.
+   ============================================================ */
+
+@media (max-width: 640px) {
+  .dialog-backdrop {
+    z-index: var(--z-overlay);
+    align-items: end;
+    padding: 0;
+  }
+
+  .dialog,
+  .dialog-form {
+    width: 100%;
+    max-width: none;
+    max-height: 88vh;
+    overflow-y: auto;
+    padding: var(--space-8) var(--space-8)
+      calc(var(--space-10) + env(safe-area-inset-bottom, 0px));
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    border-bottom: 0;
+    animation: sheet-up var(--motion-slow) var(--motion-ease) both;
+  }
+
+  .dialog::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: calc(var(--space-1) * -1) auto var(--space-4);
+    border-radius: var(--radius-pill);
+    background: var(--line-2);
+  }
+
+  .dialog-actions {
+    position: sticky;
+    bottom: 0;
+    padding-top: var(--space-3);
+    background: var(--surface);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ============================================================
+   Toast hierarchy
+   ============================================================ */
+
+.toast {
+  z-index: var(--z-toast);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  gap: var(--space-3);
+  font-size: var(--text-base);
+}
+
+.toast-action {
+  /* 28px was under the comfortable-click floor, on a control that sits at the
+     bottom edge of the screen. */
+  min-height: var(--control-sm);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-xs);
+}
+
+.toast-action:focus-visible {
+  outline-color: currentColor;
+  outline-offset: 0;
+}
+
+/* While a held toast is paused the action is the only live control: it keeps
+   the pointer cursor instead of looking like expired chrome. */
+.toast:hover .toast-action {
+  opacity: 1;
+}
+
+/* Numbered instructions in pairing are steps, not completed checks. */
+.tick.tick-step {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* At narrow widths the selection bar becomes two rows: the count names the
+   selection, the actions keep a full row instead of being clipped. */
+@media (max-width: 760px) {
+  /* Six filters cannot fit a phone-width card; wrap instead of clipping the
+     last option. Native Windows stops at 720px, where the row still fits. */
+  .segmented {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .selection-bar {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+
+  .selection-bar .spacer {
+    display: none;
+  }
+
+  .selection-bar strong {
+    flex: 1 1 100%;
+  }
+
+  .selection-bar .btn {
+    flex: 0 0 auto;
+  }
+}
+
+/* ============================================================
+   Motion: the full catalogue is in MOTION_SPECIFICATION.md.
+   Only transform/opacity animate; nothing gates a primary action.
+   ============================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .progress.is-indeterminate > span {
+    width: 42%;
+    animation: none;
+    transform: none;
+  }
+
+  .doc-row,
+  .toast,
+  .dialog,
+  .page,
+  .banner,
+  .reveal,
+  .meter.is-stacked span,
+  .qr-frame svg {
+    animation: none !important;
+  }
+}
+
+/* ============================================================
+   Contrast and forced colours
+   ============================================================ */
+
+@media (forced-colors: active) {
+  .icon-btn,
+  .sync-status,
+  .doc-card,
+  .tabs,
+  .error-state {
+    border: 1px solid ButtonBorder;
+  }
+
+  .doc-card:focus-visible,
+  .icon-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .progress > span {
+    background: Highlight;
+  }
+}
+
+/* ============================================================
+   Interaction quality
+   Refinements only: every rule below overrides a value already
+   defined in this cascade. Nothing here delays an action, and
+   nothing here is the only signal that something happened.
+   ============================================================ */
+
+:root {
+  /* One curve for every job was the reason hover felt heavier than it should:
+     an expo-out belongs to something *arriving*, not to a 36px button changing
+     its background. Four curves, four jobs. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* A hair of overshoot on release only. Never on an entrance: an interface
+     that bounces at you is a toy. */
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
+
+  /* Press is the fastest thing on screen. It must land before the finger
+     leaves, so it is shorter than a hover tint, not equal to it. */
+  --motion-press: 70ms;
+  --press-scale: 0.975;
+}
+
+/* Touch and pen need bigger targets than a mouse. A Surface or a Windows
+   tablet gets 44px controls and 48px rows without a separate build. */
+@media (pointer: coarse) {
+  :root {
+    --control-sm: 36px;
+    --control-md: 44px;
+    --control-lg: 48px;
+    --row-min: 48px;
+    --press-scale: 0.97;
+  }
+}
+
+/* ---- hover and focus: fast, neutral, no travel ---- */
+
+.btn,
+.icon-btn,
+.doc-card,
+.list-item,
+.file-row,
+.host-card,
+.sync-status,
+.segmented button,
+.tabs [role='tab'],
+.field {
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--ease-standard);
+}
+
+/* ---- press: the surface answers the pointer ---- */
+
+.btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.segmented button:active:not(:disabled),
+.tabs [role='tab']:active,
+.host-card:active,
+.sync-status:active,
+.list-item:active,
+.file-row:active,
+.doc-card:active {
+  transform: scale(var(--press-scale));
+  transition-duration: var(--motion-press);
+  transition-timing-function: var(--ease-spring);
+}
+
+/* Nested press: an icon inside a button must not scale twice. */
+.btn:active:not(:disabled) svg,
+.icon-btn:active:not(:disabled) svg {
+  transform: none;
+}
+
+/* A primary button is already dark; pressing it should deepen, not travel. */
+.btn-primary:active:not(:disabled) {
+  box-shadow:
+    inset 0 2px 4px rgba(4, 10, 22, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Rows keep their downward travel: they are spatial, not buttons. */
+.rail-item:active {
+  transform: translateY(1px) scale(0.995);
+}
+
+/* ---- focus: visible on every surface, including filled buttons ---- */
+
+.btn:focus-visible,
+.btn-primary:focus-visible,
+.btn-danger:focus-visible,
+.icon-btn:focus-visible,
+.tabs [role='tab']:focus-visible {
+  outline-offset: 3px;
+}
+
+/* Against a dark fill the accent ring needs one pixel of separation to read
+   as a ring rather than as a glow. */
+.btn-primary:focus-visible,
+.icon-btn[aria-pressed='true']:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    var(--elevation-1);
+}
+
+/* ---- pointer hygiene ---- */
+
+.btn,
+.icon-btn,
+.tabs [role='tab'],
+.segmented button,
+.list-item,
+.file-row,
+.doc-card,
+.rail-item,
+.host-card,
+.sync-status,
+.chip,
+.tag {
+  /* Kills the double-tap-zoom delay on touch laptops. */
+  touch-action: manipulation;
+}
+
+.btn:disabled,
+.icon-btn:disabled,
+.tabs [role='tab']:disabled {
+  /* A disabled control still looks disabled under the pointer, but it must
+     not invite a click either. */
+  pointer-events: none;
+}
+
+/* ---- scroll ---- */
+
+/* Reserving the gutter stops the whole page shifting 15px sideways when a
+   list grows past the fold — the most common "the app jumped" report. */
+main {
+  scrollbar-gutter: stable;
+  scroll-padding-block: var(--space-2);
+  overscroll-behavior-y: contain;
+}
+
+/* Inner scrollers never hand their momentum to the page behind them. */
+.editor,
+.dialog,
+.dialog-form,
+.menu,
+.reveal-scroll {
+  overscroll-behavior: contain;
+}
+
+/* ---- typography rendering ---- */
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+/* Balanced headings, pretty paragraphs: no orphan word on a title line. */
+h1,
+h2,
+.hero-title,
+.doc-title {
+  text-wrap: balance;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--text);
+}
+
+.field,
+.editor,
+input,
+textarea {
+  caret-color: var(--accent);
+}
+
+.badge,
+.count,
+.cell,
+.kbd,
+.tl-meta {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   Reduced motion
+   Transitions are neutralised, animations are listed by name so the
+   toast lifetime (which is an animation *and* a timer) keeps working.
+   ============================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 1ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+
+  .btn:active:not(:disabled),
+  .icon-btn:active:not(:disabled),
+  .segmented button:active:not(:disabled),
+  .tabs [role='tab']:active,
+  .host-card:active,
+  .sync-status:active,
+  .list-item:active,
+  .file-row:active,
+  .doc-card:active,
+  .rail-item:active {
+    transform: none;
+  }
+
+  .doc-card:hover {
+    transform: none;
+  }
+}
+
+/* ============================================================
+   Reduced transparency
+   The blur is a material, not a decoration: when the system asks for
+   less of it, the surface becomes solid and stays legible.
+   ============================================================ */
+
+@media (prefers-reduced-transparency: reduce) {
+  .dialog-backdrop,
+  .dialog,
+  .dialog-form,
+  .toast,
+  .menu {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .dialog-backdrop {
+    background: color-mix(in srgb, var(--bg) 78%, transparent);
+  }
+}
+
+/* ---- compact rail (≤1180px) ----
+   The rail drops to 76px and hides its labels, but the status control was
+   still trying to render a sentence and an address into that column: the text
+   stacked one word per line. The dot is the message; the sentence stays in the
+   button's accessible name and tooltip. */
+
+@media (max-width: 1180px) {
+  .rail-foot .sync-status {
+    justify-content: center;
+    gap: 0;
+    padding: 8px 0;
+  }
+
+  .rail-foot .sync-copy,
+  .rail-foot .sync-status > svg {
+    display: none;
+  }
+}
+
+/* ---- numeric readouts ----
+   A live line/word count changes while you type. Proportional digits make the
+   readout wobble sideways on every 9→10; tabular digits hold their column. */
+
+.editor-stats {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   Refinement layer
+   ------------------------------------------------------------
+   Loaded last, so these are the winning values. The scale above is
+   untouched: only the surfaces it is painted with are calmer and
+   the controls it shapes are softer. Nothing here adds a control,
+   a colour role, or a motion the rest of the app does not use.
+   ============================================================ */
+
+:root {
+  --canvas: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f1f3f7;
+  --surface-3: #eaeef4;
+  --rail: #fbfbfc;
+  --rail-active: #eef1f8;
+  --text-3: #69727f;
+  --line: #e7eaf0;
+  --line-2: #d5dae3;
+  --accent: #1e44a8;
+  --accent-soft: #ecf0fb;
+  --shadow-1: 0 1px 2px rgba(11, 18, 32, 0.05);
+  --shadow-2: 0 16px 40px -14px rgba(11, 18, 32, 0.2), 0 2px 6px rgba(11, 18, 32, 0.05);
+  --panel-shadow: 0 20px 52px -18px rgba(11, 18, 32, 0.26), 0 2px 8px rgba(11, 18, 32, 0.06);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0));
+}
+
+:root[data-theme='dark'] {
+  --canvas: #0a0d14;
+  --surface: #141823;
+  --surface-2: #1b202c;
+  --surface-3: #090c12;
+  --rail: #0d1118;
+  --rail-active: #1c2540;
+  --text-3: #97a2b4;
+  --line: #242a37;
+  --line-2: #343c4d;
+  --accent: #9fb8ff;
+  --accent-soft: #1c2540;
+  --shadow-2: 0 18px 44px -14px rgba(0, 0, 0, 0.62), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --panel-shadow: 0 26px 64px -20px rgba(0, 0, 0, 0.74), 0 2px 10px rgba(0, 0, 0, 0.4);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0));
+}
+
+/* Two off-canvas tints instead of a flat grey field. Both are far below text
+   contrast, so they read as light on the room, not as colour. */
+body {
+  background-color: var(--canvas);
+  background-image:
+    radial-gradient(
+      900px 520px at 92% -8%,
+      color-mix(in srgb, var(--accent) 9%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      760px 420px at 4% 34%,
+      color-mix(in srgb, var(--amber) 6%, transparent),
+      transparent 72%
+    );
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+/* ---- type: hold big headings together, keep body copy readable ---- */
+
+h1,
+.hero-title,
+.doc-title {
+  letter-spacing: -0.03em;
+}
+
+h1 {
+  font-weight: 640;
+}
+
+.subtitle,
+.hero-lede {
+  text-wrap: pretty;
+  color: var(--text-2);
+}
+
+.eyebrow {
+  letter-spacing: 0.09em;
+}
+
+/* ---- surfaces: space groups, hairlines separate, shadow only floats ---- */
+
+.card {
+  border-radius: var(--radius-xl);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(11, 18, 32, 0.04);
+}
+
+:root[data-theme='dark'] .card {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.card.is-link:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-2);
+}
+
+.doc-card {
+  border-radius: var(--radius-lg);
+}
+
+.doc-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-2);
+}
+
+/* ---- controls: one radius family, a real press, a sheen on the primary ---- */
+
+.btn {
+  border-radius: 10px;
+  font-weight: 560;
+  letter-spacing: -0.005em;
+}
+
+.btn-lg {
+  border-radius: 12px;
+}
+
+.btn-primary {
+  background-image: var(--sheen);
+  box-shadow:
+    0 6px 16px -8px color-mix(in srgb, var(--ink) 65%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-image: var(--sheen);
+  box-shadow:
+    0 10px 22px -8px color-mix(in srgb, var(--ink) 70%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.field {
+  border-radius: 10px;
+  background: var(--surface-2);
+  border-color: transparent;
+  transition: background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease);
+}
+
+.field:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
+}
+
+.field:focus,
+.field:focus-visible {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.chip,
+.tag {
+  border-radius: var(--radius-pill);
+}
+
+/* ---- rail: the active item is a tinted pill with a hairline marker ---- */
+
+.rail-item {
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+
+.rail-item[aria-current='page'] {
+  background: var(--rail-active);
+  color: var(--text);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent),
+    inset 2px 0 0 var(--accent);
+}
+
+.rail-item[aria-current='page'] svg {
+  color: var(--accent);
+}
+
+/* ---- floating layers ---- */
+
+.dialog,
+.menu,
+.toast {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--panel-shadow);
+}
+
+/* ---- progress reads as one continuous fill ---- */
+
+.progress > span {
+  background: linear-gradient(90deg, var(--ink), color-mix(in srgb, var(--ink) 62%, var(--accent)));
+}
+
+/* ---- scrollbars: thin, quiet, and only visible when needed ---- */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-3) 42%, transparent) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-3) 38%, transparent);
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-3) 62%, transparent);
+  background-clip: content-box;
+}
+
+/* ---- motion safety net ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.001ms !important;
+  }
+}

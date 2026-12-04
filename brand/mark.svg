@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="field" x1="0.08" y1="0" x2="0.62" y2="1">
+      <stop offset="0" stop-color="#0A1124"/>
+      <stop offset="0.54" stop-color="#152340"/>
+      <stop offset="1" stop-color="#20345C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.12" cy="0.02" r="0.86">
+      <stop offset="0" stop-color="#8FB2FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#8FB2FF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#8FB2FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="warm" cx="0.88" cy="0.86" r="0.5">
+      <stop offset="0" stop-color="#F0962E" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#F0962E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="paper" x1="0.08" y1="0" x2="0.92" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.6" stop-color="#F6F9FF"/>
+      <stop offset="1" stop-color="#E3ECFC"/>
+    </linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#E9F1FF"/>
+      <stop offset="0.55" stop-color="#CFDDF4"/>
+      <stop offset="1" stop-color="#AEC4E7"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="0.72" y2="1">
+      <stop offset="0" stop-color="#FFD9A0"/>
+      <stop offset="0.56" stop-color="#FFB65A"/>
+      <stop offset="1" stop-color="#F0962E"/>
+    </linearGradient>
+
+    <filter id="lift" x="-32%" y="-32%" width="164%" height="164%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#03060F" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+  <g transform="translate(0.00 0.00) scale(1.0)">
+    <g transform="rotate(-8 512 512)">
+      <path d="M250.5 122.7 H616.0 L781.5 288.2 V785.3 A80.0 80.0 0 0 1 701.5 865.3 H250.5 A80.0 80.0 0 0 1 170.5 785.3 V202.7 A80.0 80.0 0 0 1 250.5 122.7 Z" fill="url(#back)"/>
+    </g>
+    <g filter="url(#lift)">
+      <path d="M283.0 143.0 H669.0 L847.0 321.0 V847.0 A86.0 86.0 0 0 1 761.0 933.0 H283.0 A86.0 86.0 0 0 1 197.0 847.0 V229.0 A86.0 86.0 0 0 1 283.0 143.0 Z" fill="url(#paper)"/>
+    </g>
+    <path d="M283.0 143.0 H669.0 L847.0 321.0 V847.0 A86.0 86.0 0 0 1 761.0 933.0 H283.0 A86.0 86.0 0 0 1 197.0 847.0 V229.0 A86.0 86.0 0 0 1 283.0 143.0 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2.5"/>
+    <!-- The flap, separated from the page by one crisp crease. -->
+    <path d="M669.0 143.0 L847.0 321.0 H669.0 Z" fill="url(#fold)"/>
+    <path d="M669.0 143.0 L847.0 321.0" stroke="#B96A0C" stroke-opacity="0.5" stroke-width="4.5"
+          stroke-linecap="round"/>
+    <path d="M691.0 165.0 L823.0 301.0"
+          stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="3" stroke-linecap="round"/>
+  </g></svg>

@@ -1,0 +1,24 @@
+{
+  "root_id": "root-notes",
+  "dir": "projects",
+  "entries": [
+    {
+      "file_id": "file-readme",
+      "name": "readme.md",
+      "rel_path": "projects/readme.md",
+      "kind": "file",
+      "size": 128,
+      "rev": 3,
+      "content_hash": "0f1e2d",
+      "editable": true
+    },
+    {
+      "name": "drafts",
+      "rel_path": "projects/drafts",
+      "kind": "folder",
+      "size": 0,
+      "rev": 0,
+      "editable": false
+    }
+  ]
+}
