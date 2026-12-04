@@ -1,258 +1,254 @@
 # DocWorkspace — Design System
 
-Status: **implemented** on Windows and Android. This document is the canonical
-definition; the executable values live in:
+**Version:** 1.0 · 4 December 2026
+**Sources of truth:** `apps/windows/src/index.css` (base palette), `apps/windows/src/design-system.css` (scale and component contracts, loaded last), `apps/android/app/src/main/java/com/docworkspace/app/ui/Theme.kt` (Compose mirror).
 
-- Windows: `apps/windows/src/design-system.css` (tokens + component layer,
-  loaded after the legacy sheet), `apps/windows/src/index.css` (screen rules).
-- Android: `apps/android/app/src/main/java/com/docworkspace/app/ui/Theme.kt`
-  (`DocPalette`, `DocSpacing`, `DocRadii`, `DocSizes`, `DocMotion`) and
-  `Components.kt` (shared controls).
+This document describes what is implemented, in the values the code actually uses. Anything not implemented is marked **specified**. Where the two platforms deliberately differ, the difference is stated rather than hidden.
 
-Both platforms use the same palette, type scale, spacing rhythm, radii, icon
-weight and motion intent. Platform expression differs only where the input
-model differs: a pointer and keyboard on Windows, touch and system insets on
-Android.
+---
 
-## 1. Principles
+## 1. Why there are two layers
 
-1. **Documents are the subject.** Chrome recedes: hairlines, one warm accent,
-   no gradients, no glass, no decorative illustration.
-2. **Calm is a density, not emptiness.** A screen earns its whitespace from
-   grouping, not from stretching a few elements across the window.
-3. **One reason per layer.** Canvas → card → control → transient overlay. A
-   raised control is never the same surface as the page.
-4. **State is real.** Every badge, count, revision, timestamp and progress
-   value comes from the host or the local database. There are no placeholder
-   metrics in the product.
-5. **Quiet by default, precise on contact.** Accent appears on focus, selection
-   and primary action; semantic colour appears only when it carries meaning.
-6. **Native manners.** Windows keeps pointer, keyboard and window conventions.
-   Android keeps touch targets, system bars, back behaviour and reduced motion.
-7. **Text before decoration.** If a sentence can replace an icon or a colour,
-   the sentence wins.
+`index.css` grew screen by screen: 3,918 lines with several later blocks overriding earlier ones. Rewriting it in place would have broken screens that were not part of this pass. Instead:
+
+- `index.css` keeps the base palette and every existing component rule.
+- `design-system.css` is loaded **after** it and holds the canonical scale (`--space-*`, `--text-*`, `--radius-*`, `--elevation-*`, `--motion-*`) plus new component contracts.
+- New work uses the `--space-*` / `--text-*` scale only. Nothing new uses a raw pixel number for spacing.
+
+**Consequence, stated plainly:** two layers is a migration state, not an ideal. The remaining work is folding `index.css`'s duplicated overrides into the canonical layer, screen by screen (§8).
+
+---
 
 ## 2. Colour
 
-Light and dark are tuned independently. Dark is not an inversion: surfaces lift,
-borders soften, and semantic hues gain lightness so they remain legible.
+### 2.1 Roles, not colour names
 
-| Role | Token (Windows) | Light | Dark |
-| --- | --- | --- | --- |
-| App canvas | `--canvas` | `#F5F6F8` | `#0A0F1B` |
-| Card surface | `--surface` | `#FFFFFF` | `#131B2B` |
-| Secondary surface | `--surface-2` | `#F0F2F6` | `#1A2334` |
-| Recessed track | `--surface-3` | `#E9ECF1` | `#070C15` |
-| Navigation rail | `--rail` | `#FBFBFD` | `#0D1421` |
-| Raised control | `--raised` | `#FFFFFF` | `#283349` |
-| Primary text | `--text` | `#0E1626` | `#EDF1F7` |
-| Secondary text | `--text-2` | `#5A6473` | `#A3AEC0` |
-| Tertiary/metadata | `--text-3` | `#66707E` | `#8E9AAD` |
-| Hairline | `--line` | `#E3E6EC` | `#232E42` |
-| Strong border | `--line-2` | `#CFD5DE` | `#33405A` |
-| Primary action | `--ink` | `#111C33` | `#EAF0FA` |
-| On primary | `--on-ink` | `#FFFFFF` | `#0B1220` |
-| Accent | `--accent` | `#1D3F8F` | `#9DB7FF` |
-| Accent tint | `--accent-soft` | `#E9EEFA` | `#1B2740` |
-| Attention | `--amber` / `--amber-soft` | `#B4690E` / `#FBEFDD` | `#F0B871` / `#2B2317` |
-| Danger | `--danger` / `--danger-soft` | `#BE2F26` / `#FBEAE8` | `#F4948C` / `#2E1A1A` |
-| Warning | `--warning` / `--warning-soft` | `#9A5B08` / `#FAF0DF` | `#EFC27F` / `#2A2317` |
-| Success | `--success` / `--success-soft` | `#0B6B4C` / `#E6F4EF` | `#7FDCB4` / `#152A23` |
-| Info | `--info` / `--info-soft` | `#1B5199` / `#E8F0FA` | `#9CC4F5` / `#152437` |
-| On danger fill | `--on-danger` | `#FFFFFF` | `#21100E` |
-| On warning fill | `--on-warning` | `#FFFFFF` | `#241605` |
-| On success fill | `--on-success` | `#FFFFFF` | `#06130E` |
+Every colour token names a **job**. A rule that says "use `--amber` for the fold" is a rule about the fold; a rule that says "use the attention colour for the fold" survives a repaint.
 
-Android names the same roles `DocColors.Background`, `Elevated`, `Subtle`,
-`Inset`, `Foreground`, `Muted`, `Faint`, `Border`, `BorderStrong`, `Ink`,
-`OnInk`, `Accent`, `AccentSoft`, `Amber`, `Danger`, `Warning`, `Success`,
-`Info` (plus their soft variants).
+| Token | Light | Dark | Job |
+|---|---|---|---|
+| `--canvas` | `#F5F6F8` | `#0A0F1B` | the page behind everything |
+| `--surface` | `#FFFFFF` | `#131B2B` | a raised region: rail, dialog, table |
+| `--surface-2` | `#F0F2F6` | `#1A2334` | inset area, row hover |
+| `--surface-3` | `#E9ECF1` | `#070C15` | pressed, sunken |
+| `--raised` | `#FFFFFF` | `#283349` | a control that must lift off its surface |
+| `--line` | `#E3E6EC` | `#232E42` | hairline separator |
+| `--line-2` | `#CFD5DE` | `#33405A` | boundary that must be seen (field edge) |
+| `--text` | `#0E1626` | `#EDF1F7` | reading |
+| `--text-2` | `#5A6473` | `#A3AEC0` | metadata, secondary |
+| `--text-3` | `#8A93A1` | `#77849A` | placeholder, disabled, eyebrow |
+| `--ink` | `#111C33` | `#EAF0FA` | primary action, the product's voice |
+| `--accent` | `#1D3F8F` | `#9DB7FF` | focus ring, links, selection |
+| `--amber` | `#B4690E` | `#F0B871` | attention — only attention |
+| `--danger` | `#BE2F26` | `#F4948C` | destructive, error |
+| `--success` | `#0B6B4C` | — | "Ready" |
+| `--warning` | `#9A5B08` | — | a state that needs a person but is not destructive |
 
-Rules:
+### 2.2 Rules
 
-- `--text-3` is for metadata at 10.5–12.5px; it is deliberately darker than a
-  decorative grey so it clears 4.5:1 on canvas and card surfaces.
-- Semantic colour is never the only signal. A dot is paired with a word
-  (“Connected now”), a badge with a sentence, an error with a remedy.
-- Solid semantic fills use an `--on-*` label token. Dark mode flips it to dark
-  text; white on the light dark-mode fills would fall below 3:1. All six fill /
-  label pairs measure 5.4:1 or better (toasts: 5.42–11.56:1).
-- No screen defines its own hex values. If a new job needs a colour, add a
-  semantic token, not a literal.
-- `prefers-contrast: more` strengthens text and borders; `forced-colors` maps
-  controls to system colours.
+1. **Amber means attention.** It is spent in exactly three places: the "needs attention" marker, a paused share, and the brand fold. It is never a hover, never a focus ring, never a heading accent.
+2. **Ink is the primary action.** A filled near-black button is the only solid-dark element on a page. If two solid-dark elements are visible at once, one of them is wrong.
+3. **One hairline weight.** 1 px at `--line`. A 2 px rule is a structure, not a separator.
+4. **Dark mode lifts.** Surfaces get lighter as they come forward, except `--surface-3`, which is the sunken well behind a list.
+5. **Never start a new screen with a card.** Surfaces earn their border by grouping things that could not otherwise be read as a group.
 
-## 3. Spacing
+### 2.3 Contrast
 
-The base is 2px with a 4px rhythm. Windows exposes the full scale; Android uses
-the same steps as `DocSpacing`.
+- `--text` on `--canvas` and on `--surface`: ≥ 12:1 both themes.
+- `--text-2` on any surface: ≥ 4.6:1 (measured against `--surface-2`, the worst case).
+- `--text-3` is only used for text at 11–12.5 px that is **not** required to act on: paths, eyebrows, placeholders. Where it carries information the user must act on, it is replaced by `--text-2`.
+- `--amber` on `--amber-soft` and `--danger` on `--danger-soft`: ≥ 4.5:1 in light theme.
 
-| Token | Value | Typical use |
-| --- | --- | --- |
-| `--space-1` / `xxs` | 2px | hairline offsets, badge inner gap |
-| `--space-2` / `xs` | 4px | icon-to-label, tight stacks |
-| `--space-3` / `sm` | 6px | chip gaps, small control padding |
-| `--space-4` / `md` | 8px | button groups, card inner gaps |
-| `--space-5` | 10px | toolbar padding, compact rows |
-| `--space-6` / `lg` | 12px | list row gaps, panel padding |
-| `--space-7` | 14px | section spacing |
-| `--space-8` / `xl` | 16px | page gutter, card padding |
-| `--space-10` / `xxl` | 20px | page header, dialog padding |
-| `--space-12` / `xxxl` | 24px | major groups |
-| `--space-14` | 28px | page top rhythm |
-| `--space-16` / `section` | 32px | page gutter at wide sizes |
-| `--space-20` / `huge` | 40–44px | empty states |
-| `--space-24`–`--space-28` | 48–56px | page bottom breathing room |
+These are design targets stated as values; the automated audit in `QUALITY_ACCEPTANCE_CRITERIA.md` is **not yet run** against the new Overview composition.
 
-Screens use a step. A one-off `13px` gap is a review failure unless it is an
-optical correction documented next to the rule.
+---
 
-## 4. Typography
+## 3. Typography
 
-Windows uses Segoe UI Variable (Display for headings, Text for UI) with
-Cascadia Mono for identifiers and the editor. Android uses the system font
-family and the same size/weight intent.
+### 3.1 Families
 
-| Role | Windows token | Size / line | Android style |
-| --- | --- | --- | --- |
-| Page title | `--text-3xl` | 26px / 1.15, semibold | `displaySmall` 26sp / 32 |
-| Document title | — | 21–24px / 1.2, semibold | `headlineSmall` 20sp / 26 |
-| Section title | `--text-lg` | 15px / 1.35, semibold | `titleMedium` 15sp / 21 |
-| Row title | `--text-base-plus` | 13.5px / 1.5, medium | `titleLarge` 17sp (card) / `bodyMedium` (row) |
-| Body | `--text-base-plus` | 13.5px / 1.55 | `bodyLarge` 15sp / 22 |
-| Compact body | `--text-base` | 13px / 1.5 | `bodyMedium` 13.5sp / 19.5 |
-| Metadata | `--text-sm-plus` | 12.5px / 1.5 | `bodySmall` 12.5sp / 17.5 |
-| Micro label | `--text-2xs` | 11px, 0.07em, uppercase | `labelSmall` 11sp |
-| Identifier | `--font-mono` | 12px | monospace |
+```
+--font-ui:       'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif
+--font-display:  'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif
+--font-mono:     'Cascadia Mono', 'SFMono-Regular', Consolas, monospace
+```
 
-Weights: 400 regular, 500 medium, 600 semibold. There is no 700 in the product
-UI; emphasis comes from size, colour and space, not from bolder text.
+Android uses `Roboto` / `Roboto Flex` for text and display, and the same mono stack. No web font is loaded on either platform: a 100 ms flash of a different typeface in a document tool is worse than a system face.
 
-Rules:
+### 3.2 Scale
 
-- One `h1` per screen, 23–26px. A productivity screen never opens with a
-  34–40px hero.
-- Body measure is capped at 68–72ch. Banners may run to 92ch because they are
-  a row with an action, not an article.
-- Single-line identifiers truncate with an ellipsis and keep the full value in
-  a tooltip or details row. Paths wrap only in details, never in a table.
-- Numbers in tables use tabular figures; sizes and dates are right-aligned.
-- No letter-spacing on body text; slight negative tracking only on headings.
+| Token | px | Line | Weight | Use |
+|---|---|---|---|---|
+| `--text-2xs` | 11 | 1.35 | 600, 0.1em tracking, uppercase | eyebrow above a page title |
+| `--text-sm` | 12 | 1.45 | 400 | file paths, captions |
+| `--text-sm-plus` | 12.5 | 1.45 | 400 | numeric metadata (size, time) |
+| `--text-base` | 13 | 1.55 | 400 | body |
+| `--text-base-plus` | 13.5 | 1.5 | 560 | attention titles, list emphasis |
+| `--text-md` | 14 | 1.45 | 550 | file names, control labels |
+| `--text-lg` | 15 | 1.4 | 600 | section headings |
+| `--text-2xl` | 20 | 1.25 | 600 | dialog titles |
+| `--text-3xl` | 26 | 1.18 | 600, −0.026em | page title (compact) |
+| `--text-4xl` | 32 | 1.15 | 600, −0.028em | page title (the host name) |
+
+### 3.3 Hierarchy rules
+
+- Exactly **one** thing per screen may be at `--text-3xl`/`--text-4xl`. On Overview it is the machine name.
+- A section heading is 15 px, not 20 px. Big headings inside a page flatten the page title.
+- Letter-spacing is negative on headings and positive on 11 px uppercase only. Never both on the same element.
+- Numbers in a column use `font-variant-numeric: tabular-nums`; numbers in a sentence do not.
+- Text contrast before text weight: a 400-weight `--text` reads better than a 700-weight `--text-3`.
+
+---
+
+## 4. Space, grid, density
+
+Base unit 2 px, rhythm 4 px. `--space-1` = 2 px … `--space-28` = 56 px.
+
+| Context | Value |
+|---|---|
+| Page padding | `clamp(20px, 2.6vw, 38px)` horizontal, 64 px bottom |
+| Content measure | 1080 px on Overview (reading), 1240 px on Files (working) |
+| Section gap | 34 px |
+| Section head to content | 10 px |
+| List row height | 40–44 px (Overview), 50 px (Files, two-line rows) |
+| Row horizontal padding | 10 px, with −10 px margin so text aligns to the page rule |
+| Rail width | 240 px; 76 px icons below 1180 px, 68 px below 1000 px |
+| Details pane | 260 px, only while it has something to describe |
+
+**Density rule:** density is not the same as tightness. Rows may be 40 px, but a page never has fewer than 24 px between two unrelated sections.
+
+---
 
 ## 5. Radii, borders, elevation
 
-| Token | Windows | Android | Use |
-| --- | --- | --- | --- |
-| `xs` | 6px | 6dp | badges, keycaps |
-| `sm` | 8px | 8dp | buttons, fields, icon buttons |
-| `md` | 12px | 12dp | cards inside panels, tabs, menus |
-| `lg` | 16px | 16dp | panels, dialogs on desktop |
-| `xl` | 20px | 20dp | bottom sheets, large surfaces |
-| `pill` | 999px | 999dp | status pills, chips, meters |
+| Token | Value | Where |
+|---|---|---|
+| `--radius-xs` | 6 px | badges, chips |
+| `--radius-sm` | 8 px | buttons, inputs, row hover |
+| `--radius-md` | 12 px | cards, menus, dialogs |
+| `--radius-lg` | 16 px | large panels, sheets |
+| `--radius-pill` | 999 px | **status dots only** — never a button |
 
-Borders are 1px hairlines (`--line`), with `--line-2` reserved for hover,
-inputs and separators that need to read at a glance. Elevation:
+Two elevations exist: `--elevation-1` (a hairline shadow for a card at rest) and `--elevation-2` (menus, popovers). A page-surface card with `--elevation-2` is a mistake; it reads as floating for no reason.
 
-| Token | Value (light) | Use |
-| --- | --- | --- |
-| `--elevation-0` | none | page, table rows |
-| `--elevation-1` | `0 1px 2px rgba(14,22,38,.06)` | cards, raised controls |
-| `--elevation-2` | `0 8px 24px rgba(14,22,38,.08)` | menus, popovers |
-| `--elevation-3` | `0 24px 64px rgba(8,12,20,.28)` | modal dialogs |
+**Not every button is a pill.** Pills are the default shape of nothing in this system. Buttons are 8 px rectangles at 34 px height.
 
-Dark mode replaces these with deeper, softer shadows and relies more on
-surface lightness than on shadow.
+---
 
-## 6. Iconography
+## 6. Controls
 
-- One family: 24×24 viewBox, 1.6px stroke, round caps and joins, no filled
-  icons except the three-dot overflow.
-- Sizes: 12 / 14 / 16 / 18 / 20 / 22px. Table rows use 16, navigation 18,
-  empty-state art 20–22, dialog glyph 16.
-- Icons are optical, not mathematical: folder and file glyphs share a baseline;
-  the alert triangle keeps its exclamation inside the stroke.
-- No emoji as a functional icon. The tick in onboarding is a drawn glyph in a
-  circular token, not a text character in production.
-- An icon-only control always has an accessible name and a tooltip. Icons never
-  carry meaning alone: pair with a label or a status word.
+| Control | Height | Radius | Notes |
+|---|---|---|---|
+| Button, default | 34 | 8 | `--text-md`, weight 550, 14 px horizontal |
+| Button, small | 28 | 8 | inside toolbars and rows |
+| Button, large | 40 | 10 | empty states, dialogs |
+| Icon button | 34 × 34 | 8 | 16 px icon, `--text-2`, hover `--surface-2` |
+| Input | 34 | 8 | `--line-2` border, focus ring `--accent` |
+| Chip / filter | 26 | 6 | pressed = `--ink` fill, not amber |
 
-## 7. Control dimensions and targets
+**Touch targets** on Android: 48 dp minimum, 44 dp for a row action; on Windows 32 px is the floor for a mouse, 40 px where the control sits near a scroll edge.
 
-| Element | Windows | Android |
-| --- | --- | --- |
-| Standard button | 36px high, 8px radius | 48dp minimum, 12dp radius |
-| Small button | 30px high | 40–48dp with 48dp target |
-| Icon button | 36×36 (30×30 small) | 48×48 |
-| Text field | 36px high | 44–48dp |
-| File row | 50px high at 1280px | 56dp minimum |
-| List row | 40px minimum | 56dp |
-| Navigation item | 36px high | 48dp target |
-| Focus ring | 2px, 2px offset | Material ripple + 2dp outline |
+### 6.1 Focus
 
-Windows rows are compact because a pointer is precise; Android rows are taller
-because a finger is not. Both meet their platform minimums.
+`outline: 2px solid var(--accent); outline-offset: 2px` — one ring everywhere, on both platforms, always visible on `:focus-visible`. A focus ring is never removed; if it looks wrong, the element's radius or offset is wrong.
+
+---
+
+## 7. Component contracts
+
+Each contract states what the component must be true to, not how it looks pixel by pixel.
+
+### 7.1 Page header
+
+Eyebrow (optional, 11 px uppercase) → title → one-sentence subtitle → at most one primary action, right-aligned on the same baseline as the title. The subtitle answers "what is this page for", never "welcome back".
+
+### 7.2 Status line (`.status-strip`)
+
+A single row, no card, no shadow: dot → state word → facts, right-aligned. Top and bottom hairlines make it a rule rather than a panel. The dot is 7 px with a 3 px halo at ≤16 % tint; it is never animated in the happy path, because a permanently pulsing "ready" is a lie about activity.
+
+*Implemented on Overview. Specified for the Android home.*
+
+### 7.3 Attention list (`.attention`)
+
+Appears **only** when something needs a decision. One container, rows divided by hairlines, a 2 px inset rule on the left of each row whose tint carries the tone (amber = the user must choose, `--line-2` = something is in progress). Each row: title, one line of consequence, one action. No icon, no illustration.
+
+Removed from Overview in this pass: two stacked banners and four statistic tiles that repeated the same numbers. Evidence: `evidence/overview-before.png` vs `evidence/overview-dark.png`.
+
+### 7.4 Document list (`.wl-list`, `.wl-row`)
+
+A grid, not cards: `20px | 1fr | 92px | 104px` for glyph, name+path, size, time. 44 px tall, 1 px separator, hover `--surface-2`, focus ring inset by 2 px. The name is 14 px/550 and the path 12 px/`--text-3`; the two are never the same weight, because the path is context and the name is the thing.
+
+Empty state: glyph, one sentence, one action. Loading: 5 skeleton rows at the same height as real rows, so the page does not jump.
+
+### 7.5 Table (Files)
+
+Column header shares the row's grid (this was a defect: `.doc-head` was grouped with `.view-loading` and had no grid at all, so the four labels rendered as one word — "NAMESIZESTATE"). Sticky, 1 px bottom rule, 10.5 px uppercase `--text-3`.
+
+Selection: `--accent-soft` fill plus a 2 px `--accent` inset edge on the left; the selection bar appears above the list with count and actions, and never replaces the list header.
+
+### 7.6 Dialogs and sheets
+
+Windows: centered dialog, max 420 px, title 20 px, body 13 px, actions right-aligned, destructive action last and in `--danger` text, not a red fill.
+
+Android: bottom sheet for choices, full-screen dialog for text entry with a keyboard, MD3 tokens, drag handle 32 × 4.
+
+Every dialog must answer: what happened, what are my options, what is the default, how do I get out. Escape and scrim-click are always "cancel"; the default button is never destructive.
+
+### 7.7 Menus
+
+228 px, 5 px padding, 12 px radius, `--elevation-2`, items 30 px tall, destructive item separated by a hairline and coloured `--danger`. Keyboard: arrows move, Enter activates, Escape closes and returns focus to the invoker.
+
+### 7.8 Toasts
+
+Bottom-left on Windows, bottom-center on Android, above the safe area. 13 px, one sentence, optional single action, auto-dismiss 5 s with a visible hairline that pauses on hover. A toast never carries the only copy of an error the user must act on — that belongs in the page.
+
+### 7.9 Badges
+
+`--radius-xs`, 11 px, weight 560, soft background. A badge states a **state** (Paused, View, Missing), never a count; counts are numerals next to the label, tabular.
+
+---
 
 ## 8. Motion
 
-Tokens: `--motion-fast 110ms`, `--motion-base 170ms`, `--motion-slow 260ms`,
-`--motion-slower 300ms`; `--motion-ease cubic-bezier(.22,1,.36,1)`,
-`--motion-ease-standard cubic-bezier(.2,.8,.2,1)`,
-`--motion-ease-in cubic-bezier(.4,0,1,1)`. Android uses
-`DocMotion.FAST/MEDIUM/SLOW/PAGE` and `DocMotion.EASE`.
+| Purpose | Duration | Easing |
+|---|---|---|
+| Hover, focus, press | 110 ms | `--motion-ease` |
+| Menu / popover appear | 120–170 ms | `--motion-ease` |
+| Section change | 170 ms, 8 px translate | `--motion-ease` |
+| Toast enter/exit | 170 ms | `--motion-ease` |
+| Dialog enter | 170 ms, 2 % scale from 0.98 | `--motion-ease` |
 
-Full catalogue: `docs/design/MOTION_SPECIFICATION.md`. Non-negotiables:
+Nothing overshoots on Windows. Android may use MD3 spring (medium stiffness) for sheet and screen transitions, where the platform expects it; **not implemented in this pass**.
 
-- Animate `transform` and `opacity` only; never layout, blur or `all`.
-- No animation gates a primary action. Saves, scans and pairing start at once.
-- No looping decoration. The only repeating animation is an indeterminate
-  progress bar while a real operation is unresolved.
-- Reduced motion collapses durations to zero and removes transforms; state
-  remains fully communicated.
+`prefers-reduced-motion: reduce` removes translation and scale, keeps opacity.
 
-## 9. Layout and density
+---
 
-- Windows: 240px rail, `minmax(0,1fr)` main, max content width 1360px. Files
-  adds a 208–232px locations rail and a 252–268px details rail when the window
-  can afford them; below that, locations become a horizontal strip and details
-  move below the list.
-- Android: bottom navigation on phones, a 92dp rail from 600dp, content capped
-  at 880dp (1180dp for Files).
-- Page gutters step with the window (`clamp(14px, 2.4vw, 32px)`); vertical
-  rhythm stays 12/14/16/24.
-- Tables drop the Updated column, then compress metadata, before allowing
-  horizontal scrolling. No screen may scroll horizontally at its minimum width.
-- A dialog becomes a bottom sheet below 640px, with a drag handle, full-width
-  surface and safe-area padding.
+## 9. Known drift, and the single-source plan
 
-## 10. Component contracts
+| Item | Windows | Android | Verdict |
+|---|---|---|---|
+| Canvas | `#F5F6F8` | `#F7F8FA` | 2-step drift; invisible alone, visible side by side in a screenshot |
+| Ink | `#111C33` | `#0C1424` | 3-step drift |
+| Accent | `#1D3F8F` | `#1E44A8` | different hue family |
+| Amber | `#B4690E` | `#B06A12` | acceptable now, unacceptable after a repaint |
 
-Every component has the same six states where they apply: rest, hover, pressed,
-focus-visible, disabled, loading. Selected is a seventh for rows, tabs and
-navigation. Full inventory: `docs/design/COMPONENT_INVENTORY.md`.
+The two palettes were authored separately and agree in *intent* but not in *value*. The plan is a single `docs/design/tokens.json` compiled to `design-system.css` custom properties and to `Theme.kt` — **specified, not implemented**. Until then, `Theme.kt` is the Android truth and this file is the Windows truth, and any change must be made in both by hand.
 
-## 11. Accessibility baseline
+---
 
-- Focus is always visible. Inputs use a solid accent ring plus a soft halo;
-  rows use an inset ring so it is not clipped.
-- Modal dialogs are portalled to the body, trap Tab, close on Escape, restore
-  focus, and cover the whole window, including the rail.
-- Contrast: body and metadata text ≥ 4.5:1; large headings ≥ 3:1; focus ring
-  and borders ≥ 3:1 against adjacent surfaces.
-- Status is communicated with a dot, a label and, where relevant, a sentence.
-- Android respects `Settings.Global.ANIMATOR_DURATION_SCALE`; Windows respects
-  `prefers-reduced-motion`.
-- Keyboard: Ctrl+1…5 sections, Ctrl+F search, Ctrl+R refresh, F2 rename,
-  Del delete, Shift+F10 menu, Enter open, arrows move, Escape clears/back.
-- High-contrast mode maps borders and selected rows to system colours.
+## 10. What this pass changed in the system
 
-## 12. Governance
+1. Overview rebuilt on the new contracts (status line, attention list, document list) — `views/Home.tsx` + `design-system.css`.
+2. `.doc-head` given its own grid — a real layout bug, not a restyle.
+3. Details pane follows selection instead of occupying 260 px of empty space — `views/Browse.tsx`.
+4. Shared-location rows keep their name: badges moved beside the truncatable path — `root-meta`.
+5. Deep links (`#/files`) and section restore in `App.tsx`, so the design system's navigation model has a URL to point at.
+6. New classes are prefixed `wl-` (`wl-list`, `wl-row`, `wl-name`, …) to stop them colliding with the pre-existing `.file-row` used by `components.tsx`.
 
-1. Add a token only when a job recurs on two screens or two platforms.
-2. Name tokens by role (`--danger-soft`), never by appearance (`--red-2`).
-3. New components ship with rest/hover/pressed/focus/disabled states and a row
-   in the component inventory.
-4. Visual checks happen in both themes and at 1024, 720 (Windows minimum) and
-   375 CSS px (Android-class width). The design is not accepted from a single
-   screenshot.
-5. A change to a token is a product change: review it on every screen that uses
-   it, not just the one that motivated it.
+## 11. What this pass did not do
+
+- Android visual implementation: the tokens exist and are mirrored, the screens were not redesigned.
+- The remaining screens were reviewed but not rebuilt: Activity, Devices, Settings, Editor still use the older composition (they are coherent, but they are not on the new contracts).
+- Contrast audit, 200 % text, Narrator/TalkBack: not run.
+- Token codegen: specified above, not built.

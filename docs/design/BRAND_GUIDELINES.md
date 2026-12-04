@@ -1,139 +1,183 @@
 # DocWorkspace — Brand Guidelines
 
-Status: the mark and its construction are approved and unchanged. This
-document governs how the identity behaves in the product; the geometry masters
-remain documented in `docs/design/BRAND.md` and generated from `brand/`.
+**Version:** 1.0 · 4 December 2026
+**Status:** the mark is implemented; the wordmark, icon set and splash rules are implemented where named. Anything specified but not implemented is marked **specified**.
 
-## 1. What the brand is
+---
 
-**Two sheets, one workspace.** A back sheet sits slightly rotated behind the
-page being worked on; the front sheet carries one oversized amber fold.
+## 1. What the brand has to say
 
-That is the whole idea. It says local-first, calm, editorial and human without
-drawing a cloud, a lock, a folder or a robot. The fold is the only warm element
-in the identity, so it survives a 16px taskbar icon and a themed launcher mask.
+DocWorkspace is not a notes app and not a cloud drive. It is a small, local piece of infrastructure that makes one computer's documents reachable from a phone, with the computer still holding the originals. The brand therefore has a narrow, unglamorous job: **be trusted with the only copy**.
 
-Personality: **quietly capable**. A colleague who keeps your drafts safe, not a
-product that celebrates itself.
+Six attributes, each with a consequence in design:
 
-## 2. Mark rules
+| Attribute | What it rules out |
+|---|---|
+| **Trust** | No playful mascots, no illustrated "delight", no gradient that suggests vapour |
+| **Clarity** | No ornament that does not carry information; no icon whose meaning needs a tooltip |
+| **Precision** | Optical alignment matters; a misaligned column header is a trust defect, not a style preference |
+| **Simplicity** | One mark, one accent, no secondary decorative colour |
+| **Connected work** | Two objects in the mark, never one; connection is shown by overlap, not by a link glyph |
+| **Reliability** | Motion is short and dull on purpose; nothing bounces |
 
-| Rule | Value |
-| --- | --- |
-| Minimum size, in-product | 20px (Windows), 22dp (Android) |
-| Minimum size, launcher/favicon | 16px; use the tile master, never the bare glyph |
-| Clear space | 25% of the tile width on every side |
-| Approved colourways | full colour on ink, full colour on paper, monochrome system tint |
-| Backgrounds | any canvas or card token; never over a photograph or a gradient |
-| Rotation | only the −8° already built into the back sheet; never rotate the tile |
-| Effects | the single built-in shadow; no glows, outlines, bevels or extra folds |
+**Personality:** a well-made instrument. Closer to a dictionary than to a dashboard.
 
-The mark is never redrawn, recoloured per-screen, cropped, stretched, used as a
-letter “D”, or placed inside another shape. It is never animated: no bounce, no
-fold opening, no shine.
+---
 
-### Wordmark
+## 2. The mark
 
-“DocWorkspace” is set as one word, capital D and capital W, in Segoe UI
-Variable Display Semibold with −0.02em tracking. On Android the same lockup is
-drawn in the system font at the same weight and optical size. The lockup is
-used only where the product introduces itself — rail header, first run, About,
-store listing. It is not repeated inside content headers or empty states.
+### 2.1 Concept
 
-Product name in prose: **DocWorkspace**, one word, no space, no hyphen.
+Two sheets of paper, the second slightly rotated behind the first, one corner held up in amber. The front sheet is the document; the ghost behind it is the copy on the other device. The amber corner is the only coloured element, and it is the *part that changes* — the edit that travels. Nothing is added to explain it: no arrows, no clouds, no phones.
 
-## 3. Colour application
+This concept already existed and it works, so it is preserved rather than replaced. What changed in this pass is how it is specified, scaled and protected.
 
-The brand is ink, paper and one amber fold. The interface applies that
-hierarchy, not the palette literally.
+### 2.2 Geometry
 
-| Surface | Share | What uses it |
-| --- | --- | --- |
-| Ink / near-black | ~60% of dark UI, headings and primary actions in light | rail, titles, primary buttons |
-| Paper / white | ~30% | cards, editor, lists |
-| Accent blue | <5% | focus, selection, current navigation, links |
-| Amber | <2% | the mark, attention states, conflict review |
-| Semantic red/green | <2% | only when the state is real |
+Implemented in `apps/android/app/src/main/res/drawable/ic_brand_mark.xml` (1024 × 1024 viewport):
 
-- The accent is a working colour, not a decorative one. A screen with no
-  selection or focus shows no accent.
-- Amber is never a button colour and never a background wash larger than a
-  banner. It marks the fold in the identity and attention in the product.
-- Dark mode keeps the same shares. The tile gradient is not reused as a page
-  background; the app canvas is `#0A0F1B`, quieter than the icon.
-- The mark may sit on the rail’s paper or ink surface. It never sits on an
-  accent or semantic fill.
+| Element | Value |
+|---|---|
+| Plate | rounded square, 1024 × 1024, corner radius 232 (`--brand-plate`) |
+| Plate colour | `#0C1633` |
+| Ghost sheet | `#DCE8FC` at 45 % opacity, rotated −7° about the centre |
+| Front sheet | `#FFFFFF`, 86 px corner radius, 650 × 790 at (197, 143) |
+| Fold | `#FFB65A`, a 178 × 178 right triangle at the top-right corner |
+| Optical centre | the fold pulls weight to the top right, so the plate is used as drawn; never re-centre the sheet |
 
-## 4. App icon and launch
+Rules:
 
-- Windows: the ICO/PNG set from `src-tauri/icons`; tile and mark are the
-  approved masters. The taskbar and Start menu show the tile, not the glyph.
-- Android: adaptive foreground uses the mark at 62% of the safe zone, with the
-  ink gradient as the background layer and a monochrome layer for themed
-  icons. Round, squircle and full-bleed masks all keep the fold visible.
-- Splash/launch: ink background (`#0A1124`) with the mark centred at 96–120dp,
-  no wordmark, no spinner, no tagline. The first real screen follows
-  immediately; the launch screen is not a marketing surface.
-- Windows window title is `DocWorkspace`; the first paint uses the app canvas,
-  not a white flash. No custom chrome, no branded title bar.
+- The fold is **always** the top-right corner. A fold anywhere else reads as a dog-ear and means damage.
+- The ghost is **never** above 50 % opacity, or it competes with the front sheet at 16 px.
+- On a light plate the ghost becomes ink at 8 % and the plate becomes `#0C1633` only when a plate is required; on paper the mark can drop the plate entirely (§2.4).
 
-## 5. Empty states and product art
+### 2.3 Sizes and clear space
 
-Empty states are typographic, not illustrated scenes. One drawn glyph in a soft
-token circle, a short title, one sentence that says what will appear and why,
-and at most one action. No mascots, no isometric folders, no floating papers,
-no gradients.
+| Use | Size | Variant |
+|---|---|---|
+| Rail header (Windows) | 32 px | plated, full |
+| Window / taskbar icon | 16, 24, 32, 48, 256 | plated, simplified (§2.5) |
+| Android launcher | 108 dp with 72 dp safe zone | adaptive, plated background + vector foreground |
+| Android monochrome | system-themed | `ic_launcher_monochrome.xml`, single path, no fold colour |
+| Documentation | 24 px and above | full |
 
-The single permitted “illustration” is the mark itself on first run and About.
-Everything else uses the icon family at 20–22px.
+**Clear space:** one fold-width (0.17 × plate) on all sides, minimum 4 px at small sizes.
+
+**Minimum size:** 16 px plated, 20 px unplated. Below 16 px, use the simplified glyph.
+
+### 2.4 Variants
+
+| Variant | When | Implementation |
+|---|---|---|
+| **Primary** — white sheet on deep plate, amber fold | app icon, rail, splash | `ic_brand_mark.xml`, `src-tauri/icons/*` |
+| **Monochrome** — single ink path, fold cut out | places that forbid colour, Android themed icons | `ic_launcher_monochrome.xml` |
+| **Inverse** — plate omitted, sheet in `--text` with amber fold | inside a document or print header | specified |
+| **Disabled / greyscale** — plate `--line-2`, sheet `--surface-3` | not used; an unavailable app is not a thing | — |
+
+Never recolour the fold. It is the one signal the identity owns, and the product already spends amber on attention (§4).
+
+### 2.5 Small-size treatment
+
+At 16–24 px the ghost disappears into noise and the fold turns to mud. The small variant therefore:
+
+1. drops the ghost sheet entirely,
+2. keeps the fold but squares its hypotenuse (no diagonal antialiasing at 16 px),
+3. increases the front sheet's corner radius from 86 to 120 so the silhouette does not read as a square.
+
+This is what the current `icons/32x32.png` and `16`-sized entries approximate; regenerating them from the vector with these rules is **specified**, not done.
+
+### 2.6 Misuse
+
+Never: rotate the whole mark, add a second accent colour, put the mark on a photograph, outline the plate, apply a drop shadow, stretch, place the wordmark inside the plate, or use the fold as a standalone "logo".
+
+---
+
+## 3. Wordmark
+
+**Type:** Segoe UI Variable Display Semibold on Windows, Roboto Medium on Android, with a system fallback stack. No custom lettering — a licence-free geometric sans, set tightly.
+
+| Property | Value |
+|---|---|
+| Case | `DocWorkspace` — one word, camel case, never "Doc Workspace" |
+| Weight | 600 |
+| Tracking | −0.02em at 14–16 px, −0.03em above 24 px |
+| Size pairing | wordmark cap height = 0.52 × plate height when locked up with the mark |
+| Lockup gap | 0.44 × plate width |
+| Baseline | wordmark baseline aligns with the bottom third of the plate |
+
+**Tagline** (only where a second line is affordable, never in the app rail): *Your workspace, on your network.* Sentence case, `--text-2`, 0.86 × wordmark size, no tracking change.
+
+The in-app rail already implements the lockup: 32 px mark, 11 px gap, `brand-name` at 14.5 px / −0.02em, and a `brand-sub` line carrying the machine role ("Windows host"). The sub-line is product information, not branding — it is allowed to change per state.
+
+---
+
+## 4. Colour
+
+The identity uses **one** accent surface (ink) and **one** signal colour (amber). Everything else is neutral. This is deliberate: a product with two accents cannot use either to mean anything.
+
+| Role | Light | Dark | Meaning |
+|---|---|---|---|
+| Plate / ink | `#0C1633` | `#EAF0FA` (as ink-on-dark) | the product's own voice, primary buttons |
+| Amber | `#B06A12` (`#FFB65A` in the mark) | `#F0B871` | attention, the fold, the one thing to look at |
+| Canvas | `#F5F6F8` | `#0A0F1B` | the page |
+| Surface | `#FFFFFF` | `#131B2B` | a raised thing |
+| Text | `#0B1220` | `#EDF1F7` | reading |
+| Muted | `#56606F` | `#A3AEC0` | metadata |
+| Danger | `#C0362B` | `#F4948C` | destructive, errors |
+
+Amber is **never** used for decoration, hover, focus or "brand moments". If amber appears, something needs a human. Full values and contrast proofs: `DESIGN_SYSTEM.md` §2.
+
+---
+
+## 5. Typography
+
+One family, two optical sizes, six weights or fewer. The UI is set at 13 px base because the product is dense with file names, sizes and times; a 16 px base at this density produces a page that scrolls for no reason.
+
+- Display: `--font-display` (Segoe UI Variable Display) for page titles only.
+- Text: `--font-ui` for everything else.
+- Numerals: `font-variant-numeric: tabular-nums` wherever numbers stack in a column (sizes, times, counts). A proportional 1 next to a tabular 0 makes a list look broken.
+- Monospace: `--font-mono` for addresses, fingerprints and identifiers only.
+
+No letter-spaced lowercase. Letter-spacing is used in exactly two places: tightened (−0.01 to −0.03em) on headings, and widened (0.07–0.1em) on 11 px uppercase section eyebrows.
+
+---
 
 ## 6. Voice
 
-- Plain, specific, calm. “Nothing leaves your network.” not “Bank-grade
-  security.”
-- Name the object and the consequence: “Delete *Field notes.md*? The file moves
-  to the Recycle Bin on this PC.”
-- No exclamation marks, no “Oops!”, no robot humour, no “supercharge”.
-- Numbers carry units and time: “8.2 KB”, “34 min ago”, “1 change in flight”.
-- A failure states what happened, then the next step, in that order.
-- Sentence case for headings, buttons and labels. Uppercase only for micro
-  labels with letter-spacing.
+- State the fact, then the consequence. "1 document with two versions — both versions are safe."
+- Never blame. "Missing from this PC · open to restore", not "File not found".
+- Never promise. "Nothing leaves your network" is true; "bank-level security" is not a sentence we can defend.
+- The computer is "this PC". The phone is "your phone". Never "the client" or "the device" in user-facing copy.
+- Numbers are digits, not words, above one: "3 folders", not "three folders".
+- No exclamation marks, no emoji, no "Oops".
 
-## 7. Cross-platform consistency
+---
 
-| Element | Windows | Android | Must match |
-| --- | --- | --- | --- |
-| Mark geometry | same masters | same masters | yes |
-| Tile colour | `#0A1124 → #20345C` | same | yes |
-| Fold colour | `#FFD9A0 → #F0962E` | same | yes |
-| Wordmark | Segoe UI Variable Display Semibold | system semibold, same tracking | optically |
-| Accent | `#1D3F8F` / `#9DB7FF` | same | yes |
-| Canvas | `#F5F6F8` / `#0A0F1B` | same | yes |
-| Launch | window canvas, no splash art | ink splash, centred mark | intent |
+## 7. Imagery and motion
 
-Platform differences are input conventions, not identity: Material ripples on
-Android, hover and keyboard focus on Windows; the mark, palette, type voice and
-copy do not change.
+There is no photography and no illustration. The interface is the brand. Where an empty state needs a picture, it uses an outline glyph at 2× the UI icon size in `--text-3`, never a cartoon.
 
-## 8. Don’t
+Motion follows one rule: **explain, don't decorate**. Page changes slide 8 px in the direction the navigation implies; menus fade 6 px; nothing overshoots. Springs belong to Android only (MD3 Expressive), and even there the spring must settle, not wobble.
 
-- Don’t place the mark in a coloured rounded square different from the approved
-  tile.
-- Don’t use the amber fold as a generic warning icon, a bullet or a progress
-  colour.
-- Don’t add a second accent, a gradient background, glass, neon or 3D.
-- Don’t set the wordmark in another typeface, all caps, or with a space.
-- Don’t put the logo in every card header; it belongs to the shell and the
-  first-run moment.
-- Don’t use emoji, stock photography or AI-generated art in product surfaces.
-- Don’t celebrate routine success with confetti, sound or a full-screen modal.
+---
 
-## 9. Review
+## 8. Implementation map
 
-Any new surface is checked against three questions:
+| Asset | File | State |
+|---|---|---|
+| Vector mark | `apps/android/app/src/main/res/drawable/ic_brand_mark.xml` | implemented |
+| Monochrome mark | `.../drawable/ic_launcher_monochrome.xml` | implemented |
+| Adaptive launcher | `.../mipmap-anydpi-v26/ic_launcher.xml` | implemented (background + foreground + monochrome) |
+| Windows icons | `apps/windows/src-tauri/icons/{16,32,128,128@2x,icon}.png`, `icon.ico`, `icon.icns` | implemented; small-size refinement specified (§2.5) |
+| Rail lockup | `apps/windows/src/App.tsx` `.rail-brand`, `.brand-mark`, `.brand-name`, `.brand-sub` | implemented |
+| Wordmark type | `--font-display`, `--tracking-tighter` in `apps/windows/src/design-system.css` | implemented |
+| Splash identity | `values/themes.xml` `windowBackground` = `@color/window_background` | implemented as a colour; a mark-on-canvas splash is **specified** |
+| Brand raster | `apps/windows/src/assets/brand-256.png` | implemented |
 
-1. Would this still look like DocWorkspace with the logo removed?
-2. Is the warm element earning attention, or decorating?
-3. Does the copy sound like a careful colleague?
+---
 
-If the answer to the first is no, the surface is using the brand as wallpaper.
+## 9. Verification
+
+- Mark rendered at 32 px in the rail: `docs/design/evidence/overview-light.png`, `overview-dark.png`.
+- Launcher: adaptive icon defined in three layers; **not visually verified** — no device or emulator run was available in this pass.
+- Contradiction resolved: the vector uses `#0C1633` for the plate while the CSS uses `#111C33` / `#0C1424`. These are within one step of each other but are not the same value, and the brand cannot have three inks. `#0C1633` is canonical; the CSS values are close enough that the difference is invisible at any size, but a single source is **specified** in `DESIGN_SYSTEM.md` §8.

@@ -1181,7 +1181,6 @@ button.status-pill {
   white-space: nowrap;
 }
 
-.doc-head,
 .view-loading {
   padding: 48px 24px;
   color: var(--text-3);
@@ -1197,6 +1196,13 @@ button.status-pill {
 }
 
 .doc-head {
+  /* The header shares the row grid, so "Size" sits over its own column. It
+     was previously grouped with `.view-loading` and therefore never got a
+     grid at all: the four labels ran together as one word. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 128px 104px;
+  gap: 14px;
+  align-items: center;
   position: sticky;
   top: 0;
   z-index: 2;

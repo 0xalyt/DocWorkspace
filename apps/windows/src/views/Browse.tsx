@@ -109,7 +109,11 @@ export function Browse({
   const [selected, setSelected] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [primary, setPrimary] = useState<string | null>(null);
-  const [showDetails, setShowDetails] = useState(true);
+  /* The details pane is worth 260px only when it describes something, so it
+     follows the selection until the user says otherwise with the info button.
+     After that their choice wins for the rest of the session. */
+  const [showDetails, setShowDetails] = useState(false);
+  const [detailsPinned, setDetailsPinned] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry } | null>(null);
   const [renaming, setRenaming] = useState<Entry | null>(null);
@@ -122,7 +126,8 @@ export function Browse({
     setSelected([]);
     setAnchor(null);
     setPrimary(null);
-  }, []);
+    setShowDetails((shown) => (detailsPinned ? shown : false));
+  }, [detailsPinned]);
 
   const loadRoots = useCallback(async () => {
     try {
@@ -395,6 +400,7 @@ export function Browse({
     setSelected([entry.rel_path]);
     setAnchor(entry.rel_path);
     setPrimary(entry.rel_path);
+    if (!detailsPinned) setShowDetails(true);
   };
 
   const openMenu = useCallback((entry: Entry, x: number, y: number) => {
@@ -798,10 +804,15 @@ export function Browse({
                 <Icon name={root.kind === 'file' ? 'file' : 'folder'} size={16} />
                 <span className="root-label">
                   <span className="root-name">{root.name}</span>
-                  <span className="root-path">{tailPath(root.path)}</span>
+                  {/* Badges sit beside the path, not beside the name: a name
+                      squeezed to "B… Fin…" to fit two chips is unreadable,
+                      and the path is the part that can afford to truncate. */}
+                  <span className="root-meta">
+                    <span className="root-path">{tailPath(root.path)}</span>
+                    {root.paused ? <Badge tone="warning">Paused</Badge> : null}
+                    {root.access_mode === 'VIEW' ? <Badge>View</Badge> : null}
+                  </span>
                 </span>
-                {root.paused ? <Badge tone="warning">Paused</Badge> : null}
-                {root.access_mode === 'VIEW' ? <Badge>View</Badge> : null}
               </button>
             ))}
           </div>
@@ -911,7 +922,10 @@ export function Browse({
               title={showDetails ? 'Hide details' : 'Show details'}
               small
               pressed={showDetails}
-              onClick={() => setShowDetails((value) => !value)}
+              onClick={() => {
+                setDetailsPinned(true);
+                setShowDetails((value) => !value);
+              }}
             />
           </div>
 

@@ -28,8 +28,30 @@ interface Toast {
 type Guard = { kind: 'tab'; tab: Tab } | { kind: 'file'; fileId: string } | { kind: 'close' };
 type GuardAction = 'save' | 'discard' | 'stay';
 
+const TAB_KEY = 'docworkspace.tab';
+
+/**
+ * Where the app opens. A `#/files` link wins because that is how a shortcut or
+ * an external command targets a section; otherwise the section the user left
+ * is restored, so closing the window is not a reset. The value is validated
+ * against the real destinations, so an old or hand-edited value falls back to
+ * Overview instead of rendering nothing.
+ */
+function initialTab(): Tab {
+  const byHash = TABS.find((item) => item.id === window.location.hash.replace(/^#\/?/, ''));
+  if (byHash) return byHash.id;
+  try {
+    const stored = window.localStorage.getItem(TAB_KEY);
+    const byStore = TABS.find((item) => item.id === stored);
+    if (byStore) return byStore.id;
+  } catch {
+    // No storage available: Overview is a correct, complete start.
+  }
+  return 'overview';
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [navDir, setNavDir] = useState<'fwd' | 'back'>('fwd');
   const [host, setHost] = useState<HostInfo | null>(null);
   const [stats, setStats] = useState<WorkspaceStats | null>(null);
@@ -57,6 +79,14 @@ export default function App() {
     const to = TABS.findIndex((item) => item.id === next);
     if (from !== to) setNavDir(to > from ? 'fwd' : 'back');
     setTab(next);
+    try {
+      window.localStorage.setItem(TAB_KEY, next);
+    } catch {
+      // Losing the memory of a section is not worth an error message.
+    }
+    if (window.location.hash !== `#/${next}`) {
+      window.history.replaceState(null, '', `#/${next}`);
+    }
   }, []);
 
   const startDismiss = useCallback((delay = 5000) => {
