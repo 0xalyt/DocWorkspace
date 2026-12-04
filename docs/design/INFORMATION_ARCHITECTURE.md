@@ -1,5 +1,12 @@
 # DocWorkspace — Information Architecture
 
+> **Superseded — 4 December 2026.** This document describes a four-destination
+> rail with the editor embedded. The shipped rail has five destinations —
+> Overview, Files, Activity, Devices, Settings (`apps/windows/src/navigation.ts`)
+> — and Android has Home, Files, Offline, Settings. The authoritative
+> architecture is `docs/design/SCREEN_DESIGN_SPECIFICATION.md` §2. Kept for the
+> reasoning behind embedding the editor, which still holds.
+
 ## 1. Windows host
 
 ```

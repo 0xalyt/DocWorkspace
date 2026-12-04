@@ -1,0 +1,67 @@
+{
+  "label": "after-fix",
+  "url": "http://127.0.0.1:5173/",
+  "files": {
+    "unnamed": [],
+    "small": [],
+    "contrast": [],
+    "tabbable": [
+      "Overview",
+      "Files",
+      "Activity",
+      "Devices",
+      "Settings",
+      "Sharing over Wi-Fi at https://192.168.1.24:5",
+      "Rescan shared folders",
+      "Add files",
+      "Add folder",
+      "C:\\Users\\Ada\\Documents",
+      "C:\\Users\\Ada\\Studio\\notes",
+      "C:\\Users\\Ada\\Finance\\Budget 2026.xlsx",
+      "Top of this shared location",
+      "Refresh this folder",
+      "Search this folder",
+      "Name",
+      "Recent",
+      "Size",
+      "Show details pane",
+      "All",
+      "Text",
+      "PDF & Office",
+      "Media",
+      "Other",
+      "Archive, Folder",
+      "Projects, Folder",
+      "Budget 2026.xlsx, Binary file",
+      "Field notes.md, Markdown document",
+      "Old meeting notes.md, Markdown document",
+      "Roadmap.docx, Word document",
+      "Site photo.png, Image",
+      "Workspace brief.pdf, PDF document"
+    ],
+    "headings": [
+      "H1 Files"
+    ]
+  },
+  "axInteractiveWithoutName": [],
+  "reducedMotion": {
+    "rowAnimation": "none",
+    "rowDuration": "0s",
+    "railTransition": "1e-06s"
+  },
+  "unsavedDialog": {
+    "present": true,
+    "ariaModal": "true",
+    "labelledBy": "guard-title",
+    "title": "Keep these changes?",
+    "focused": "Keep editing",
+    "closedByEscape": true,
+    "focusReturned": true
+  },
+  "narrow": {
+    "width": 640,
+    "scrollWidth": 640,
+    "overflowX": false,
+    "railVisible": true
+  }
+}

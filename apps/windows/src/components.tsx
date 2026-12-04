@@ -426,6 +426,9 @@ export function SearchField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
+        /* Explicit, not only implicit through the wrapping label: a placeholder
+           disappears on typing and is not a name in every accessibility tool. */
+        aria-label={label}
         aria-keyshortcuts={hotkey === 'Ctrl F' ? 'Control+F' : undefined}
       />
       {hotkey ? (

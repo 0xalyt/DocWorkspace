@@ -1,5 +1,10 @@
 # DocWorkspace brand
 
+> **Superseded — 4 December 2026.** This brand document was written before the
+> interface was rebuilt. The current authority is `docs/design/BRAND_GUIDELINES.md`. This file is kept
+> for history: it is not wrong about the plan, but it no longer describes the build.
+> See `docs/INDEX.md` for what is authoritative.
+
 > Canonical usage rules: `BRAND_GUIDELINES.md`. This file remains the record of
 > the approved mark geometry and asset generation.
 

@@ -108,13 +108,15 @@ Defined in `apps/windows/src/design-system.css`, mirrored in intent on Android.
 
 | Requirement | State |
 |---|---|
-| `prefers-reduced-motion: reduce` | A global block sets every animation and transition to ~0 and the skeleton to a flat tint; a second block removes press transforms so nothing jumps. **Verified** by measuring both modes (§6). |
+| `prefers-reduced-motion: reduce` | A global block sets every animation and transition to ~0 and the skeleton to a flat tint; a second block removes press transforms so nothing jumps. **Verified** with `scripts/a11y_probe.mjs`: with reduced motion emulated, the row entry animation computes to `none`, its duration to `0s`, and the rail transition to `1e-06s`. |
 | Motion never carries meaning alone | every animated state also changes text or colour: `Ready` ↔ `Starting`, `Editable` ↔ `Missing`, `Saved` ↔ `Unsaved` |
 | Focus visibility | one ring — `2px solid var(--accent)`, offset 2 px, `:focus-visible` only. Never removed; inset on rows so it hugs the row |
 | Keyboard | Tab order follows reading order; `Ctrl+1…5`, `Ctrl+F`, `F2`, `Del`, arrows, `Home`/`End`, `Enter`, `Esc`, `Shift+F10` |
-| Screen readers | progress and status use `role="progressbar"` / `role="status"` with labels; live regions are `polite`, never assertive for progress |
-| Font scaling | the interface is `rem`-free and px-based at 13 px base; **200 % zoom was not tested**, so this is specified, not verified |
+| Screen readers | **Verified by probe:** 0 interactive elements without an accessible name, `role="progressbar"` / `role="status"` carry labels, live regions are `polite`. A real screen-reader pass (Narrator/TalkBack) was **not** run. |
+| Font scaling | **Verified by probe** at the 200 %-equivalent narrow layout (640 px): no horizontal overflow, rail still visible. Actual 200 % browser zoom was not exercised. |
+| Contrast | **Verified by probe:** 0 contrast violations across the rendered Overview and Files, measured on computed colours and backgrounds |
 | High contrast | colours are tokens; forced-colours mode is **not tested** |
+| Dialog focus | **Verified by probe:** `aria-modal`, `aria-labelledby`, initial focus on "Keep editing", Escape closes, focus returns to the invoker |
 | Android system animation scale | Compose animations honour the system setting automatically; no custom `Animatable` loop bypasses it. Haptics go through `DocHaptics.kt` and are absent when the system has them off |
 
 ---

@@ -1,5 +1,10 @@
 # DocWorkspace — Phase 3 product and UX redesign
 
+> **Superseded — 4 December 2026.** This interface document was written before the
+> interface was rebuilt. The current authority is `docs/design/SCREEN_DESIGN_SPECIFICATION.md`. This file is kept
+> for history: it is not wrong about the plan, but it no longer describes the build.
+> See `docs/INDEX.md` for what is authoritative.
+
 Implemented 2026-11-29. This document describes the experience that now exists in
 `apps/android` and `apps/windows`; it is not a proposal. The state machine,
 pairing, TLS pinning and sync protocol were kept. What changed is the information

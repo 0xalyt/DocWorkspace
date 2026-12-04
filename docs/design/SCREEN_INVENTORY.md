@@ -1,5 +1,10 @@
 # DocWorkspace — Screen and State Inventory
 
+> **Superseded — 4 December 2026.** This interface document was written before the
+> interface was rebuilt. The current authority is `docs/design/SCREEN_DESIGN_SPECIFICATION.md`. This file is kept
+> for history: it is not wrong about the plan, but it no longer describes the build.
+> See `docs/INDEX.md` for what is authoritative.
+
 Required by §03 of the investigation brief. One block per surface, with the
 fields the brief asks for. "Unrendered" means the code exists but no Android
 device or emulator was available to display it.

@@ -54,11 +54,11 @@ disabled control, never by replacing the label with a spinner alone.
 | --- | --- | --- | --- | --- |
 | Badge | `Badge` (`.badge`) | `StatusPill` | neutral, accent, success, warning, danger | rows, headers |
 | Status dot | `.dot` | `StatusDot` | online, offline, warning | rail, rows |
-| Status indicator | `StatusIndicator` | row composition | online, offline, warning, pending | host, devices |
+| Status line | `.status-strip` (+ `.status-dot`) | row composition | ready, starting | Overview |
 | Banner | `Banner` (`.banner`) | `Banner` | neutral, danger (`role=alert`), warning, success; optional action | activity, setup, errors |
 | Error state | `ErrorState` | `Banner` + `EmptyState` | rest, retry | activity load failure |
 | Empty state | `Empty` | `EmptyState` | default, compact; optional action | folders, lists, search |
-| Skeleton rows | `SkeletonRows`, `SkeletonText` | `SkeletonRows`, `SkeletonBlock` | shimmer (W), static (A) | loading lists |
+| Skeleton rows | `SkeletonRows` | `SkeletonRows`, `SkeletonBlock` | shimmer (W, static under reduced motion), static (A) | loading lists |
 | Spinner | `Spinner`, `.spin` | `CircularProgressIndicator` | indeterminate | scans, saves |
 | Progress bar | `ProgressBar` (`.progress`) | `Meter`, `ProgressLine` | determinate, indeterminate | setup, storage, sync |
 | Toast | `.toast` | notice `AlertDialog` | enter, visible (life line), leaving, danger/warning/success/neutral; solid fills use `--on-*` labels | Windows results |
@@ -71,7 +71,7 @@ disabled control, never by replacing the label with a spinner alone.
 | File/folder row | `.doc-row` | `BrowseRow` | rest, hover (surface + 2px edge), selected (tint + edge), focus inset, missing (warning subline), pending | 50px (W), 56dp+ (A) |
 | Row checkbox | `.row-check` | Material checkbox | off, on, focus | always visible on Windows |
 | File/folder icon | `.icon-box` | `DocIcon` in a tinted box | folder, editable file, external format | 32px / 36dp |
-| Document card | `DocumentCard` | — | rest, hover lift (1px + shadow), focus | Home recents |
+| Document row | `.wl-row` (list) / `.doc-row` (table) | `DocRow` | rest, hover, focus, pressed, selected | Overview recents, Files |
 | Table header | `.doc-head` | list header | sticky | hides Updated at narrow widths |
 | Details pane | `.details` | details bottom sheet | empty, one selected, multi-selected | 252–268px (W) |
 | Selection bar | `.selection-bar` | selection header | count + rename/move/delete; wraps at 760px | Windows |
@@ -97,11 +97,11 @@ disabled control, never by replacing the label with a spinner alone.
 
 | Component | W | A | Purpose |
 | --- | --- | --- | --- |
-| Section card | `Section`, `.card` | `CardSurface` | one heading + content |
+| Card | `.card` | `CardSurface` | one heading + content |
 | Section heading | `.section-head` | `SectionLabel` | title + quiet explanation + optional action |
 | Key/value rows | `.detail-row`, `.kv` | `KeyValueRow` | aligned metadata |
 | Divider | `.divider`, `.divider-v` | `DividerLine` | grouping only |
-| Toolbar | `Toolbar` | screen-local toolbars | one horizontal action strip |
+| Toolbar | `.toolbar` class (no shared component) | screen-local toolbars | one horizontal action strip |
 | Page header | `.page-head` | `ScreenHeader` | title, one-sentence subtitle, actions |
 | Brand mark | `.brand-mark` | `painterResource(ic_brand_mark)` | identity, never decorative |
 

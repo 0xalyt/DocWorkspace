@@ -1,5 +1,10 @@
 # DocWorkspace — Motion Specification (Windows working notes)
 
+> **Superseded — 4 December 2026.** This motion document was written before the
+> interface was rebuilt. The current authority is `docs/design/MOTION_AND_INTERACTION.md`. This file is kept
+> for history: it is not wrong about the plan, but it no longer describes the build.
+> See `docs/INDEX.md` for what is authoritative.
+
 > Canonical, cross-platform specification: `MOTION_SPECIFICATION.md`. This file
 > keeps the original Windows catalogue and measurements.
 

@@ -1,5 +1,10 @@
 # DocWorkspace — Product Requirements (recovered and current)
 
+> **Superseded — 4 December 2026.** This requirements document was written before the
+> interface was rebuilt. The current authority is `docs/product/COMPLETE_REQUIREMENTS.md`. This file is kept
+> for history: it is not wrong about the plan, but it no longer describes the build.
+> See `docs/INDEX.md` for what is authoritative.
+
 **Version:** 2 — 3 December 2026. Supersedes the 28 November inventory.
 **Why rewritten:** the previous version listed creation, folder creation and
 offline creation as *missing*. They were implemented on 28 November and remain in

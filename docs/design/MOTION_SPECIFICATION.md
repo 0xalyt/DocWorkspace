@@ -1,5 +1,10 @@
 # DocWorkspace — Motion Specification
 
+> **Superseded — 4 December 2026.** This motion document was written before the
+> interface was rebuilt. The current authority is `docs/design/MOTION_AND_INTERACTION.md`. This file is kept
+> for history: it is not wrong about the plan, but it no longer describes the build.
+> See `docs/INDEX.md` for what is authoritative.
+
 Motion explains a state change. It never delays work, never loops for
 decoration, and never becomes the only signal that something happened.
 

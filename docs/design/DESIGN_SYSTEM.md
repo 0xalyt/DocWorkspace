@@ -59,7 +59,7 @@ Every colour token names a **job**. A rule that says "use `--amber` for the fold
 - `--text-3` is only used for text at 11–12.5 px that is **not** required to act on: paths, eyebrows, placeholders. Where it carries information the user must act on, it is replaced by `--text-2`.
 - `--amber` on `--amber-soft` and `--danger` on `--danger-soft`: ≥ 4.5:1 in light theme.
 
-These are design targets stated as values; the automated audit in `QUALITY_ACCEPTANCE_CRITERIA.md` is **not yet run** against the new Overview composition.
+These are design targets stated as values. The rendered Overview and Files were measured with `scripts/a11y_probe.mjs` on 4 December 2026: **0 contrast violations**, 0 interactive elements without an accessible name, 0 targets below the minimum (report in `evidence/a11y-after-cleanup.json`). Forced-colours mode is still untested.
 
 ---
 

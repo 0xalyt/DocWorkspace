@@ -1,5 +1,10 @@
 # DocWorkspace — UX and Design Audit
 
+> **Superseded — 4 December 2026.** This interface document was written before the
+> interface was rebuilt. The current authority is `docs/design/SCREEN_DESIGN_SPECIFICATION.md`. This file is kept
+> for history: it is not wrong about the plan, but it no longer describes the build.
+> See `docs/INDEX.md` for what is authoritative.
+
 Scope: the implementation on 2026-11-28. Sources read: `App.tsx`,
 `views/*.tsx`, `index.css`, `components.tsx`, `ui/App.kt`, `ui/Components.kt`,
 `ui/*Screen.kt`, `Theme.kt`, `Adaptive.kt`, plus the 2026-11-27 captures in

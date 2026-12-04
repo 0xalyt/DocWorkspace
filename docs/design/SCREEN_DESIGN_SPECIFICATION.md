@@ -290,7 +290,7 @@ For any screen, in order:
 | Brand mark and wordmark | implemented; small-size refinement specified |
 | Android information architecture | implemented in code, **not visually verified** — no device or emulator run in this pass |
 | Pairing, onboarding, editor, offline, storage, conflicts | specified here; not redesigned in this pass |
-| Contrast, 200 % text, screen readers | not run |
+| Contrast, naming, target sizes | **measured** on the fixture build with `scripts/a11y_probe.mjs`: 0 contrast violations, 0 interactive elements without an accessible name, 0 undersized targets, no horizontal overflow at the 200 %-equivalent 640 px width. One defect was found and fixed: the search input had only a placeholder, now also `aria-label`. Forced colours and a real Narrator/TalkBack pass remain untested. |
 
 **Honest summary:** the two screens a user actually lives in — Overview and Files — were rebuilt and seen. The rest of the product is coherent and reviewed, but is still on the previous composition, and the Android app's visual layer was not touched.
 

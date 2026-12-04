@@ -1,5 +1,10 @@
 # DocWorkspace — User Journeys
 
+> **Superseded — 4 December 2026.** This journey document was written before the
+> interface was rebuilt. The current authority is `docs/product/USER_JOURNEY_MAP.md`. This file is kept
+> for history: it is not wrong about the plan, but it no longer describes the build.
+> See `docs/INDEX.md` for what is authoritative.
+
 Every journey below is written against the source as it exists on 2026-11-28.
 Where the product only *specifies* a step, it says so. Friction is rated
 P0–P3 using the ledger vocabulary.
