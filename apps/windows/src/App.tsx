@@ -223,7 +223,7 @@ export default function App() {
       setDocDirty(false);
       if (pending.kind === 'close') {
         if (isTauri()) {
-          void getCurrentWindow().destroy().catch(() => undefined);
+          void getCurrentWindow().hide().catch(() => undefined);
         }
       } else if (pending.kind === 'tab') {
         closeDoc();
@@ -243,9 +243,16 @@ export default function App() {
     let disposed = false;
     void getCurrentWindow()
       .onCloseRequested((event) => {
-        if (!docDirtyRef.current) return;
+        // Closing the window is not quitting: the host keeps serving the
+        // workspace to paired phones until Quit is chosen from the tray. An
+        // unsaved edit still gets its dialog, because hiding a window is not a
+        // reason to lose text.
         event.preventDefault();
-        setGuard({ kind: 'close' });
+        if (docDirtyRef.current) {
+          setGuard({ kind: 'close' });
+          return;
+        }
+        void getCurrentWindow().hide().catch(() => undefined);
       })
       .then((stop) => {
         if (disposed) stop();
@@ -409,7 +416,7 @@ export default function App() {
             <p className="small muted">
               “{doc?.name}” has edits that are not on this PC yet.{' '}
               {closingApp
-                ? 'Save them before DocWorkspace closes, or keep editing.'
+                ? 'Save them before the window closes. DocWorkspace keeps running in the tray so your phone can still reach this workspace.'
                 : 'Save before leaving, or keep editing.'}
             </p>
             <div className="row" style={{ justifyContent: 'flex-end', marginTop: 18 }}>

@@ -21,6 +21,57 @@ pub static SERVER_PORT: OnceLock<u16> = OnceLock::new();
 pub static RECOVERY_REPORT: OnceLock<String> = OnceLock::new();
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Tray icon with the two actions that matter: bring the window back, and quit.
+///
+/// Closing the window hides it; the host keeps serving the phone. Without an
+/// explicit Quit, a background process that serves documents would be
+/// impossible to stop, which is why Quit sits second in the menu rather than
+/// behind a settings screen.
+fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let open = MenuItem::with_id(app, "open", "Open DocWorkspace", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit DocWorkspace", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id("docworkspace")
+        .tooltip("DocWorkspace — your workspace is available to your phone")
+        .menu(&menu)
+        // A left click opens the window; the menu is a right-click affordance,
+        // which is what Windows users expect from a tray icon.
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_main_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 pub fn run() {
     let _ = db::db();
     let report = recovery::run_startup_recovery();
@@ -78,6 +129,16 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // The tray is the difference between a document viewer and a
+            // workspace: it keeps the host serving when the window is closed.
+            // A failure here must not stop the app from running, so it is
+            // reported and ignored rather than propagated.
+            if let Err(e) = build_tray(app.handle()) {
+                eprintln!("[tray] could not create the tray icon: {e}");
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::host_info,
             commands::server_status,
@@ -111,6 +172,16 @@ pub fn run() {
             commands::open_external,
             commands::reveal_document,
         ])
+        .on_window_event(|window, event| {
+            // Closing the window is not quitting. The frontend intercepts the
+            // same event to keep an unsaved edit dialog on screen; if the window
+            // is closed with nothing unsaved, it is hidden and the host keeps
+            // serving. Quit lives in the tray menu.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running DocWorkspace");
 }

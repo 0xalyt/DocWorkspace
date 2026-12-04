@@ -528,7 +528,12 @@ class SyncEngine(
 
     /** Explicit user choice: overwrite the host with the local version. */
     suspend fun keepMine(conflict: ConflictEntity): Report {
-        val client = api() ?: return Report(0, 0, 0, 0, "Not connected to a host")
+        // Reaching the host is the queue's job: a failed attempt leaves the op
+        // in place, which is exactly what the conflict screen has to show. A
+        // separate liveness request here used to run after the decision had
+        // already been recorded, and could turn a completed choice into an
+        // error dialog.
+        api() ?: return Report(0, 0, 0, 0, "Not connected to a host")
         val op = OutboxEntity(
             opId = UUID.randomUUID().toString(),
             fileId = conflict.fileId,
@@ -557,7 +562,6 @@ class SyncEngine(
         if (db.outboxDao().find(op.opId) == null) {
             db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
         }
-        client.health()
         return report
     }
 
