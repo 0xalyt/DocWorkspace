@@ -17,7 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MirrorEntity::class,
     ],
     version = 5,
-    exportSchema = false,
+    // Exported so a migration can be tested against a real previous version.
+    // Without it, no migration test is even possible, and an update that fails
+    // to migrate is a crash loop on first launch.
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun hostDao(): HostDao

@@ -6,24 +6,65 @@ plugins {
 
 kapt {
     correctErrorTypes = true
+    arguments {
+        // Export the schema so a migration can be tested against a real previous
+        // version instead of being hand-written and hoped for.
+        arg("room.schemaLocation", "$projectDir/schemas")
+        arg("room.incremental", "true")
+    }
 }
 
-def keystorePropsFile = rootProject.file('keystore.properties')
-def keystoreProps = new Properties()
-if (keystorePropsFile.exists()) {
-    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+/*
+ * Signing material never lives in this repository.
+ *
+ * Resolution order:
+ *   1. DOCWORKSPACE_KEYSTORE / DOCWORKSPACE_STORE_PASSWORD / DOCWORKSPACE_KEY_ALIAS
+ *      / DOCWORKSPACE_KEY_PASSWORD in the environment (CI, or a signed release).
+ *   2. A directory outside the project: DOCWORKSPACE_SIGNING_DIR, defaulting to
+ *      ~/.docworkspace-signing, holding docworkspace-release.jks and
+ *      keystore.properties.
+ *
+ * A release build without it now fails instead of quietly producing an unsigned
+ * artefact that cannot be installed over an existing installation.
+ */
+def signingDir = file(
+    System.getenv('DOCWORKSPACE_SIGNING_DIR')
+        ?: "${System.getProperty('user.home')}/.docworkspace-signing"
+)
+def keystoreFile = System.getenv('DOCWORKSPACE_KEYSTORE')
+    ? file(System.getenv('DOCWORKSPACE_KEYSTORE'))
+    : new File(signingDir, 'docworkspace-release.jks')
+def signingPropsFile = new File(signingDir, 'keystore.properties')
+def signingProps = new Properties()
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+
+def storePasswordValue = System.getenv('DOCWORKSPACE_STORE_PASSWORD') ?: signingProps['storePassword']
+def keyPasswordValue = System.getenv('DOCWORKSPACE_KEY_PASSWORD') ?: signingProps['keyPassword']
+def keyAliasValue = System.getenv('DOCWORKSPACE_KEY_ALIAS') ?: signingProps['keyAlias']
+def hasSigning = keystoreFile.exists() && storePasswordValue && keyPasswordValue && keyAliasValue
+
+if (!hasSigning) {
+    logger.lifecycle(
+        "DocWorkspace: no release signing configured (looked for ${keystoreFile}). " +
+            "Debug builds are unaffected; a release build will stop with an explanation."
+    )
 }
 
 android {
     namespace 'com.docworkspace.app'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId "com.docworkspace.app"
+        // Android 8.0 is the floor: it is the first release with the adaptive
+        // icon and notification behaviour the app relies on.
         minSdk 26
-        targetSdk 34
-        versionCode 1
-        versionName "1.0.0"
+        // Google Play requires API 36 for new apps and updates since 31 Aug 2026.
+        targetSdk 36
+        versionCode 2
+        versionName "1.1.0"
     }
 
     buildFeatures {
@@ -44,22 +85,70 @@ android {
         unitTests.includeAndroidResources = true
     }
 
+    sourceSets {
+        // Room's exported schemas are an asset source for migration tests.
+        androidTest.assets.srcDirs += files("$projectDir/schemas")
+        test.assets.srcDirs += files("$projectDir/schemas")
+    }
+
     signingConfigs {
-        release {
-            if (keystorePropsFile.exists()) {
-                storeFile rootProject.file(keystoreProps['storeFile'])
-                storePassword keystoreProps['storePassword']
-                keyAlias keystoreProps['keyAlias']
-                keyPassword keystoreProps['keyPassword']
+        if (hasSigning) {
+            release {
+                storeFile keystoreFile
+                storePassword storePasswordValue
+                keyAlias keyAliasValue
+                keyPassword keyPasswordValue
+                enableV1Signing false
+                enableV2Signing true
+                enableV3Signing true
+                enableV4Signing true
             }
         }
     }
 
     buildTypes {
         release {
+            // Shrinking stays off until the release build has been exercised on a
+            // device twice: JSON wire models are parsed reflectively, and a bad
+            // keep rule would only show up at runtime, on a release build, in the
+            // field. See QUALITY_ACCEPTANCE_CRITERIA.md G7.
             minifyEnabled false
-            signingConfig signingConfigs.release
+            if (hasSigning) {
+                signingConfig signingConfigs.release
+            }
         }
+        debug {
+            applicationIdSuffix ""
+        }
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/AL2.0', 'META-INF/LGPL2.1']
+        }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    def buildingRelease = graph.allTasks.any { task ->
+        def name = task.name.toLowerCase()
+        (name.contains('assemble') || name.contains('bundle')) && name.contains('release')
+    }
+    if (buildingRelease && !hasSigning) {
+        throw new GradleException(
+            """
+            DocWorkspace: a release build needs the upload key, and none was found.
+
+            Set DOCWORKSPACE_KEYSTORE and DOCWORKSPACE_STORE_PASSWORD /
+            DOCWORKSPACE_KEY_PASSWORD / DOCWORKSPACE_KEY_ALIAS, or place
+            docworkspace-release.jks and keystore.properties in
+            ${signingDir}.
+
+            Signing material must not live inside this repository. The keystore
+            that shipped in the project tree is considered compromised: rotate it
+            with Play App Signing before publishing.
+            """.stripIndent()
+        )
     }
 }
 
@@ -86,4 +175,9 @@ dependencies {
     testImplementation 'org.robolectric:robolectric:4.14.1'
     testImplementation 'androidx.test:core:1.6.1'
     testImplementation 'androidx.work:work-testing:2.9.0'
+    // Migration tests read the exported schema; the same version as the runtime.
+    testImplementation 'androidx.room:room-testing:2.6.1'
+    androidTestImplementation 'androidx.room:room-testing:2.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
 }

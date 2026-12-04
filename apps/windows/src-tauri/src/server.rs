@@ -348,6 +348,11 @@ async fn roots(headers: HeaderMap) -> Response {
     // A paired device sees only the shares it may actually read. Filtering in
     // the UI was never enough: the envelope previously listed every approved
     // share name and file count to any valid token.
+    //
+    // The body is always an object with a `roots` array, never a bare array: an
+    // array root token makes the phone's strict parser fail with
+    // `Expected BEGIN_OBJECT but was BEGIN_ARRAY`. `protocol_tests` pins the
+    // envelope shape independently of this handler.
     let device = match authorize(&headers) {
         Ok(id) => id,
         Err(e) => return e.into_response(),
@@ -390,8 +395,13 @@ async fn roots(headers: HeaderMap) -> Response {
 /// (`net/Models.kt` → `RootsResponse`). Kept as a free function so the shape
 /// can be pinned by a test without a database.
 ///
-/// Never return a bare array here: an array root token makes the phone's
-/// strict parser fail with `Expected BEGIN_OBJECT but was BEGIN_ARRAY`.
+/// Pins the `/v1/roots` envelope shape without needing a database, the way
+/// `protocol_tests` uses it. Test-only so the release build carries no unused
+/// function and no warning.
+///
+/// Never return a bare array here: an array root token makes the phone's strict
+/// parser fail with `Expected BEGIN_OBJECT but was BEGIN_ARRAY`.
+#[cfg(test)]
 pub fn roots_body(roots: Vec<(String, String, String)>) -> serde_json::Value {
     let items = roots
         .into_iter()

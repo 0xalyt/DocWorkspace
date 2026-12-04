@@ -426,19 +426,24 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
             "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, updated_at = ?5 WHERE id = ?6",
             params![size, new_rev, op.content_hash, db::now_ms(), db::now_ms(), file.id],
         )?;
-        conn.execute(
-            "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                uuid::Uuid::now_v7().to_string(),
-                file.id,
-                file.rev,
-                file.content_hash,
-                file.size,
-                backup_path.to_string_lossy().to_string(),
-                db::now_ms()
-            ],
-        )?;
+        // No copy means the policy declined (too large, empty, or already
+        // stored), not that the save is unprotected: the previous bytes are
+        // either unrepresentable as a snapshot or already restorable.
+        if let Some(path) = &backup_path {
+            conn.execute(
+                "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    uuid::Uuid::now_v7().to_string(),
+                    file.id,
+                    file.rev,
+                    file.content_hash,
+                    file.size,
+                    path.to_string_lossy().to_string(),
+                    db::now_ms()
+                ],
+            )?;
+        }
         conn.execute(
             "UPDATE ops SET state = 'COMMITTED', new_rev = ?1, new_hash = ?2, updated_at = ?3 WHERE op_id = ?4",
             params![new_rev, op.content_hash, db::now_ms(), op.op_id],
@@ -644,7 +649,42 @@ fn external_change_conflict(
     })
 }
 
-fn backup_version(file: &index::FileRow, source: &Path) -> Result<PathBuf> {
+/// Capture the bytes a write is about to replace.
+///
+/// `Ok(None)` means the policy chose not to keep a copy: the file is empty or
+/// larger than `SNAPSHOT_MAX_BYTES`, or this exact content is already stored.
+/// `Err` means a copy was needed and failed, which must reject the write rather
+/// than proceed unprotected.
+///
+/// This used to copy unconditionally, so twenty saves of a 500 MB document
+/// could cost 10 GB while a scan of the same document stored nothing at all.
+/// One policy now applies to every path that keeps a version.
+fn backup_version(file: &index::FileRow, source: &Path) -> Result<Option<PathBuf>> {
+    let size = std::fs::metadata(source)
+        .map(|meta| meta.len() as i64)
+        .unwrap_or(file.size);
+    if size <= 0 || size > index::SNAPSHOT_MAX_BYTES || file.content_hash.is_empty() {
+        return Ok(None);
+    }
+
+    // The same content may already be on disk from an earlier save, a scan or a
+    // restore. Re-copying it would spend the same bytes twice and then let
+    // pruning delete a file another row still points at.
+    if let Ok(conn) = db::db().read() {
+        let existing: Option<String> = conn
+            .query_row(
+                "SELECT path FROM versions WHERE file_id = ?1 AND content_hash = ?2 LIMIT 1",
+                params![file.id, file.content_hash],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(path) = existing {
+            if Path::new(&path).is_file() {
+                return Ok(None);
+            }
+        }
+    }
+
     let dir = db::backups_dir().join(&file.id);
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}-{}.bak", file.rev, db::now_ms()));
@@ -652,7 +692,7 @@ fn backup_version(file: &index::FileRow, source: &Path) -> Result<PathBuf> {
     if let Ok(handle) = std::fs::File::open(&path) {
         let _ = handle.sync_all();
     }
-    Ok(path)
+    Ok(Some(path))
 }
 
 fn prune_versions(file_id: &str, keep: usize) {
@@ -823,7 +863,7 @@ pub fn restore_content(
 
     // Keep what is on disk now, so a rollback is itself reversible.
     let backup_path = if on_disk.is_some() {
-        backup_version(&file, &target).ok()
+        backup_version(&file, &target).ok().flatten()
     } else {
         None
     };

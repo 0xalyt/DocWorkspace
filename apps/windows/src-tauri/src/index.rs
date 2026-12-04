@@ -8,6 +8,36 @@ use crate::db;
 use crate::paths;
 use crate::util;
 
+/// True when the index already proves this file's content cannot have changed.
+///
+/// `has_version` keeps the first scan after an upgrade honest: a file with no
+/// stored version is read once so a snapshot can be backfilled. A file above
+/// the snapshot ceiling can never gain one, so requiring a version would read
+/// that file on every pass forever — exactly the cost this check removes.
+///
+/// `mtime == 0` means the platform did not report a modification time; the
+/// bytes are read rather than guessed at.
+fn unchanged_by_metadata(
+    size: i64,
+    mtime: i64,
+    indexed_size: i64,
+    indexed_mtime: i64,
+    has_version: bool,
+) -> bool {
+    mtime != 0
+        && size == indexed_size
+        && mtime == indexed_mtime
+        && (has_version || size > SNAPSHOT_MAX_BYTES)
+}
+
+/// Snapshots are capped so version history can never silently eat the disk.
+/// One value, used by every write path: the save path used to copy a file of
+/// any size while the scan path refused anything above this.
+pub(crate) const SNAPSHOT_MAX_BYTES: i64 = 8 * 1024 * 1024;
+
+/// How many restorable versions are kept per document.
+pub(crate) const SNAPSHOT_KEEP: usize = 20;
+
 /// One approved resource. A folder grant exposes its permitted contents; a
 /// file grant exposes exactly one document and never its parent folder.
 #[derive(Serialize, Clone)]
@@ -977,13 +1007,72 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 continue;
             }
             let path = entry.path();
-            match paths::rel_from_root(&canonical, path) {
+            match paths::rel_from_canonical_root(&canonical, path) {
                 Ok(rel) => list.push((path.to_path_buf(), rel)),
                 Err(_) => continue,
             }
         }
         (canonical, list)
     };
+
+    // ---- cheap change detection -----------------------------------------
+    //
+    // Reconciliation used to read and hash every byte of every approved folder
+    // on every pass. Measured on 1,501 unchanged files that cost 1,128 ms, and
+    // the pass runs every sixty seconds: a workspace of 50,000 documents spent
+    // most of every minute reading a disk that had not changed at all.
+    //
+    // A file whose size and modification time already match the index cannot
+    // have different content, so it is skipped without being opened. Two
+    // exceptions keep the index honest:
+    //
+    //   * a file with no stored version is still read once, because that pass
+    //     is what backfills snapshots for a database upgraded from a build
+    //     that never kept them;
+    //   * a file too large to snapshot is not forced through that path, since
+    //     it can never gain a version and would otherwise be read forever.
+    //
+    // Content is still verified wherever it matters: before a write replaces a
+    // file, and when its bytes are served. A change made by another program
+    // that deliberately preserves the modification time is therefore not seen
+    // until the file is read or written, which is the same guarantee every
+    // metadata-based synchroniser makes.
+    struct Known {
+        id: String,
+        size: i64,
+        mtime: i64,
+        has_version: bool,
+    }
+    let mut known: std::collections::HashMap<String, Known> = std::collections::HashMap::new();
+    if let Ok(conn) = db::db().read() {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT f.id, f.rel_path, f.size, f.mtime,
+                    EXISTS(SELECT 1 FROM versions v WHERE v.file_id = f.id)
+             FROM files f WHERE f.root_id = ?1 AND f.deleted = 0",
+        ) {
+            if let Ok(rows) = stmt.query_map([&root.root_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)? != 0,
+                ))
+            }) {
+                for (id, rel, size, mtime, has_version) in rows.flatten() {
+                    known.insert(
+                        rel,
+                        Known {
+                            id,
+                            size,
+                            mtime,
+                            has_version,
+                        },
+                    );
+                }
+            }
+        }
+    }
 
     // Hash before taking the database lock. The scan used to hold the single
     // SQLite connection for its whole duration, so a large root blocked every
@@ -996,6 +1085,10 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
         mtime: i64,
         hash: String,
     }
+    // Files proven unchanged by (size, mtime) are carried straight into the
+    // transaction as "seen" so the tombstone pass does not mistake them for
+    // deleted files.
+    let mut unchanged: Vec<(String, String)> = Vec::new();
     let scanned: Vec<Scanned> = candidates
         .into_iter()
         .filter_map(|(path, rel)| {
@@ -1007,6 +1100,22 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
+            let mut unchanged_id: Option<String> = None;
+            if let Some(previous) = known.get(rel.as_str()) {
+                if unchanged_by_metadata(
+                    size,
+                    mtime,
+                    previous.size,
+                    previous.mtime,
+                    previous.has_version,
+                ) {
+                    unchanged_id = Some(previous.id.clone());
+                }
+            }
+            if let Some(id) = unchanged_id {
+                unchanged.push((id, rel));
+                return None;
+            }
             let hash = util::blake3_file(&path).ok()?;
             let name = path
                 .file_name()
@@ -1026,8 +1135,13 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
     let conn = db::db().conn();
     let tx = conn.unchecked_transaction()?;
     let mut seen: Vec<(String, String)> = Vec::new();
-    let mut files = 0i64;
+    // Unchanged files still count as present, so `files` keeps its meaning and
+    // the tombstone pass below leaves them alone.
+    let mut files = unchanged.len() as i64;
     let mut changed = 0i64;
+    for (id, rel) in unchanged {
+        seen.push((id, rel));
+    }
 
     for item in scanned {
         let Scanned {
@@ -1119,8 +1233,12 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
     drop(dtmt);
 
     let mut removed = 0i64;
+    // A set, not a scan of `seen` per row: the pairwise search was quadratic in
+    // the number of documents and dominated a pass on a large folder.
+    let present: std::collections::HashSet<&str> =
+        seen.iter().map(|(id, _)| id.as_str()).collect();
     for (id, _rel) in known {
-        if !seen.iter().any(|(seen_id, _)| seen_id == &id) {
+        if !present.contains(id.as_str()) {
             tx.execute(
                 "UPDATE files SET deleted = 1, updated_at = ?1 WHERE id = ?2",
                 params![db::now_ms(), id],
@@ -1143,9 +1261,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
 /// Store one file version on its own connection. Used before a delete, where
 /// the caller is not already inside the scan's transaction.
 fn store_version_file(file_id: &str, rev: i64, hash: &str, size: i64, source: &Path) -> bool {
-    const MAX_SNAPSHOT_BYTES: i64 = 8 * 1024 * 1024;
-    const KEEP: usize = 20;
-    if size <= 0 || size > MAX_SNAPSHOT_BYTES || hash.is_empty() {
+    if size <= 0 || size > SNAPSHOT_MAX_BYTES || hash.is_empty() {
         return false;
     }
     let conn = db::db().conn();
@@ -1196,7 +1312,7 @@ fn store_version_file(file_id: &str, rev: i64, hash: &str, size: i64, source: &P
                 .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
-        for (id, path) in rows.into_iter().skip(KEEP) {
+        for (id, path) in rows.into_iter().skip(SNAPSHOT_KEEP) {
             let _ = conn.execute("DELETE FROM versions WHERE id = ?1", [&id]);
             let _ = std::fs::remove_file(&path);
         }
@@ -1215,9 +1331,7 @@ fn record_safety_snapshot(
     size: i64,
     source: &Path,
 ) -> bool {
-    const MAX_SNAPSHOT_BYTES: i64 = 8 * 1024 * 1024;
-    const KEEP: usize = 20;
-    if size <= 0 || size > MAX_SNAPSHOT_BYTES || hash.is_empty() {
+    if size <= 0 || size > SNAPSHOT_MAX_BYTES || hash.is_empty() {
         return false;
     }
     let newest: Option<String> = tx
@@ -1255,7 +1369,7 @@ fn record_safety_snapshot(
             db::now_ms()
         ],
     );
-    prune_snapshot_files(tx, file_id, KEEP);
+    prune_snapshot_files(tx, file_id, SNAPSHOT_KEEP);
     stored.is_ok()
 }
 
@@ -1654,7 +1768,33 @@ pub fn register_new_file(root_id: &str, rel_path: &str, size: i64, hash: &str) -
 
 #[cfg(test)]
 mod tests {
-    use super::is_text_editable;
+    use super::{is_text_editable, unchanged_by_metadata, SNAPSHOT_MAX_BYTES};
+
+    /// Guards the reconciliation fast path. Losing this check silently returns
+    /// to reading every byte of every approved folder on every pass, which is
+    /// exactly the regression the perf probe exists to catch.
+    #[test]
+    fn unchanged_files_are_not_reread() {
+        let t = 1_700_000_000_000i64;
+        // Same size and time, with a version stored: nothing to read.
+        assert!(unchanged_by_metadata(120, t, 120, t, true));
+        // Any difference means the content may differ, so it is read.
+        assert!(!unchanged_by_metadata(121, t, 120, t, true));
+        assert!(!unchanged_by_metadata(120, t + 1, 120, t, true));
+        // No stored version: read once so a snapshot can be backfilled.
+        assert!(!unchanged_by_metadata(120, t, 120, t, false));
+        // Above the snapshot ceiling a version can never exist, so a file that
+        // large must still be skippable or it is read forever.
+        assert!(unchanged_by_metadata(
+            SNAPSHOT_MAX_BYTES + 1,
+            t,
+            SNAPSHOT_MAX_BYTES + 1,
+            t,
+            false
+        ));
+        // No modification time from the platform: never guess.
+        assert!(!unchanged_by_metadata(120, 0, 120, 0, true));
+    }
 
     #[test]
     fn editability_by_extension() {

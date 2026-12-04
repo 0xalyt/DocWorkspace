@@ -115,9 +115,19 @@ pub fn resolve_dir(root: &Path, rel: &str) -> Result<PathBuf> {
 /// Turn an absolute path inside a root into a canonical relative path with
 /// forward slashes.
 pub fn rel_from_root(root: &Path, absolute: &Path) -> Result<String> {
-    let root_canonical = canonical_root(root)?;
+    rel_from_canonical_root(&canonical_root(root)?, absolute)
+}
+
+/// The same relative path, for a root that has already been canonicalized.
+///
+/// A scan resolves its root once and then maps thousands of entries under it.
+/// Going through `rel_from_root` re-canonicalized and re-stat'ed the same
+/// folder for every file in it, which is two filesystem calls per document on
+/// every pass — a measurable share of a reconciliation that should be doing
+/// almost no work at all.
+pub fn rel_from_canonical_root(root_canonical: &Path, absolute: &Path) -> Result<String> {
     let relative = absolute
-        .strip_prefix(&root_canonical)
+        .strip_prefix(root_canonical)
         .context("path is outside root")?;
     Ok(relative
         .components()
