@@ -9,7 +9,12 @@ data class HomeStatus(
     val action: HomeAction?,
 )
 
-enum class HomeAction { SYNC, REVIEW, SETTINGS }
+/**
+ * The one thing the home screen offers. `RECONNECT` is separate from `SYNC`
+ * because when the PC is unreachable a sync attempt can only fail the same way:
+ * the honest action is to look for the computer again and say so.
+ */
+enum class HomeAction { SYNC, RECONNECT, REVIEW, SETTINGS }
 
 data class HomeSignals(
     val checking: Boolean,
@@ -65,7 +70,7 @@ object HomeSummary {
                 title = "Your PC is not reachable",
                 body = "Documents you kept offline still open. Edits stay saved here and are sent when it returns.",
                 tone = Tone.WARNING,
-                action = HomeAction.SYNC,
+                action = HomeAction.RECONNECT,
             )
 
             signals.pending > 0 -> HomeStatus(

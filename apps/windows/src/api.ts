@@ -89,6 +89,9 @@ export const restoreVersion = (versionId: string) =>
 export const createPairingSession = () => invoke<PairingSession>('create_pairing_session');
 export const listDevices = () => invoke<Device[]>('list_devices');
 export const revokeDevice = (deviceId: string) => invoke<void>('revoke_device', { deviceId });
+/** Renaming returns the fresh list, so a row can never show a name the host rejected. */
+export const renameDevice = (deviceId: string, name: string) =>
+  invoke<Device[]>('rename_device', { deviceId, name });
 
 export const workspaceStats = () => invoke<WorkspaceStats>('workspace_stats');
 export const recentFiles = (limit = 6) => invoke<RecentFile[]>('recent_files', { limit });

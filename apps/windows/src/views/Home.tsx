@@ -234,8 +234,9 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
       </section>
 
       <p className="page-footnote">
-        This PC holds the originals. Your phone keeps copies and sends edits back only when this
-        computer confirms them.
+        This PC holds the originals and serves them directly, so nothing leaves your network and
+        there is no account to sign in to. Your phone keeps copies and sends edits back only when
+        this computer confirms them.
       </p>
     </div>
   );

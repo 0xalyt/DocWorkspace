@@ -37,6 +37,10 @@ export function Devices({ host }: Props) {
   const [now, setNow] = useState(Date.now());
   const [confirmRevoke, setConfirmRevoke] = useState<Device | null>(null);
   const [revoking, setRevoking] = useState(false);
+  const [renaming, setRenaming] = useState<Device | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [renameBusy, setRenameBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState('');
 
@@ -47,6 +51,24 @@ export function Devices({ host }: Props) {
       window.setTimeout(() => setCopied(''), 1600);
     } catch {
       setCopied('');
+    }
+  };
+
+  /**
+   * The host returns the whole list after a rename, so the row can never show a
+   * name the host rejected and a stale poll cannot resurrect the old one.
+   */
+  const saveRename = async () => {
+    if (!renaming || renameBusy) return;
+    setRenameBusy(true);
+    setRenameError(null);
+    try {
+      setDevices(await api.renameDevice(renaming.device_id, renameValue));
+      setRenaming(null);
+    } catch (e) {
+      setRenameError(api.errorText(e));
+    } finally {
+      setRenameBusy(false);
     }
   };
 
@@ -358,6 +380,19 @@ export function Devices({ host }: Props) {
                     </div>
 
                     <div className="device-actions">
+                      {device.revoked ? null : (
+                        <button
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => {
+                            setRenaming(device);
+                            setRenameValue(device.name);
+                            setRenameError(null);
+                          }}
+                          title="Give this phone a name you recognise"
+                        >
+                          Rename
+                        </button>
+                      )}
                       <button
                         className="btn btn-sm btn-ghost"
                         onClick={() => void copy(device.device_id)}
@@ -434,6 +469,58 @@ export function Devices({ host }: Props) {
           ) : null}
         </section>
       </div>
+
+      {renaming ? (
+        <Dialog
+          title="Rename this phone"
+          onClose={() => setRenaming(null)}
+          actions={
+            <>
+              <button className="btn btn-ghost" onClick={() => setRenaming(null)} disabled={renameBusy}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => void saveRename()}
+                disabled={renameBusy || renameValue.trim().length === 0}
+              >
+                {renameBusy ? 'Saving…' : 'Save name'}
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">
+            The name appears only in this app. It changes nothing on the phone, and access stays
+            exactly as it is.
+          </p>
+          <div style={{ marginTop: 12 }}>
+            <label className="field-label" htmlFor="device-name">
+              Name
+            </label>
+            <input
+              id="device-name"
+              className="field"
+              value={renameValue}
+              maxLength={60}
+              data-autofocus="true"
+              aria-invalid={Boolean(renameError)}
+              aria-describedby={renameError ? 'device-name-error' : undefined}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void saveRename();
+              }}
+            />
+            {renameError ? (
+              <p className="small" id="device-name-error" role="alert" style={{ color: 'var(--danger)' }}>
+                {renameError}
+              </p>
+            ) : null}
+          </div>
+          <p className="small faint" style={{ marginTop: 8 }}>
+            Currently “{renaming.name}”.
+          </p>
+        </Dialog>
+      ) : null}
 
       {confirmRevoke ? (
         <Dialog

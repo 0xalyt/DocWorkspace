@@ -28,7 +28,10 @@ class HomeSummaryTest {
     @Test
     fun unreachablePcDoesNotClaimSuccess() {
         val status = HomeSummary.of(signals(connected = false))
-        assertEquals(HomeAction.SYNC, status.action)
+        // Syncing cannot succeed while the PC is unreachable, so offering "Sync
+        // now" would be a button that fails by design. The action is to look
+        // for the computer again.
+        assertEquals(HomeAction.RECONNECT, status.action)
         assertEquals("Your PC is not reachable", status.title)
         assertEquals(false, status.tone == com.docworkspace.app.core.Tone.SUCCESS)
     }

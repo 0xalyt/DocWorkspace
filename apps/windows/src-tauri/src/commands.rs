@@ -150,6 +150,38 @@ pub fn list_devices() -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Give a phone a name the user recognises.
+///
+/// The phone reports its own model name, which is a good default and a poor
+/// identifier: two phones of one model are indistinguishable in the list that
+/// decides who may read the user's files, and a model name says nothing about
+/// whose phone it is. The list is returned so the caller cannot keep a stale
+/// row after a rename.
+#[tauri::command]
+pub fn rename_device(device_id: String, name: String) -> Result<Vec<serde_json::Value>, String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("A device name cannot be empty.".to_string());
+    }
+    // Counted in characters rather than bytes: any script is allowed and the
+    // limit is about reading a row, not about storage.
+    if clean.chars().count() > 60 {
+        return Err("A device name can be at most 60 characters.".to_string());
+    }
+    let changed = {
+        let conn = db::db().conn();
+        conn.execute(
+            "UPDATE devices SET name = ?1 WHERE device_id = ?2",
+            rusqlite::params![clean, device_id],
+        )
+        .map_err(|e| e.to_string())?
+    };
+    if changed == 0 {
+        return Err("That device is no longer in the list.".to_string());
+    }
+    Ok(list_devices())
+}
+
 #[tauri::command]
 pub fn revoke_device(device_id: String) -> Result<(), String> {
     let conn = db::db().conn();

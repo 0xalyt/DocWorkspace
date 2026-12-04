@@ -155,6 +155,7 @@ pub fn run() {
             commands::create_pairing_session,
             commands::list_devices,
             commands::revoke_device,
+            commands::rename_device,
             commands::list_roots,
             commands::add_root,
             commands::add_files,

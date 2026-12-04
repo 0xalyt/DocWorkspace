@@ -393,6 +393,7 @@ private fun StatusCard(
                     HomeAction.REVIEW -> "Review"
                     HomeAction.SETTINGS -> "Sync details"
                     HomeAction.SYNC -> if (syncing) "Syncing…" else "Sync now"
+                    HomeAction.RECONNECT -> "Try again"
                     null -> "Open Files"
                 }
                 PrimaryButton(
@@ -404,6 +405,7 @@ private fun StatusCard(
                             HomeAction.REVIEW -> onNavigate(Tab.CONFLICTS)
                             HomeAction.SETTINGS -> onNavigate(Tab.SETTINGS)
                             HomeAction.SYNC -> controller.syncNow()
+                            HomeAction.RECONNECT -> controller.checkConnection()
                             null -> onNavigate(Tab.BROWSE)
                         }
                     },
