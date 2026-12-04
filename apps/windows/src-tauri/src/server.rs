@@ -883,3 +883,22 @@ async fn conflicts(headers: HeaderMap) -> Response {
     };
     Json(crate::recovery::list_conflicts_for_device(&device)).into_response()
 }
+
+#[cfg(test)]
+mod pq_tests {
+    /// Pins the property the `prefer-post-quantum` Cargo feature exists for: the
+    /// hybrid group is first in the provider's preference order, so a client
+    /// that offers it negotiates it. Without the feature the group is still
+    /// available but classical X25519 wins, which is the state this test was
+    /// written to prevent from returning unnoticed.
+    #[test]
+    fn post_quantum_group_is_preferred() {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let first = provider.kx_groups.first().expect("a key exchange group");
+        assert_eq!(
+            first.name(),
+            rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768.name(),
+            "the host must prefer X25519MLKEM768 over a classical-only group"
+        );
+    }
+}

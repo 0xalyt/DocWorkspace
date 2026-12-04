@@ -29,7 +29,12 @@ chrono = "0.4"
 axum = { version = "0.7", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
 tower = { version = "0.4", features = ["util"] }
-rustls = { version = "0.23", features = ["tls12"] }
+# `prefer-post-quantum` makes X25519MLKEM768 the highest-priority key exchange
+# group. The hybrid group protects recorded traffic against a future quantum
+# attacker, and degrades to classical X25519 for clients that cannot offer it
+# (Android below the version whose TLS stack ships ML-KEM), so there is no flag
+# day and no certificate change.
+rustls = { version = "0.23", features = ["tls12", "prefer-post-quantum"] }
 tokio-rustls = "0.26"
 rcgen = "0.13"
 anyhow = "1.0"
