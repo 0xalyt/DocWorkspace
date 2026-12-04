@@ -43,6 +43,12 @@ export function errorText(error: unknown): string {
 }
 
 export const hostInfo = () => invoke<HostInfo>('host_info');
+
+/** Whether Windows will start the workspace for this user at sign-in. */
+export const autostartEnabled = () => invoke<boolean>('autostart_enabled');
+
+/** Returns what the operating system actually recorded, not what was asked. */
+export const setAutostart = (enabled: boolean) => invoke<boolean>('set_autostart', { enabled });
 export const serverStatus = () => invoke<ServerStatus>('server_status');
 
 export const listRoots = () => invoke<Root[]>('list_roots');

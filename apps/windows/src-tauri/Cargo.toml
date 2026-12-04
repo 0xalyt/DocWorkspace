@@ -23,6 +23,11 @@ tauri-build = { version = "2", features = [] }
 # fails with what looks like a network error.
 tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
 tauri-plugin-dialog = "2"
+# A second launch must focus the first instance instead of starting a second
+# host that competes for the same port range and the same database.
+tauri-plugin-single-instance = "2"
+# "Run at sign-in" is what makes the workspace available after a reboot.
+tauri-plugin-autostart = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rusqlite = { version = "0.31", features = ["bundled"] }

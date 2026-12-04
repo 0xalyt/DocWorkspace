@@ -551,3 +551,25 @@ pub fn server_status() -> serde_json::Value {
         "proto_version": crate::server::PROTO_VERSION,
     })
 }
+
+/// "Run at sign-in": whether Windows will start the workspace for the user.
+#[tauri::command]
+pub fn autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+/// Turn "run at sign-in" on or off. Reading it back is the caller's job, so the
+/// UI always shows what the operating system actually recorded rather than what
+/// the toggle wishes were true.
+#[tauri::command]
+pub fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    if enabled {
+        launcher.enable().map_err(|e| e.to_string())?;
+    } else {
+        launcher.disable().map_err(|e| e.to_string())?;
+    }
+    launcher.is_enabled().map_err(|e| e.to_string())
+}

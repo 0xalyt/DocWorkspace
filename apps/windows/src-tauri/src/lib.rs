@@ -128,6 +128,16 @@ pub fn run() {
     });
 
     tauri::Builder::default()
+        // First, before anything else can claim state: a second launch focuses
+        // the running window instead of starting a rival host on the same
+        // database and port range.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main_window(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // The tray is the difference between a document viewer and a
@@ -171,6 +181,8 @@ pub fn run() {
             commands::resolve_unknown_op,
             commands::open_external,
             commands::reveal_document,
+            commands::autostart_enabled,
+            commands::set_autostart,
         ])
         .on_window_event(|window, event| {
             // Closing the window is not quitting. The frontend intercepts the

@@ -86,6 +86,85 @@ function AppearanceCard({
   );
 }
 
+/**
+ * The two things that decide whether the workspace is there tomorrow: it keeps
+ * running after the window closes, and it starts itself after a sign-in.
+ */
+function AvailabilityCard({ notify }: { notify: Props['notify'] }) {
+  const [autostart, setAutostartState] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .autostartEnabled()
+      .then((value) => {
+        if (!cancelled) setAutostartState(value);
+      })
+      .catch(() => {
+        if (!cancelled) setAutostartState(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggle = async () => {
+    if (autostart === null || busy) return;
+    setBusy(true);
+    try {
+      const next = await api.setAutostart(!autostart);
+      setAutostartState(next);
+      notify(
+        next
+          ? 'DocWorkspace will start when you sign in.'
+          : 'DocWorkspace will not start automatically.',
+        'success',
+      );
+    } catch (e) {
+      notify(api.errorText(e), 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card card-pad">
+      <div className="section-head">
+        <div>
+          <h2>Keeping the workspace available</h2>
+          <div className="small faint">
+            Closing the window leaves DocWorkspace running in the tray, so your phone can still
+            reach this workspace. Quit from the tray icon when you want it to stop.
+          </div>
+        </div>
+      </div>
+      <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div>
+          <strong>Start when I sign in</strong>
+          <div className="small faint">
+            {autostart === null
+              ? 'Not available in this build'
+              : autostart
+                ? 'On — the workspace is available again after a restart'
+                : 'Off — open DocWorkspace after signing in'}
+          </div>
+        </div>
+        <button
+          className="btn"
+          role="switch"
+          aria-checked={autostart === true}
+          aria-label="Start DocWorkspace when I sign in"
+          disabled={autostart === null || busy}
+          onClick={() => void toggle()}
+        >
+          {busy ? 'Saving…' : autostart ? 'Turn off' : 'Turn on'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function Settings({ host, notify, onChanged }: Props) {
   const [roots, setRoots] = useState<Root[]>([]);
   const [stats, setStats] = useState<WorkspaceStats | null>(null);
@@ -588,6 +667,8 @@ export function Settings({ host, notify, onChanged }: Props) {
         </section>
 
         <AppearanceCard mode={appearance} onChange={chooseAppearance} />
+
+        <AvailabilityCard notify={notify} />
 
         <div className="split">
           <section className="card card-pad">
