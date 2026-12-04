@@ -397,22 +397,6 @@ export function IconButton({
 }
 
 /** A horizontal control strip. Wraps instead of clipping at narrow widths. */
-export function Toolbar({
-  label,
-  children,
-  className = '',
-}: {
-  label?: string;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={`toolbar${className ? ` ${className}` : ''}`} role="toolbar" aria-label={label}>
-      {children}
-    </div>
-  );
-}
-
 /** Search input with the glyph inside the field and an optional shortcut hint. */
 export function SearchField({
   value,
@@ -485,22 +469,6 @@ export function Tabs({
 }
 
 /** A dot plus a short state sentence; colour is never the only signal. */
-export function StatusIndicator({
-  state,
-  children,
-}: {
-  state: 'online' | 'offline' | 'warning' | 'pending';
-  children: ReactNode;
-}) {
-  const dot = state === 'offline' ? 'dot offline' : state === 'warning' || state === 'pending' ? 'dot warn' : 'dot';
-  return (
-    <span className="status-indicator">
-      <span className={dot} aria-hidden />
-      <span>{children}</span>
-    </span>
-  );
-}
-
 /** The host connection card in the rail; opens Settings. */
 export function SyncStatus({
   state,
@@ -552,36 +520,10 @@ export function ProgressBar({
       aria-valuemax={100}
       aria-valuenow={indeterminate ? undefined : Math.round(pct)}
     >
-      <span style={indeterminate ? undefined : { width: `${pct}%` }} />
+      {/* Scaled, not resized: the bar animates on the compositor, so progress
+          never triggers layout while a scan or a save is running. */}
+      <span style={indeterminate ? undefined : { transform: `scaleX(${pct / 100})` }} />
     </div>
-  );
-}
-
-/** Compact card for a recently changed document. */
-export function DocumentCard({
-  name,
-  path,
-  meta,
-  onClick,
-  icon = 'file',
-}: {
-  name: string;
-  path?: string;
-  meta?: ReactNode;
-  onClick: () => void;
-  icon?: IconName;
-}) {
-  return (
-    <button type="button" className="doc-card" onClick={onClick} aria-label={`Open ${name}`}>
-      <span className="doc-card-icon">
-        <Icon name={icon} size={16} />
-      </span>
-      <span className="doc-card-copy">
-        <span className="doc-card-name">{name}</span>
-        {path ? <span className="doc-card-path">{path}</span> : null}
-      </span>
-      {meta ? <span className="doc-card-foot">{meta}</span> : null}
-    </button>
   );
 }
 
@@ -615,11 +557,6 @@ export function ErrorState({
   );
 }
 
-/** A single placeholder line that matches the text it replaces. */
-export function SkeletonText({ width = '60%' }: { width?: string }) {
-  return <span className="skeleton skeleton-text" style={{ width }} aria-hidden />;
-}
-
 export function Spinner({ label }: { label?: string }) {
   return (
     <span className="row small muted" role="status">
@@ -646,38 +583,5 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
         </div>
       ))}
     </div>
-  );
-}
-
-export function Section({
-  title,
-  subtitle,
-  action,
-  children,
-  pad = true,
-}: {
-  title: string;
-  subtitle?: string;
-  action?: ReactNode;
-  children: ReactNode;
-  pad?: boolean;
-}) {
-  return (
-    <section className="card">
-      <div className="section-head card-pad" style={{ paddingBottom: 4 }}>
-        <div>
-          <h2>{title}</h2>
-          {subtitle ? (
-            <div className="small faint" style={{ marginTop: 2 }}>
-              {subtitle}
-            </div>
-          ) : null}
-        </div>
-        {action}
-      </div>
-      <div className={pad ? 'card-pad' : undefined} style={pad ? { paddingTop: 0 } : undefined}>
-        {children}
-      </div>
-    </section>
   );
 }

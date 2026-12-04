@@ -292,15 +292,8 @@ h3 {
 :focus-visible {
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: var(--focus-offset);
-}
-
-/* Inside clipped rows the ring sits inside the bounds instead of being cut. */
-.doc-row:focus-visible,
-.file-row:focus-visible,
-.list-item:focus-visible,
-.root-item:focus-visible,
-.doc-card:focus-visible,
-.approved-row:focus-visible {
+}/* Inside clipped rows the ring sits inside the bounds instead of being cut. */
+.doc-row:focus-visible, .file-row:focus-visible, .list-item:focus-visible, .root-item:focus-visible, .approved-row:focus-visible {
   outline-offset: -2px;
   border-radius: 0;
 }
@@ -554,18 +547,6 @@ h3 {
   line-height: 1;
 }
 
-/* ---- status ---- */
-
-.status-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  font-size: var(--text-sm);
-  color: var(--text-2);
-  white-space: nowrap;
-}
-
 .status-indicator .dot {
   width: 8px;
   height: 8px;
@@ -617,13 +598,6 @@ h3 {
   white-space: nowrap;
 }
 
-/* The setup progress keeps its compact rail; only the inner track changes. */
-.home-progress {
-  height: auto;
-  background: none;
-  overflow: visible;
-}
-
 /* ---- progress ---- */
 
 .progress {
@@ -655,48 +629,6 @@ h3 {
   to {
     transform: translateX(310%);
   }
-}
-
-/* ============================================================
-   Document cards
-   ============================================================ */
-
-.doc-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
-  gap: var(--space-3);
-  padding: var(--space-4);
-}
-
-.doc-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color var(--motion-base) var(--motion-ease),
-    box-shadow var(--motion-base) var(--motion-ease),
-    transform var(--motion-base) var(--motion-ease);
-}
-
-@media (hover: hover) {
-  .doc-card:hover {
-    border-color: var(--line-2);
-    box-shadow: var(--elevation-1);
-    transform: translateY(-1px);
-  }
-}
-
-.doc-card:active {
-  transform: translateY(0);
 }
 
 .doc-card-icon {
@@ -778,13 +710,6 @@ h3 {
 
 .error-state .row {
   margin-top: var(--space-2);
-}
-
-/* ---- skeleton text ---- */
-
-.skeleton-text {
-  height: 10px;
-  border-radius: var(--radius-xs);
 }
 
 /* ============================================================
@@ -990,35 +915,14 @@ h3 {
     --row-min: 48px;
     --press-scale: 0.97;
   }
-}
+}/* ---- hover and focus: fast, neutral, no travel ---- */
 
-/* ---- hover and focus: fast, neutral, no travel ---- */
-
-.btn,
-.icon-btn,
-.doc-card,
-.list-item,
-.file-row,
-.host-card,
-.sync-status,
-.segmented button,
-.tabs [role='tab'],
-.field {
+.btn, .icon-btn, .list-item, .file-row, .host-card, .sync-status, .segmented button, .tabs [role='tab'], .field {
   transition-duration: var(--motion-fast);
   transition-timing-function: var(--ease-standard);
-}
+}/* ---- press: the surface answers the pointer ---- */
 
-/* ---- press: the surface answers the pointer ---- */
-
-.btn:active:not(:disabled),
-.icon-btn:active:not(:disabled),
-.segmented button:active:not(:disabled),
-.tabs [role='tab']:active,
-.host-card:active,
-.sync-status:active,
-.list-item:active,
-.file-row:active,
-.doc-card:active {
+.btn:active:not(:disabled), .icon-btn:active:not(:disabled), .segmented button:active:not(:disabled), .tabs [role='tab']:active, .host-card:active, .sync-status:active, .list-item:active, .file-row:active {
   transform: scale(var(--press-scale));
   transition-duration: var(--motion-press);
   transition-timing-function: var(--ease-spring);
@@ -1059,22 +963,9 @@ h3 {
   box-shadow:
     0 0 0 2px var(--surface),
     var(--elevation-1);
-}
+}/* ---- pointer hygiene ---- */
 
-/* ---- pointer hygiene ---- */
-
-.btn,
-.icon-btn,
-.tabs [role='tab'],
-.segmented button,
-.list-item,
-.file-row,
-.doc-card,
-.rail-item,
-.host-card,
-.sync-status,
-.chip,
-.tag {
+.btn, .icon-btn, .tabs [role='tab'], .segmented button, .list-item, .file-row, .rail-item, .host-card, .sync-status, .chip, .tag {
   /* Kills the double-tap-zoom delay on touch laptops. */
   touch-action: manipulation;
 }
@@ -1326,15 +1217,6 @@ h1 {
   box-shadow: var(--shadow-2);
 }
 
-.doc-card {
-  border-radius: var(--radius-lg);
-}
-
-.doc-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-2);
-}
-
 /* ---- controls: one radius family, a real press, a sheen on the primary ---- */
 
 .btn {
@@ -1490,8 +1372,6 @@ h1 {
   margin-bottom: 6px;
 }
 
-
-
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -1537,7 +1417,6 @@ h1 {
   font-weight: 560;
   letter-spacing: -0.01em;
 }
-
 
 .status-facts {
   margin-left: auto;
@@ -1793,4 +1672,83 @@ h1 {
 
 .root-meta > *:not(.root-path) {
   flex: none;
+}
+
+/* ============================================================
+   Motion — press, hover and state feedback
+   Every rule here animates transform, opacity, colour or a shadow.
+   Nothing animates width, height, top, left or margin, because those
+   force layout on every frame and make an otherwise fast app feel heavy.
+   ============================================================ */
+
+:root {
+  --press-y: 1px;
+}
+
+/* One press behaviour for everything a pointer can click. */
+.btn,
+.btn-icon,
+.icon-btn,
+.rail-item,
+.filter-chip,
+.tabs [role='tab'],
+.wl-row,
+.doc-row,
+.access-chip {
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+
+.btn:active:not(:disabled),
+.btn-icon:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.filter-chip:active,
+.tabs [role='tab']:active,
+.rail-item:active {
+  transform: translateY(var(--press-y));
+}
+
+/* Rows are large surfaces: a lift reads as a card, so the press darkens
+   instead, and the colour remains under reduced motion. */
+.wl-row:active,
+.doc-row:active {
+  background-color: var(--surface-3);
+}
+
+/* Disabled controls must not react to anything. */
+.btn:disabled,
+.btn-icon:disabled,
+.icon-btn:disabled,
+.rail-item:disabled {
+  transform: none;
+}
+
+/* A determinate bar grows from its left edge on the compositor. */
+.progress > span {
+  width: 100%;
+  transform-origin: left center;
+  transition: transform var(--motion-slow) var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* State still changes; it just arrives immediately. */
+  .btn:active:not(:disabled),
+  .btn-icon:active:not(:disabled),
+  .icon-btn:active:not(:disabled),
+  .filter-chip:active,
+  .tabs [role='tab']:active,
+  .rail-item:active {
+    transform: none;
+  }
+
+  /* A static skeleton must still read as "not content yet", so it keeps a
+     flat tint rather than a frozen gradient mid-sweep. */
+  .skeleton {
+    animation: none;
+    background: var(--surface-2);
+  }
 }

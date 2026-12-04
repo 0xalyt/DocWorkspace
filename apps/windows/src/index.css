@@ -1266,6 +1266,12 @@ button.status-pill {
   animation-delay: 78ms;
 }
 
+/* Past the first screenful the entry animation is invisible anyway, and a
+   2,000-row folder should not declare 2,000 animations on mount. */
+.doc-row:nth-of-type(n + 21) {
+  animation: none;
+}
+
 @keyframes row-in {
   from {
     opacity: 0;
@@ -1574,8 +1580,9 @@ button.status-pill {
   border-radius: 0;
   min-width: 3px;
   transform-origin: left center;
+  /* Grows on the compositor. A width transition here would force layout on
+     every frame for a bar that only changes when storage changes. */
   animation: meter-grow 560ms var(--ease) both;
-  transition: width var(--dur) var(--ease);
 }
 
 .meter.is-stacked span:nth-child(2) {
@@ -3340,108 +3347,8 @@ main {
   }
 }
 
-/* ---------- Overview ---------- */
-
-.home-hero {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 20px;
-}
-
-.home-status {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-}
-
 .home-status .dot {
   margin-top: 7px;
-}
-
-.home-status h2 {
-  margin: 0;
-  font-size: 20px;
-  letter-spacing: -0.02em;
-}
-
-.home-status p {
-  margin-top: 3px;
-  font-size: 13px;
-  max-width: 76ch;
-}
-
-.home-facts {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-
-.home-fact {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.home-fact strong {
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-}
-
-.home-fact span {
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-
-.home-actions {
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.home-address {
-  margin-left: auto;
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11px;
-  color: var(--text-3);
-  white-space: nowrap;
-}
-
-.home-setup {
-  margin-top: 14px;
-}
-
-.home-setup-head {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  justify-content: space-between;
-}
-
-.home-setup-head h2 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.home-progress {
-  width: 120px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--surface-3);
-  overflow: hidden;
-  flex: none;
-}
-
-.home-progress span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: width var(--dur-slow) var(--ease);
 }
 
 .setup-list {
@@ -3483,25 +3390,6 @@ main {
 
 .setup-step.is-done .setup-title {
   color: var(--text-2);
-}
-
-.home-recent {
-  margin-top: 14px;
-  overflow: hidden;
-}
-
-@media (max-width: 760px) {
-  .home-facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .home-address {
-    display: none;
-  }
-
-  .home-progress {
-    width: 70px;
-  }
 }
 
 /* ---------- Phase 5: desktop file management ---------- */
@@ -3922,3 +3810,4 @@ main {
     justify-content: flex-end;
   }
 }
+
