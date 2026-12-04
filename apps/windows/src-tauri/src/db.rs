@@ -137,6 +137,23 @@ fn migrate(conn: &Connection) -> Result<()> {
         [],
     )?;
 
+    // Which device produced the change this snapshot preserves. Without it a
+    // history row says a document changed but not whether the phone or the PC
+    // was responsible, which is the first question anyone asks of a bad edit.
+    let version_cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(versions)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        names.flatten().collect()
+    };
+    if !version_cols.iter().any(|c| c == "device") {
+        // Rows written before this column existed keep an empty value and are
+        // shown as "Unknown device" rather than guessed at.
+        conn.execute(
+            "ALTER TABLE versions ADD COLUMN device TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+
     // Operation proof and diagnostics. `base_hash` is the index hash the edit
     // was written against; recovery uses it to distinguish "the replace landed"
     // from "someone else changed the file". `detail` carries the human reason

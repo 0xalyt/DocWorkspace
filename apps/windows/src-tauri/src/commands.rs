@@ -353,39 +353,107 @@ pub fn save_document(
 pub fn list_versions(file_id: String) -> Vec<serde_json::Value> {
     let conn = db::db().conn();
     let mut stmt = match conn.prepare(
-        "SELECT id, rev, size, created_at FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 20",
+        "SELECT v.id, v.rev, v.size, v.created_at, v.device,
+                COALESCE((SELECT d.name FROM devices d WHERE d.device_id = v.device), '')
+           FROM versions v WHERE v.file_id = ?1 ORDER BY v.created_at DESC LIMIT 20",
     ) {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
     stmt.query_map([file_id], |row| {
+        let device: String = row.get(4)?;
+        let paired_name: String = row.get(5)?;
+        // "Which device made this change" should never be a database id. A row
+        // written before devices were recorded says so instead of guessing.
+        let device_name = if device == HOST_DEVICE_ID {
+            "This PC".to_string()
+        } else if paired_name.is_empty() {
+            if device.is_empty() {
+                "Unknown device".to_string()
+            } else {
+                "A device no longer paired".to_string()
+            }
+        } else {
+            paired_name
+        };
         Ok(json!({
             "version_id": row.get::<_, String>(0)?,
             "rev": row.get::<_, i64>(1)?,
             "size": row.get::<_, i64>(2)?,
             "created_at": row.get::<_, i64>(3)?,
+            "device_name": device_name,
         }))
     })
     .map(|r| r.filter_map(|x| x.ok()).collect())
     .unwrap_or_default()
 }
 
+/// A snapshot may be restored only if it is still the bytes the ledger recorded.
+/// Size is checked as well as the hash so a truncated file is caught even if a
+/// hash comparison is ever loosened.
+fn snapshot_matches(bytes: &[u8], expected_hash: &str, expected_size: i64) -> bool {
+    bytes.len() as i64 == expected_size && util::blake3_hex(bytes) == expected_hash
+}
+
+/// The bytes behind a history row, so a restore is a choice made after seeing
+/// what comes back rather than a guess. Small enough to look at, and verified
+/// against the recorded hash so a damaged backup is reported as damaged.
 #[tauri::command]
-pub fn restore_version(version_id: String) -> Result<serde_json::Value, String> {
+pub fn read_version(version_id: String) -> Result<serde_json::Value, String> {
+    const PREVIEW_MAX_BYTES: i64 = 1_048_576;
     let conn = db::db().conn();
-    let (file_id, path): (String, String) = conn
+    let (file_id, path, rev, content_hash, size): (String, String, i64, String, i64) = conn
         .query_row(
-            "SELECT file_id, path FROM versions WHERE id = ?1",
+            "SELECT file_id, path, rev, content_hash, size FROM versions WHERE id = ?1",
             [&version_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .map_err(|_| "Version not found.".to_string())?;
     drop(conn);
-    let file = index::file_row(&file_id).ok_or_else(|| "File not found.".to_string())?;
+    if size > PREVIEW_MAX_BYTES {
+        return Err(format!(
+            "This version is {:.1} MB and is too large to preview here. Restoring it is still possible.",
+            size as f64 / 1_048_576.0
+        ));
+    }
+    let bytes = std::fs::read(&path).map_err(|_| "The backup for this version is gone.".to_string())?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| "This version is not text, so it cannot be previewed.".to_string())?;
+    let matches = util::blake3_hex(text.as_bytes()) == content_hash;
+    Ok(json!({
+        "version_id": version_id,
+        "file_id": file_id,
+        "rev": rev,
+        "text": text,
+        "matches_recorded": matches,
+    }))
+}
+
+#[tauri::command]
+pub fn restore_version(version_id: String) -> Result<serde_json::Value, String> {
+    let conn = db::db().conn();
+    let (file_id, path, expected_hash, expected_size): (String, String, String, i64) = conn
+        .query_row(
+            "SELECT file_id, path, content_hash, size FROM versions WHERE id = ?1",
+            [&version_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .map_err(|_| "Version not found.".to_string())?;
+    drop(conn);
+    index::file_row(&file_id).ok_or_else(|| "File not found.".to_string())?;
     let bytes =
         std::fs::read(&path).map_err(|_| "The backup for this version is gone.".to_string())?;
     let hash = util::blake3_hex(&bytes);
-    let _ = file;
+    // Verify the snapshot is still the snapshot before touching the document.
+    // Hashing whatever the file now contains and calling that the restore would
+    // bless a damaged or replaced backup as a real revision — the one failure a
+    // version history exists to prevent.
+    if !snapshot_matches(&bytes, &expected_hash, expected_size) {
+        return Err(
+            "This version\u{2019}s backup no longer matches what was recorded, so nothing was restored and the document is unchanged. Choose another version."
+                .into(),
+        );
+    }
     // Restore may recreate a file that vanished from disk; `apply` never can.
     let outcome = ops::restore_content(
         uuid::Uuid::now_v7().to_string(),
@@ -604,4 +672,32 @@ pub fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, Strin
         launcher.disable().map_err(|e| e.to_string())?;
     }
     launcher.is_enabled().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snapshot_matches;
+
+    #[test]
+    fn a_snapshot_matches_only_its_own_bytes() {
+        let bytes = b"Chapter one.\n";
+        let hash = crate::util::blake3_hex(bytes);
+        assert!(snapshot_matches(bytes, &hash, bytes.len() as i64));
+    }
+
+    #[test]
+    fn a_changed_byte_is_not_restorable() {
+        let bytes = b"Chapter one.\n";
+        let hash = crate::util::blake3_hex(bytes);
+        let tampered = b"Chapter two.\n";
+        assert!(!snapshot_matches(tampered, &hash, bytes.len() as i64));
+    }
+
+    #[test]
+    fn a_truncated_snapshot_is_not_restorable() {
+        let bytes = b"Chapter one.\n";
+        let hash = crate::util::blake3_hex(bytes);
+        // Same hash cannot be produced by a prefix, so guard the size too.
+        assert!(!snapshot_matches(&bytes[..4], &hash, bytes.len() as i64));
+    }
 }

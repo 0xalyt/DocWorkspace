@@ -1771,3 +1771,21 @@ h1 {
   background: var(--success-soft);
   color: var(--success);
 }
+
+/* A version preview is evidence, not a document: monospace, scroll-bounded,
+   and never mistaken for the editable text behind the dialog. */
+.version-preview {
+  margin: 12px 0 0;
+  max-height: 46vh;
+  overflow: auto;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

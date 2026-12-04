@@ -55,6 +55,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [versions, setVersions] = useState<VersionInfo[] | null>(null);
   const [busyVersion, setBusyVersion] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    version: VersionInfo;
+    text: string;
+    matches: boolean;
+  } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmConflict, setConfirmConflict] = useState<'reload' | 'mine' | null>(null);
   const [closing, setClosing] = useState(false);
@@ -73,6 +79,23 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     setConfirmClose(false);
     setConfirmConflict(null);
   }, [docId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Looking before restoring. The old button restored blind, which made version
+     history a bet rather than a repair. */
+  const openPreview = useCallback(
+    async (version: VersionInfo) => {
+      setPreviewBusy(true);
+      try {
+        const result = await api.readVersion(version.version_id);
+        setPreview({ version, text: result.text, matches: result.matches_recorded });
+      } catch (e) {
+        notify(api.errorText(e), 'danger');
+      } finally {
+        setPreviewBusy(false);
+      }
+    },
+    [notify],
+  );
 
   const reveal = useCallback(async (fileId: string) => {
     try {
@@ -439,9 +462,17 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
                     <span className="item-main">
                       <span className="item-title">Revision {version.rev}</span>
                       <span className="item-sub">
-                        {formatBytes(version.size)} · {formatTime(version.created_at)}
+                        {formatBytes(version.size)} · {formatTime(version.created_at)} ·{' '}
+                        {version.device_name}
                       </span>
                     </span>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => void openPreview(version)}
+                      disabled={previewBusy}
+                    >
+                      Preview
+                    </button>
                     <button
                       className="btn btn-sm"
                       onClick={() => void restore(version.version_id, version.rev)}
@@ -454,6 +485,49 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               </div>
             )}
           </div>
+        ) : null}
+
+        {preview ? (
+          <Dialog
+            title={`Revision ${preview.version.rev} · ${formatTime(preview.version.created_at)}`}
+            onClose={() => setPreview(null)}
+            actions={
+              <>
+                <button className="btn" onClick={() => setPreview(null)}>
+                  Close
+                </button>
+                <button
+                  className="btn btn-primary"
+                  disabled={!preview.matches || busyVersion !== null}
+                  onClick={() => {
+                    const version = preview.version;
+                    setPreview(null);
+                    void restore(version.version_id, version.rev);
+                  }}
+                >
+                  Restore this revision
+                </button>
+              </>
+            }
+          >
+            {!preview.matches ? (
+              <Banner tone="danger">
+                <strong>This backup is damaged.</strong>
+                <p className="small">
+                  Its bytes no longer match what was recorded when it was kept, so restoring it is
+                  disabled. The document is unchanged. An older or newer revision may still be
+                  intact.
+                </p>
+              </Banner>
+            ) : (
+              <p className="small muted">
+                Saved from {preview.version.device_name}. Restoring replaces{' '}
+                <span className="mono">{doc.rel_path}</span>; the current version is kept in history
+                first, so the restore is reversible.
+              </p>
+            )}
+            <pre className="version-preview">{preview.text}</pre>
+          </Dialog>
         ) : null}
 
         {confirmConflict && conflict ? (

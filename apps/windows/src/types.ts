@@ -138,6 +138,8 @@ export interface VersionInfo {
   rev: number;
   size: number;
   created_at: number;
+  /** "This PC", a paired device's name, or "Unknown device" for old rows. */
+  device_name: string;
 }
 
 export interface RecentFile {

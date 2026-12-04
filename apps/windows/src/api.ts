@@ -83,6 +83,11 @@ export const readDocument = (fileId: string) =>
 export const saveDocument = (fileId: string, content: string, baseRev: number) =>
   invoke<SaveResult>('save_document', { fileId, content, baseRev });
 export const listVersions = (fileId: string) => invoke<VersionInfo[]>('list_versions', { fileId });
+export const readVersion = (versionId: string) =>
+  invoke<{ version_id: string; rev: number; text: string; matches_recorded: boolean }>(
+    'read_version',
+    { versionId },
+  );
 export const restoreVersion = (versionId: string) =>
   invoke<{ version_id: string; outcome: SaveResult }>('restore_version', { versionId });
 

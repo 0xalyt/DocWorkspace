@@ -431,8 +431,8 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
         // either unrepresentable as a snapshot or already restorable.
         if let Some(path) = &backup_path {
             conn.execute(
-                "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at, device)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     uuid::Uuid::now_v7().to_string(),
                     file.id,
@@ -440,7 +440,10 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
                     file.content_hash,
                     file.size,
                     path.to_string_lossy().to_string(),
-                    db::now_ms()
+                    db::now_ms(),
+                    // The snapshot holds the bytes this op replaced, so the op's
+                    // device is the one whose change lost them.
+                    op.device_id
                 ],
             )?;
         }
@@ -914,8 +917,8 @@ pub fn restore_content(
     )?;
     if let Some(path) = backup_path {
         conn.execute(
-            "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at, device)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 uuid::Uuid::now_v7().to_string(),
                 file.id,
@@ -923,7 +926,8 @@ pub fn restore_content(
                 file.content_hash,
                 file.size,
                 path.to_string_lossy().to_string(),
-                db::now_ms()
+                db::now_ms(),
+                device_id
             ],
         )?;
     }

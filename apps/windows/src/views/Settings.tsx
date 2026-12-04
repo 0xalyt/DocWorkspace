@@ -738,6 +738,12 @@ export function Settings({ host, notify, onChanged }: Props) {
                   Up to 20 revisions are kept per document. Removing an approval never deletes a file
                   from disk.
                 </div>
+                {/* The one thing a person must not misunderstand here: revisions
+                    live on the same disk as the files they protect. */}
+                <div className="small faint" style={{ marginTop: 6 }}>
+                  Revisions protect you from a bad edit. They are stored on this PC, so they are not
+                  a backup: a lost disk takes them with it.
+                </div>
               </>
             )}
           </section>

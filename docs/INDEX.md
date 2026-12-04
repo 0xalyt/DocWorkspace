@@ -20,6 +20,7 @@ Six documents describe the product as it is built today. If they disagree with a
 | Brand | `design/BRAND_GUIDELINES.md` | mark geometry, variants, wordmark, colour, voice, misuse |
 | The journey | `product/USER_JOURNEY_MAP.md` | journeys J0–J13 (target) **and section JA (as built)** |
 | Document state across devices | `product/CROSS_DEVICE_CONTINUITY.md` | identity, revisions, drafts, pending ops, conflicts, the six save states |
+| History, backup, restore, reset | `product/DATA_LIFECYCLE_AND_RECOVERY.md` | what versions are, the backup design and its absence, the reset matrix, control inventory |
 
 Supporting, still current: `design/RESPONSIVE_SPEC.md` (layout breakpoints, describes implemented behaviour), `design/COMPONENT_INVENTORY.md` (component list, corrected to the shipped set on 4 December), `design/EDITOR_WORKSPACE.md` (the Android editor), `security/DATA_PRIVACY.md`, `security/SECURITY_AND_PQC_PLAN.md`, `release/QUALITY_ACCEPTANCE_CRITERIA.md`.
 

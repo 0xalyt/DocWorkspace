@@ -174,6 +174,7 @@ pub fn run() {
             commands::read_document,
             commands::save_document,
             commands::list_versions,
+            commands::read_version,
             commands::restore_version,
             commands::workspace_stats,
             commands::recent_files,
