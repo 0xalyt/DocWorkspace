@@ -228,6 +228,20 @@ async function main() {
     return true;
   })()`);
 
+  // Deep link while running: setting the hash must move the section, on a
+  // screen where no document owns the view.
+  await goTab('browse');
+  const hashNav = await evaluate(`(async () => {
+    const heading = () => (document.querySelector('h1')?.textContent || '').trim();
+    const before = heading();
+    location.hash = '#/settings';
+    await new Promise((r) => setTimeout(r, 600));
+    const after = heading();
+    location.hash = '#/browse';
+    await new Promise((r) => setTimeout(r, 500));
+    return { before, after, back: heading() };
+  })()`);
+
   // A document: open, read, history.
   await goTab('browse');
   await waitFor(`document.querySelectorAll('.doc-row').length > 0`, 8000);
@@ -274,7 +288,7 @@ async function main() {
     text: (document.body.innerText || '').slice(0, 400),
   }))()`);
   const emptyBox = await evaluate(`window.__emptyBox ?? null`);
-  console.log(JSON.stringify({ ...summary, narrowLayout, emptyBox, logs }, null, 2));
+  console.log(JSON.stringify({ ...summary, narrowLayout, emptyBox, hashNav, logs }, null, 2));
   child.kill();
   process.exit(0);
 }

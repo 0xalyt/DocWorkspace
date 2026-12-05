@@ -678,7 +678,7 @@ This section re-scores the report above against work done between 2 and 5 Decemb
 
 | ID | Severity | Finding | Evidence | Disposition |
 |---|---|---|---|---|
-| RV-01 | **P1** | A `#/settings` deep link only worked on a fresh launch. Changing the hash while the app ran did nothing, and navigation used `replaceState`, so Back never returned to a section. | `App.tsx` read the hash only in `initialTab()`; setting `#/browse` left Overview rendered. | **Fixed:** `hashchange` listener that moves to the named section. |
+| RV-01 | **P1** | A `#/settings` deep link only worked on a fresh launch. Changing the hash while the app ran did nothing, and navigation used `replaceState`, so Back never returned to a section. | `App.tsx` read the hash only in `initialTab()`; setting `#/browse` left Overview rendered. | **Fixed and re-verified in the renderer:** heading `Files → Settings → Files` when the hash changes. |
 | RV-02 | P3 | Shortcuts are taught by a footer manual ("Ctrl-click selects several · F2 renames · Del deletes · Ctrl+R refreshes"). | `desktop-browse.png` | Open; a command surface is proposed in `VISUAL_REFERENCES.md` P2. |
 
 ### 14.2 Visual hierarchy and typography
