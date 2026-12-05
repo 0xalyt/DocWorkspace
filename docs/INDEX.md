@@ -25,6 +25,8 @@ Six documents describe the product as it is built today. If they disagree with a
 | Release decision | `release/LAUNCH_READINESS_REPORT.md` §13 | the 5 December re-evaluation of every gate, and the go/no-go verdict |
 | Reliability and the supported envelope | `product/RELIABILITY_AND_SUPPORT_MATRIX.md` | supported OS/Android/network, every sync failure scenario with its test, measured performance and targets, what is unmeasured |
 | Visual references | `design/VISUAL_REFERENCES.md` | Files, Dropbox, Craft, Things, Raycast, Linear: the idea worth taking, the landing change, the part not to copy |
+| Visual direction pack (review draft) | `design/DIRECTION_PACK.md` | moodboard with the references in-repo, the direction in one place, brand concept comparison, the two missing surfaces, and the nine decisions that gate implementation |
+| Direction concepts | `design/concepts/index.html` | hi-fi boards at true size (Windows 1440, Android 390), light and dark, drawn with the shipped tokens; rendered to `design/evidence/concepts-sheet.png` |
 
 Supporting, still current: `design/RESPONSIVE_SPEC.md` (layout breakpoints, describes implemented behaviour), `design/COMPONENT_INVENTORY.md` (component list, corrected to the shipped set on 4 December), `design/EDITOR_WORKSPACE.md` (the Android editor), `security/DATA_PRIVACY.md`, `security/SECURITY_AND_PQC_PLAN.md`, `release/QUALITY_ACCEPTANCE_CRITERIA.md`.
 
