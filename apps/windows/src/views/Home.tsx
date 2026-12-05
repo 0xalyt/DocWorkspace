@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../api';
 import { Empty, Icon, ProgressBar, SkeletonRows } from '../components';
-import { formatBytes, plural, timeAgo } from '../format';
+import { fileChip, formatBytes, plural, timeAgo } from '../format';
 import { setupComplete, setupSteps } from '../navigation';
 import type { HostInfo, RecentFile, Tab, WorkspaceStats } from '../types';
 
@@ -92,10 +92,14 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
               : 'Opening the secure local server. Pairing and file access start as soon as it listens.'}
           </p>
         </div>
-        <button className="btn btn-primary" onClick={() => onNavigate('browse')}>
-          <Icon name="files" size={16} />
-          Open files
-        </button>
+        <div className="row">
+          <button className="btn" onClick={() => onNavigate('devices')}>
+            Pair a phone
+          </button>
+          <button className="btn btn-primary" onClick={() => onNavigate('browse')}>
+            Open files
+          </button>
+        </div>
       </header>
 
       <div className="status-strip" data-state={serving ? 'ready' : 'starting'}>
@@ -115,12 +119,18 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
       </div>
 
       {attention.length > 0 ? (
-        <section className="attention" aria-label="Needs attention">
-          <h2 className="visually-hidden">Needs attention</h2>
+        <section className="attention" aria-labelledby="needs-you">
+          <div className="section-head">
+            <div>
+              <h2 id="needs-you">Needs you</h2>
+              <p className="small faint">
+                {attention.length === 1 ? 'One decision' : `${attention.length} decisions`}
+              </p>
+            </div>
+          </div>
           <ul>
             {attention.map((item) => (
               <li key={item.key} className="attention-row" data-tone={item.tone}>
-                <span className="attention-mark" aria-hidden />
                 <div className="attention-copy">
                   <strong>{item.title}</strong>
                   <p className="small">{item.detail}</p>
@@ -208,6 +218,13 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
               : 'The folder is shared but no supported documents are inside it yet.'}
           </Empty>
         ) : (
+          <>
+          <div className="wl-cols" aria-hidden>
+            <span />
+            <span>Name</span>
+            <span>Size</span>
+            <span>Updated</span>
+          </div>
           <ul className="wl-list">
             {recent.map((file) => {
               const folder = file.rel_path.includes('/')
@@ -216,8 +233,8 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
               return (
                 <li key={file.file_id}>
                   <button className="wl-row" onClick={() => onOpenFile(file.file_id)}>
-                    <span className="wl-glyph" aria-hidden>
-                      <Icon name="file" size={16} />
+                    <span className="wl-glyph wl-kind" aria-hidden>
+                      {fileChip(file.name)}
                     </span>
                     <span className="wl-main">
                       <span className="wl-name">{file.name}</span>
@@ -230,6 +247,7 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
               );
             })}
           </ul>
+          </>
         )}
       </section>
 

@@ -510,6 +510,66 @@
   </div>
 </section>
 
+<section class="group">
+  <h2>Android · the surface that does not exist yet (D8: drawn before it is built)</h2>
+  <div class="board-row">
+    <figure class="frame" style="margin:0">
+      <div class="phone dark">
+        <div class="p-top">
+          <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--text-3)">‹</span><span class="eyebrow" style="letter-spacing:0">Documents / Field notes.md</span></div>
+        </div>
+        <div class="p-ed">
+          <h1>Field notes</h1>
+          <div class="meta">Revision 12 · saved on this phone · 1 change waiting</div>
+          <p style="color:var(--text-2)">A quiet workspace should feel like a desk, not a dashboard.</p>
+          <p>The PC holds the originals. The phone keeps a copy and sends edits back only when this computer confirms them.</p>
+          <p style="color:var(--text-2)">— Tighten the file table so names stay readable.</p>
+        </div>
+        <div class="p-sheet" style="padding-bottom:20px">
+          <div class="grab"></div>
+          <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:4px">
+            <strong style="font:600 16px/1.3 var(--display)">History</strong>
+            <span style="font-size:11.5px;color:var(--text-3)">3 earlier versions</span>
+            <span style="margin-left:auto;font-size:12px;color:var(--text-3)">Done</span>
+          </div>
+          <div class="p-row" style="padding:11px 0">
+            <i>v12</i>
+            <div><strong>Revision 12</strong><span>8.2 KB · Today, 2:14 PM · This PC</span></div>
+            <span class="end" style="color:var(--accent)">Current</span>
+          </div>
+          <div class="p-row" style="padding:11px 0">
+            <i>v11</i>
+            <div><strong>Revision 11</strong><span>8.0 KB · Dec 3, 2:05 PM · Pixel 8</span></div>
+            <span class="end">Preview ›</span>
+          </div>
+          <div class="p-row" style="padding:11px 0;border-bottom:0">
+            <i>v10</i>
+            <div><strong>Revision 10</strong><span>7.8 KB · Nov 28, 9:40 AM · This PC</span></div>
+            <span class="end">Preview ›</span>
+          </div>
+          <p style="margin:12px 0 0;font-size:11.5px;line-height:1.5;color:var(--text-3)">
+            Restoring happens on the PC, where the original lives. The phone can read any version and
+            will say so rather than offering a button it cannot honour.
+          </p>
+        </div>
+      </div>
+      <figcaption><b>History on the phone.</b> The one surface the review found missing entirely: you can send an edit from Android but cannot see what the document was before it. Four fields, the same four as Windows, and an honest footer — restore is the PC's job, so the sheet never pretends otherwise. Not built yet.</figcaption>
+    </figure>
+
+    <figure class="frame" style="margin:0;max-width:520px">
+      <div style="background:#fff;border-radius:12px;padding:26px 28px;box-shadow:0 1px 3px rgba(11,18,32,.1)">
+        <h3 style="font:500 10.5px/1 var(--ui);letter-spacing:.09em;text-transform:uppercase;color:#6b7482;margin:0 0 12px">Why this one first</h3>
+        <ul style="margin:0;padding-left:16px;font-size:13px;line-height:1.7;color:#3c4450">
+          <li>The phone is where accidental edits happen — a thumb on a keyboard at a bus stop.</li>
+          <li>Windows has had this list since the first release; the phone is the only place without it.</li>
+          <li>It needs no new host command: <span style="font-family:var(--mono);font-size:12px">list_versions</span> and <span style="font-family:var(--mono);font-size:12px">read_version</span> already exist and already carry the device name.</li>
+          <li>Restore stays on the PC, so nothing here weakens the write-path guarantees.</li>
+        </ul>
+      </div>
+    </figure>
+  </div>
+</section>
+
 <!-- ======================= BRAND ======================= -->
 <section class="brand">
   <div>

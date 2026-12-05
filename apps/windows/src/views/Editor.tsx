@@ -256,6 +256,20 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
 
   const data = isDataFormat(doc.name);
   const ext = doc.name.split('.').pop()?.toUpperCase() ?? 'TEXT';
+  // One sentence for the save state, rendered once: in the footer, where it
+  // reports rather than competes with the document's name.
+  const saveLabel = saving
+    ? 'Saving…'
+    : conflict
+      ? 'Not saved — conflict'
+      : readOnly
+        ? 'View only'
+        : dirty
+          ? 'Unsaved changes'
+          : savedAt
+            ? `Saved on PC ${formatTime(savedAt)}`
+            : 'No unsaved changes';
+  const saveTone = conflict || error ? 'danger' : readOnly ? '' : dirty ? 'dirty' : savedAt ? 'saved' : '';
 
   return (
     <div className="page doc-page">
@@ -278,24 +292,6 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
           </p>
         </div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          <span
-            className={`save-state ${
-              conflict || error ? 'danger' : readOnly ? '' : dirty ? 'dirty' : savedAt ? 'saved' : ''
-            }`}
-          >
-            <span className="dot" aria-hidden />
-            {saving
-              ? 'Saving…'
-              : conflict
-                ? 'Not saved — conflict'
-                : readOnly
-                  ? 'View only'
-                  : dirty
-                    ? 'Unsaved changes'
-                    : savedAt
-                      ? `Saved on PC ${formatTime(savedAt)}`
-                      : 'No unsaved changes'}
-          </span>
           <button className="btn" onClick={() => void loadVersions()} disabled={saving}>
             History
           </button>
@@ -395,24 +391,6 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
         ) : null}
 
         <div className="card editor-wrap">
-          <div className="editor-toolbar toolbar" role="toolbar" aria-label="Document actions">
-            <Badge tone="accent">{ext}</Badge>
-            <span className="small faint editor-stats">
-              {lines} {lines === 1 ? 'line' : 'lines'} · {words} {words === 1 ? 'word' : 'words'} ·{' '}
-              UTF-8
-            </span>
-            <div className="spacer" />
-            {/* The atomicity claim is real and worth keeping, but it is a
-                guarantee, not a toolbar label: it belongs in the tooltip. */}
-            <span
-              className="small faint editor-note"
-              title="Writes are atomic: the file is replaced in one step and never left half-written."
-            >
-              Ctrl+S saves
-            </span>
-            {/* The save state lives in the header, once. A second badge here
-                said the same thing in different words. */}
-          </div>
           {tooLarge ? (
             <div className="card-pad">
               <Banner tone="warning">
@@ -445,6 +423,27 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               />
             </div>
           )}
+
+          {/* Chrome belongs under the page, not over it: format, measure and
+              save state report here so the document is the only thing above. */}
+          <div className="editor-foot">
+            <Badge tone="accent">{ext}</Badge>
+            <span className="small faint">
+              {lines} {lines === 1 ? 'line' : 'lines'} · {words} {words === 1 ? 'word' : 'words'} ·{' '}
+              UTF-8
+            </span>
+            <div className="spacer" />
+            <span className={`save-state ${saveTone}`}>
+              <span className="dot" aria-hidden />
+              {saveLabel}
+            </span>
+            <span
+              className="small faint editor-note"
+              title="Writes are atomic: the file is replaced in one step and never left half-written."
+            >
+              Ctrl+S saves
+            </span>
+          </div>
         </div>
 
         {versions ? (

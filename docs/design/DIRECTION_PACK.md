@@ -1,6 +1,6 @@
 # DocWorkspace — Visual Direction Pack
 
-**Status: review draft. Nothing in this pack is implemented.** The brief says not to start until the visual direction and the screen architecture are approved, so this pass produced research, direction and concepts only. The nine decisions in §8 are the gate.
+**Status: approved 5 December 2026 and partly implemented — see §10 for the per-decision state.** The gate in §8 is closed; what shipped, what was rejected on evidence, and what is blocked are recorded there rather than here, so this section keeps describing the direction and §10 describes the work.
 
 Reference images are in `evidence/references/` (copied from the pack, so they survive the chat). Concepts are in [`concepts/index.html`](concepts/index.html), captured at [`evidence/concepts-sheet.png`](evidence/concepts-sheet.png).
 
@@ -121,9 +121,9 @@ Android uses Roboto at the same sizes with platform leading; hierarchy is identi
 
 The concepts show all four. They are opinions, drawn at real sizes, and they are the thing to approve or reject.
 
-### 2.5 One design-system drift to settle (D3)
+### 2.5 Token parity (D3) — investigated, no change needed
 
-`Theme.kt` on Android and `design-system.css` on Windows share the scale but not the accent pair: Android carries a single accent value, so its dark theme cannot express the pale-blue accent. Recommend: add `accentOnInk` to `Theme.kt` and consume it exactly as the CSS does. This is a one-field change and closes the only real parity gap in the token set.
+I wrote in the review draft that Android carried a single accent value and could not express the pale-blue accent. That was wrong: `Theme.kt`'s `DarkPalette` already sets `accent = Color(0xFF9FB8FF)` with `accentSoft = Color(0xFF1C2540)`, matching the CSS pair exactly. The drift was in my document, not in the code, so D3 closed as a correction rather than a change. Recorded here because a wrong finding in a design document is worse than no finding.
 
 ---
 
@@ -237,3 +237,32 @@ Answer these and the implementation can begin. Each has a recommendation; a "no"
 No change to `apps/windows/src` or `apps/android` for this brief. No new dependency, no font added, no icon set replaced, no motion added. The existing tests stay green because nothing they cover was touched: `tsc` 0, vitest 25/25, build OK, a11y probe 0/0/0 at 1440 and 640.
 
 The one thing worth saying plainly: the concept boards are drawn from the same tokens as the product, so approving this direction is not a rewrite. Most of it is a subtraction — fewer cards, fewer destinations, fewer controls next to the text.
+
+---
+
+## 10. Implementation status
+
+Approved 5 December 2026. This section is the record of what actually shipped; the screenshots in `evidence/review/` were re-captured afterwards, so they show the result rather than the intent.
+
+| # | Decision | State | What was done |
+|---|---|---|---|
+| D1 | Sections instead of cards | **Shipped** | `attention` lost its card: hairline-separated rows with a 2 px amber edge (grey for the neutral case), a visible "Needs you / N decisions" head, and a NAME · SIZE · UPDATED label row above the recent list. The row glyph became the file format (MD, DOC, JSON, PDF, IMG) so a mixed list scans by shape. |
+| D2 | Accent pair, amber reserved for decisions | **Held** | No token changed. Amber now appears on exactly one thing per screen: the decision edge, or the "Starting" dot. Structure stays indigo. |
+| D3 | Close the token drift | **Closed as a non-issue** | Android already had `accent #9FB8FF` / `accentSoft #1C2540` in `DarkPalette`. §2.5 corrected. |
+| D4 | Editor chrome moves to the footer | **Shipped** | Format badge, line/word count, encoding, save state and the Ctrl+S hint now sit under the document. The header is the title, History and Save — nothing else. The save sentence is computed once (`saveLabel`/`saveTone`) instead of twice. |
+| D5 | One sort menu that names direction | **Shipped** | Three pills replaced by a labelled select: "Name A–Z", "Recent first", "Largest first". Removed the now-unused `Tabs` import. |
+| D6 | Android five destinations → three | **Blocked, not built** | The five tabs are Home, Files, Offline, Resolve, Settings — there is no "Activity" peer, so the concept's three-plus-overflow needs an overflow surface that does not exist yet. Writing one blind, on a build that cannot be installed on the attached phone, risks stranding pairing with no way back. Drawn and left for the device. |
+| D7 | Keep mark A, fix it at 16 px | **Shipped (asset only)** | `brand/mark-16.svg`: solid mid-blue far sheet instead of the 50 % step, a whole-pixel offset, tighter radius. Adaptive-icon regeneration through `brand/build_assets.py` was not run — the 32-unit mark is unchanged, so nothing regressed, but the new variant is not yet in the Android icon set. |
+| D8 | Draw the missing screens first | **Partly** | Android version history is drawn (`concepts/index.html`, last group) with the four fields Windows uses and an honest footer: restore is the PC's job. Off-device backup still has no screen, because the feature still does not exist (D9). |
+| D9 | Do not draw the backup promise | **Honoured** | No backup screen was drawn. |
+
+Two defects found while implementing, fixed rather than logged:
+
+- **Excel showed as "File".** The host reports spreadsheets as a MIME type the capability map does not name, so `.xlsx` fell through to the generic badge. `externalLabel()` now falls back to the extension (Excel, PowerPoint, CSV, Archive) before "File".
+- **A version with no device left a dangling separator** (fixed earlier the same day, recorded here for completeness).
+
+### 10.1 What is verified, and what is not
+
+Verified in a real renderer at 1440 × 900 and 640 px: the three Windows boards, the sort menu, the editor footer, the decision rows, the format chips. `tsc` 0, vitest 25/25, production build OK, accessibility probe **0 unnamed / 0 contrast / 0 undersized**, no horizontal overflow at 640, dialog focus and Escape intact.
+
+**Not verified:** Android, entirely. No Compose change was made in this pass (D3 needed none, D6 was blocked), so nothing on the phone can have regressed — but the drawn history screen has never run, and the 16 px mark has been seen only as an SVG, not rendered into an icon.

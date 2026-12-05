@@ -12,7 +12,6 @@ import {
   SearchField,
   SkeletonRows,
   Spinner,
-  Tabs,
 } from '../components';
 import { FILTERS, matchesFilter } from '../fileFilters';
 import type { FilterKey } from '../fileFilters';
@@ -69,6 +68,26 @@ const EXTERNAL_LABEL: Record<string, string> = {
   audio: 'Audio',
   video: 'Video',
 };
+
+/** Formats the host reports as a MIME type only, named by extension. */
+const EXT_LABEL: Record<string, string> = {
+  xlsx: 'Excel',
+  xls: 'Excel',
+  csv: 'CSV',
+  pptx: 'PowerPoint',
+  ppt: 'PowerPoint',
+  zip: 'Archive',
+  txt: 'Text',
+};
+
+/** What the row is, in a word the user already uses for it. */
+function externalLabel(entry: Entry): string {
+  const known = EXTERNAL_LABEL[entry.capability];
+  if (known) return known;
+  const dot = entry.name.lastIndexOf('.');
+  const ext = dot > 0 ? entry.name.slice(dot + 1).toLowerCase() : '';
+  return EXT_LABEL[ext] ?? 'File';
+}
 
 function kindLabel(entry: Entry): string {
   if (entry.kind === 'folder') return 'Folder';
@@ -906,18 +925,21 @@ export function Browse({
               hotkey="Ctrl F"
               inputRef={searchRef}
             />
-            <Tabs
-              label="Sort"
-              value={sort}
-              onChange={(id) => setSort(id as SortKey)}
-              items={[
-                // The direction is part of the label: a pill reading "Size"
-                // never said whether the largest or the smallest came first.
-                { id: 'name', label: 'Name A–Z' },
-                { id: 'newest', label: 'Recent first' },
-                { id: 'size', label: 'Largest first' },
-              ]}
-            />
+            {/* One menu that names its direction, instead of three pills that
+                left the direction to be guessed. */}
+            <label className="sort-field">
+              <span className="visually-hidden">Sort documents</span>
+              <select
+                className="sort-select"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as SortKey)}
+              >
+                <option value="name">Name A–Z</option>
+                <option value="newest">Recent first</option>
+                <option value="size">Largest first</option>
+              </select>
+              <Icon name="chevron" size={13} />
+            </label>
             <IconButton
               icon="info"
               label={showDetails ? 'Hide details pane' : 'Show details pane'}
@@ -1106,7 +1128,7 @@ export function Browse({
                       ) : !entry.file_id ? (
                         <Badge tone="warning">Not indexed</Badge>
                       ) : !TEXT_CAPABILITIES.has(entry.capability) ? (
-                        <Badge>{EXTERNAL_LABEL[entry.capability] ?? 'File'}</Badge>
+                        <Badge>{externalLabel(entry)}</Badge>
                       ) : !entry.editable ? (
                         <Badge>View only</Badge>
                       ) : (
