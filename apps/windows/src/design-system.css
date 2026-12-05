@@ -1946,3 +1946,29 @@ h1 {
   border-radius: 0;
   box-shadow: none;
 }
+
+/* The same subtraction on the three remaining screens: a section is a part of
+   the page, not a card sitting on it. Scoped to the page root so dialogs, the
+   editor paper and the details pane keep their surfaces. */
+/* One wrapper layer (a .split or .stack) is allowed for: the sections of these
+   three screens are grouped differently in each view, and React fragments add
+   no element at all. Anything deeper is a card inside a card and is left alone. */
+.flat-sections > .card,
+.flat-sections > * > .card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.flat-sections > .card.card-pad,
+.flat-sections > * > .card.card-pad {
+  padding: 18px 0;
+}
+
+.flat-sections > .card + .card,
+.flat-sections > .card + .split,
+.flat-sections > .split + .card,
+.flat-sections > * > .card + .card {
+  border-top: 1px solid var(--line);
+}

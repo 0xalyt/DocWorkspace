@@ -499,7 +499,7 @@ export function Settings({ host, notify, onChanged }: Props) {
   };
 
   return (
-    <div className="page">
+    <div className="page flat-sections">
       <div className="page-head">
         <div>
           <h1>Settings</h1>

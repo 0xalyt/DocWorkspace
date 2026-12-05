@@ -130,7 +130,7 @@ export function Devices({ host }: Props) {
   const rootNames = new Map(roots.map((root) => [root.root_id, root.name]));
 
   return (
-    <div className="page">
+    <div className="page flat-sections">
       <div className="page-head">
         <div>
           <h1>Devices</h1>

@@ -89,7 +89,7 @@ export function Activity({ onOpenFile, onChanged }: Props) {
 
   if (!data) {
     return (
-      <div className="page">
+      <div className="page flat-sections">
         <div className="page-head">
           <div>
             <h1>Activity</h1>
@@ -118,7 +118,7 @@ export function Activity({ onOpenFile, onChanged }: Props) {
   const recent = data.recent_ops ?? [];
 
   return (
-    <div className="page">
+    <div className="page flat-sections">
       <div className="page-head">
         <div>
           <h1>Activity</h1>

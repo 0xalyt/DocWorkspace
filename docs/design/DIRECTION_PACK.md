@@ -266,3 +266,9 @@ Two defects found while implementing, fixed rather than logged:
 Verified in a real renderer at 1440 × 900 and 640 px: the three Windows boards, the sort menu, the editor footer, the decision rows, the format chips. `tsc` 0, vitest 25/25, production build OK, accessibility probe **0 unnamed / 0 contrast / 0 undersized**, no horizontal overflow at 640, dialog focus and Escape intact.
 
 **Not verified:** Android, entirely. No Compose change was made in this pass (D3 needed none, D6 was blocked), so nothing on the phone can have regressed — but the drawn history screen has never run, and the 16 px mark has been seen only as an SVG, not rendered into an icon.
+
+### 10.2 The rest of the product, brought to the same rule
+
+D1 said sections, not cards, and shipping it on Overview alone would have left the product inconsistent — the exact failure the brief warns about ("do not redesign only the home screen"). Activity, Devices and Settings now carry `flat-sections`: section surfaces are transparent, separated by one hairline, with the heading doing the grouping. Scoped to the page root so dialogs, the editor paper, the details pane and the Appearance choice cards keep their surfaces — a control that is clickable may still look like a control; a section may not.
+
+Activity went from four stacked cards to a page with three hairline groups; Devices from three cards to two; Settings from four to four groups separated by rules. Screenshots re-captured after the change.
