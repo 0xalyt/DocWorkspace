@@ -270,6 +270,7 @@ async fn all_scenarios(
     let versions_before = version_count(&dup);
     let body = push_body("op-dup-1", &dup, base, b"base\nphone once\n");
     let (_, first) = push(router, token, body.clone()).await;
+    let versions_after_first = version_count(&dup);
     let (_, second) = push(router, token, body.clone()).await;
     let (_, third) = push(router, token, body).await;
     log.check(
@@ -297,10 +298,16 @@ async fn all_scenarios(
         rev_of(&dup) == base + 1,
         format!("rev {base} -> {}", rev_of(&dup)),
     );
+    // Re-delivery must not keep a snapshot per delivery. Identical bytes are
+    // stored once (dedupe in `backup_version`), so the count after the first
+    // apply is the one every later delivery has to leave alone.
     log.check(
-        "one version backup was kept, not three",
-        version_count(&dup) == versions_before + 1,
-        format!("{versions_before} -> {}", version_count(&dup)),
+        "re-delivery keeps no extra version backups",
+        version_count(&dup) == versions_after_first,
+        format!(
+            "{versions_before} before, {versions_after_first} after the first apply, {} at the end",
+            version_count(&dup)
+        ),
     );
 
     // ---- 2. Lost responses ------------------------------------------------
@@ -1137,6 +1144,100 @@ async fn all_scenarios(
         op_state("op-corrupt-1") == "<no ledger row>",
         op_state("op-corrupt-1"),
     );
+
+    // ---- 18. Rename between queueing and applying -------------------------
+    // The phone queued an edit to a document the person renamed on the PC a
+    // moment later. The edit must follow the file, not recreate its old name.
+    log.scenario("18. Rename between queueing and applying");
+    let moved = make_doc(root_dir, root_id, "before-rename.md", "v1\n");
+    let moved_base = rev_of(&moved);
+    index::rename_entry(root_id, "before-rename.md", "after-rename.md").unwrap();
+    let (_, moved_result) = push(
+        router,
+        token,
+        push_body("op-rename-1", &moved, moved_base, b"v1\nphone edit\n"),
+    )
+    .await;
+    log.check(
+        "the edit applies after the rename",
+        moved_result["status"] == "APPLIED",
+        moved_result.clone(),
+    );
+    log.check(
+        "the old name is not resurrected",
+        !root_dir.join("before-rename.md").exists(),
+        "before-rename.md must not come back",
+    );
+    log.check(
+        "the edit is in the renamed file",
+        std::fs::read_to_string(root_dir.join("after-rename.md"))
+            .unwrap_or_default()
+            .contains("phone edit"),
+        "after-rename.md contents",
+    );
+
+    // ---- 19. Delete between queueing and applying -------------------------
+    // A deletion the person performed on the PC outranks an edit the phone had
+    // already queued. Recreating the document would undo their decision.
+    log.scenario("19. Delete between queueing and applying");
+    let gone = make_doc(root_dir, root_id, "deleted-while-editing.md", "keep me\n");
+    let gone_base = rev_of(&gone);
+    index::delete_entry(root_id, "deleted-while-editing.md").unwrap();
+    let (_, gone_result) = push(
+        router,
+        token,
+        push_body("op-deleted-1", &gone, gone_base, b"keep me\nlate edit\n"),
+    )
+    .await;
+    log.check(
+        "an edit to a deleted document is refused, not applied",
+        gone_result["status"] != "APPLIED",
+        gone_result.clone(),
+    );
+    log.check(
+        "the deleted document is not recreated",
+        !root_dir.join("deleted-while-editing.md").exists(),
+        "deleted-while-editing.md must stay deleted",
+    );
+
+    // ---- 20. Permission change between queueing and applying -------------
+    // The share was switched to View only after the phone queued the edit. The
+    // write must be refused and the file left exactly as it was.
+    log.scenario("20. Share switched to View only between queueing and applying");
+    let locked = make_doc(root_dir, root_id, "share-flip.md", "open\n");
+    let locked_base = rev_of(&locked);
+    db::db()
+        .conn()
+        .execute(
+            "UPDATE roots SET access_mode = 'VIEW' WHERE id = ?1",
+            rusqlite::params![root_id],
+        )
+        .unwrap();
+    let (_, locked_result) = push(
+        router,
+        token,
+        push_body("op-locked-1", &locked, locked_base, b"open\nwritten anyway\n"),
+    )
+    .await;
+    log.check(
+        "a write to a share that is now View only is refused",
+        locked_result["status"] != "APPLIED",
+        locked_result.clone(),
+    );
+    log.check(
+        "the file is unchanged after the refusal",
+        std::fs::read_to_string(root_dir.join("share-flip.md")).unwrap_or_default() == "open\n",
+        std::fs::read_to_string(root_dir.join("share-flip.md"))
+            .unwrap_or_default()
+            .escape_debug(),
+    );
+    db::db()
+        .conn()
+        .execute(
+            "UPDATE roots SET access_mode = 'EDIT' WHERE id = ?1",
+            rusqlite::params![root_id],
+        )
+        .unwrap();
 
     let _ = data_dir;
 }
