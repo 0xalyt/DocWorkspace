@@ -665,3 +665,56 @@ This section re-scores the report above against work done between 2 and 5 Decemb
 4. An independent security review of the pairing, pinning and file-write paths, with its findings published.
 5. A clean install → upgrade → uninstall cycle executed on Windows 10 and 11, with evidence.
 6. A real-device pass of this exact build: pair, edit, conflict, restore, offline, force-stop.
+
+---
+
+## 14. Independent-style product review — 5 December 2026
+
+**Reviewer independence, stated up front:** this review was performed by the same agent that wrote the code. It is a *hostile self-review* with fresh evidence — every screen driven through a real browser, every number measured — not the outside review that LIM-11 asks for. Treat its passes as weaker evidence than its failures.
+
+**Method:** the fixture build was driven through all five sections, the editor, its history, a version preview and two narrow widths with `scripts/review_capture.mjs`; every screenshot is in `docs/design/evidence/review/`. Layout claims are measured through the renderer, not inferred from CSS.
+
+### 14.1 Confusing navigation / unnecessary steps
+
+| ID | Severity | Finding | Evidence | Disposition |
+|---|---|---|---|---|
+| RV-01 | **P1** | A `#/settings` deep link only worked on a fresh launch. Changing the hash while the app ran did nothing, and navigation used `replaceState`, so Back never returned to a section. | `App.tsx` read the hash only in `initialTab()`; setting `#/browse` left Overview rendered. | **Fixed:** `hashchange` listener that moves to the named section. |
+| RV-02 | P3 | Shortcuts are taught by a footer manual ("Ctrl-click selects several · F2 renames · Del deletes · Ctrl+R refreshes"). | `desktop-browse.png` | Open; a command surface is proposed in `VISUAL_REFERENCES.md` P2. |
+
+### 14.2 Visual hierarchy and typography
+
+| ID | Severity | Finding | Evidence | Disposition |
+|---|---|---|---|---|
+| RV-03 | **P1** | At ≤900 px the page header became **340 px tall** and pushed the primary action into the middle of empty space. Cause: `flex: 1 1 280px` is a *height* basis once `.page-head` turns into a column. | Measured before: `height 340`, title block `280`, button `top 318`. | **Fixed:** narrow-width override; measured after: `height 137`, button `top 115`. `narrow-overview.png`, `narrow-editor.png`. |
+| RV-04 | P2 | The file table's last column was headed **"State"** but listed formats ("Word", "PDF", "Image") beside states ("Missing", "View only"). | `desktop-browse.png`; header markup | **Fixed:** headed "Type"; text rows read "Text". Exceptional states still use a badge. |
+| RV-05 | P3 | Sort pills did not say which direction they applied; "Size" could mean either end. | `desktop-browse.png` | **Fixed:** "Name A–Z", "Recent first", "Largest first". |
+| RV-06 | P3 | The selected sort chip is hard to distinguish from the other two at a glance. | `desktop-browse.png` | Open; needs a stronger selected treatment or a segmented control. |
+| RV-07 | P3 | File details are behind a bare ⓘ icon; a first-time user has no reason to press it. | `desktop-browse.png` | Open; the icon has a tooltip and an accessible label, but no visible affordance. |
+
+### 14.3 Feedback, and one crash
+
+| ID | Severity | Finding | Evidence | Disposition |
+|---|---|---|---|---|
+| RV-08 | **P1** | **Preview on a version crashed** with `Cannot read properties of null (reading 'text')` shown to the user as a toast. The handler dereferenced the reply without checking it, and the fixture build had no `read_version` command at all. | `desktop-version-preview.png` (pre-fix toast) | **Fixed:** the handler rejects a reply that is not text and says nothing was changed; the fixture now returns the same shape as the host. Dialog verified rendering: title, device, target path, content, restore. |
+| RV-09 | P2 | A version row whose device was unknown rendered a dangling separator ("8.2 KB · Dec 5, 01:24 PM · "). | `desktop-history.png` (pre-fix) | **Fixed:** the separator is conditional; fixtures cover "This PC", a paired phone and "Unknown device". |
+
+### 14.4 Recovery, trust and completeness
+
+| ID | Severity | Finding | Evidence | Disposition |
+|---|---|---|---|---|
+| RV-10 | **P1** | A customer's only recovery is on the same disk as the documents. The Settings screen says so, which is honest, but the product has no answer to a lost PC. | `LIM-10`, `DATA_LIFECYCLE_AND_RECOVERY.md` §B | Open; the design exists, the implementation does not. Blocks a commercial price. |
+| RV-11 | P2 | Settings offers "Start when I sign in — **Not available in this build**" next to an enabled-looking "Turn on". | `desktop-settings.png` | Open; browser build only (the command exists in the packaged app), but the control should be hidden rather than disabled-by-contradiction. |
+| RV-12 | P2 | No diagnostics export; support cannot see a user's log. | `LIM-09`, `LIM-12` | Open. |
+| RV-13 | P3 | The empty-folder panel is ~300 px tall with a large void beneath it, which reads as a loading state that never finishes. | `desktop-browse.png` | Open; cosmetic. |
+
+### 14.5 Accessibility (measured)
+
+`scripts/a11y_probe.mjs` on the fixture build after the fixes: **0 interactive elements without an accessible name, 0 contrast violations, 0 targets below 24 px**, no horizontal overflow at 640 px, the unsaved-changes dialog keeps `aria-modal`, opens on "Keep editing", closes on Escape and returns focus. Reduced motion removes row animation. **Not verified:** keyboard traversal of the table and version history, screen-reader announcements for toasts, and forced-colours mode.
+
+### 14.6 Android — not reviewed
+
+The current Android build could not be installed on the attached device (`INSTALL_FAILED_USER_RESTRICTED`), so no screen of it was seen in this pass. The 2 December evidence for an earlier build stands; it is not evidence for this one.
+
+### 14.7 What this review changes about the release decision
+
+Nothing in §13.6's verdict changes, for a reason worth stating: the review found **no data-loss, synchronization or security defect**, and found three real defects in navigation, layout and a crashing dialog — all fixed and re-verified. The blockers remain recovery (RV-10), signing, updates and independent review. Fixed screenshots replace the pre-fix ones in `docs/design/evidence/review/`.

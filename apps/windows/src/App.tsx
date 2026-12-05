@@ -89,6 +89,27 @@ export default function App() {
     }
   }, []);
 
+  /* A `#/settings` link can arrive while the app is already open — from a
+     support article, a desktop shortcut or a script. Without this listener only
+     a fresh launch honours it, which makes a deep link a dead link in every
+     case where it matters. */
+  useEffect(() => {
+    const onHashChange = () => {
+      const wanted = window.location.hash.replace(/^#\/?/, '');
+      const match = TABS.find((item) => item.id === wanted);
+      if (!match || match.id === tabRef.current) return;
+      setNavDir('fwd');
+      setTab(match.id);
+      try {
+        window.localStorage.setItem(TAB_KEY, match.id);
+      } catch {
+        // Section memory is a convenience, never a requirement.
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const startDismiss = useCallback((delay = 5000) => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToastLeaving(true), delay);

@@ -526,10 +526,37 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       };
     case 'list_versions':
       return [
-        { version_id: 'v-12', rev: 12, size: 8_432, created_at: now - 34 * MIN },
-        { version_id: 'v-11', rev: 11, size: 8_210, created_at: now - 2 * DAY },
-        { version_id: 'v-10', rev: 10, size: 7_980, created_at: now - 5 * DAY },
+        {
+          version_id: 'v-12',
+          rev: 12,
+          size: 8_432,
+          created_at: now - 34 * MIN,
+          device_name: 'This PC',
+        },
+        {
+          version_id: 'v-11',
+          rev: 11,
+          size: 8_210,
+          created_at: now - 2 * DAY,
+          device_name: 'Pixel 8',
+        },
+        {
+          version_id: 'v-10',
+          rev: 10,
+          size: 7_980,
+          created_at: now - 5 * DAY,
+          device_name: 'Unknown device',
+        },
       ];
+    case 'read_version':
+      // The same shape the host returns, so the preview dialog can be reviewed
+      // in a browser build instead of failing on a missing command.
+      return {
+        version_id: String(args.versionId),
+        rev: 11,
+        text: '# Field notes\n\nA quiet workspace should feel like a desk, not a dashboard.\n',
+        matches_recorded: true,
+      };
     case 'restore_version':
       return {
         version_id: String(args.versionId),

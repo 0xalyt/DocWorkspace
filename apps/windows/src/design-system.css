@@ -1789,3 +1789,21 @@ h1 {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* At ≤900 px the page header stacks. The `flex: 1 1 280px` basis written for
+   the row becomes a *height* in a column, which produced a 340 px header with
+   the primary action stranded in the middle of empty space. */
+@media (max-width: 900px) {
+  .page-head {
+    justify-content: flex-start;
+    align-items: flex-start;
+  }
+
+  .page-head > :first-child {
+    flex: 0 0 auto;
+  }
+
+  .page-head > .row {
+    width: 100%;
+  }
+}

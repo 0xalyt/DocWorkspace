@@ -87,7 +87,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
       setPreviewBusy(true);
       try {
         const result = await api.readVersion(version.version_id);
-        setPreview({ version, text: result.text, matches: result.matches_recorded });
+        // A host that answers with nothing is a broken reply, not an empty
+        // document: say so instead of throwing inside the click handler.
+        if (!result || typeof result.text !== 'string') {
+          throw new Error('The PC did not return this version. Nothing was changed.');
+        }
+        setPreview({ version, text: result.text, matches: result.matches_recorded !== false });
       } catch (e) {
         notify(api.errorText(e), 'danger');
       } finally {
@@ -462,8 +467,8 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
                     <span className="item-main">
                       <span className="item-title">Revision {version.rev}</span>
                       <span className="item-sub">
-                        {formatBytes(version.size)} · {formatTime(version.created_at)} ·{' '}
-                        {version.device_name}
+                        {formatBytes(version.size)} · {formatTime(version.created_at)}
+                        {version.device_name ? ` · ${version.device_name}` : ''}
                       </span>
                     </span>
                     <button

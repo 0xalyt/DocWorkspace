@@ -911,9 +911,11 @@ export function Browse({
               value={sort}
               onChange={(id) => setSort(id as SortKey)}
               items={[
-                { id: 'name', label: 'Name' },
-                { id: 'newest', label: 'Recent' },
-                { id: 'size', label: 'Size' },
+                // The direction is part of the label: a pill reading "Size"
+                // never said whether the largest or the smallest came first.
+                { id: 'name', label: 'Name A–Z' },
+                { id: 'newest', label: 'Recent first' },
+                { id: 'size', label: 'Largest first' },
               ]}
             />
             <IconButton
@@ -1034,7 +1036,7 @@ export function Browse({
                   Updated
                 </span>
                 <span className="num" role="columnheader">
-                  State
+                  Type
                 </span>
               </div>
               {visible.map((entry, index) => {
@@ -1108,7 +1110,7 @@ export function Browse({
                       ) : !entry.editable ? (
                         <Badge>View only</Badge>
                       ) : (
-                        <span className="state-quiet">Editable</span>
+                        <span className="state-quiet">Text</span>
                       )}
                     </span>
                   </button>
