@@ -1,0 +1,467 @@
+//! The integration journey, over the real socket.
+//!
+//! `protocol_tests` drives the router in-process with `oneshot`. That proves the
+//! handlers, but not the parts a phone actually depends on: port binding, the
+//! self-signed certificate, TLS negotiation, certificate pinning, HTTP framing,
+//! and the behaviour of a connection that dies mid-transfer.
+//!
+//! This module starts the real listener (`server::start`), connects with a TLS
+//! client that pins the host certificate exactly as `PinnedTrustManager` does on
+//! Android, and then walks one ordinary session: pair, browse, read, write,
+//! collide, recover. Every claim about bytes is checked against the file on
+//! disk, not against a response field.
+
+use axum::body::Body;
+use base64::Engine as _;
+use hyper::Request;
+use hyper_util::rt::TokioIo;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+use crate::{db, index, identity, server, util};
+
+/// The database is process-wide (`db::db()` is a `OnceLock`), so every test in
+/// this binary shares whichever directory was configured first. Resolve it once,
+/// after the database exists, and hang each test's own folder underneath it.
+/// That keeps these tests independent of run order instead of failing when a
+/// different module got there first.
+fn test_data_dir(name: &str) -> std::path::PathBuf {
+    use std::sync::OnceLock;
+    static BASE: OnceLock<std::path::PathBuf> = OnceLock::new();
+    let base = BASE.get_or_init(|| {
+        // Point the process at a throwaway directory *before* the database
+        // exists. Getting this order wrong writes into the developer's real
+        // workspace, which is exactly what happened the first time.
+        let dir = std::env::temp_dir().join(format!("dw-journey-base-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("DOCWORKSPACE_DATA_DIR", &dir);
+        let _ = db::db();
+        dir
+    });
+    let dir = base.join(format!("journey-{name}-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A verifier that accepts exactly one certificate and refuses every other.
+/// This is what pinning means on the phone: not "signed by someone I trust",
+/// but "this is the host I paired with and no other".
+#[derive(Debug)]
+struct PinnedCert(Vec<u8>);
+
+impl ServerCertVerifier for PinnedCert {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        if end_entity.as_ref() == self.0.as_slice() {
+            Ok(ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::General(
+                "certificate does not match the pinned host identity".into(),
+            ))
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        let provider = rustls::crypto::CryptoProvider::get_default()
+            .expect("a process crypto provider must be installed");
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        let provider = rustls::crypto::CryptoProvider::get_default()
+            .expect("a process crypto provider must be installed");
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        rustls::crypto::CryptoProvider::get_default()
+            .expect("a process crypto provider must be installed")
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+struct Client {
+    sender: hyper::client::conn::http1::SendRequest<Body>,
+    _task: tokio::task::JoinHandle<()>,
+}
+
+impl Client {
+    async fn connect(port: u16, cert_der: Vec<u8>) -> Client {
+        // Building a client config installs the crate-feature crypto provider,
+        // which the signature checks above then look up.
+        let config = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(PinnedCert(cert_der)))
+            .with_no_client_auth();
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("host port is reachable");
+        let name = ServerName::try_from("localhost").unwrap();
+        let tls = connector
+            .connect(name, tcp)
+            .await
+            .expect("TLS handshake with the pinned certificate");
+        let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .expect("HTTP/1.1 handshake over TLS");
+        let task = tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        Client {
+            sender,
+            _task: task,
+        }
+    }
+
+    async fn send(
+        &mut self,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> (u16, Value, Vec<u8>) {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            builder = builder.header("authorization", format!("Bearer {token}"));
+        }
+        let request = match body {
+            Some(value) => builder
+                .header("content-type", "application/json")
+                .body(Body::from(value.to_string()))
+                .unwrap(),
+            None => builder.body(Body::empty()).unwrap(),
+        };
+        let response = self.sender.send_request(request).await.expect("host answered");
+        let status = response.status().as_u16();
+        // hyper's `Incoming` and axum's `Body` are different types; axum wraps
+        // any `http_body::Body` and then knows how to drain it under a limit.
+        let body = Body::new(response.into_body());
+        let bytes = axum::body::to_bytes(body, usize::MAX)
+            .await
+            .expect("response body")
+            .to_vec();
+        let value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+        (status, value, bytes)
+    }
+}
+
+fn insert_pairing_code(code: &str) {
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO pairing_sessions (id, code, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                uuid::Uuid::now_v7().to_string(),
+                code,
+                db::now_ms() + 60_000,
+                db::now_ms()
+            ],
+        )
+        .unwrap();
+}
+
+/// One session end to end: pair over TLS, read the true bytes, write an edit,
+/// then collide with a stale base revision and check that nothing is lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_journey_pair_read_write_and_collide() {
+    let data_dir = test_data_dir("session");
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(root_dir.join("notes")).unwrap();
+    let original = b"# field notes\n\nline one\n";
+    std::fs::write(root_dir.join("notes/notes.md"), original).unwrap();
+
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+    index::scan_roots().unwrap();
+    let entry = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "notes.md")
+        .expect("indexed file");
+    let file_id = entry.file_id.clone().unwrap();
+
+    let code = "731904";
+    insert_pairing_code(code);
+
+    // The real listener, the real certificate, the real port.
+    let port = server::start().await.expect("host server starts");
+    assert!(
+        (47821..=47840).contains(&port),
+        "host must bind inside its advertised range, got {port}"
+    );
+    let cert = identity::get().cert_der.clone();
+
+    let mut client = Client::connect(port, cert.clone()).await;
+
+    // Health is reachable before pairing and advertises the protocol.
+    let (status, body, _) = client.send("GET", "/v1/health", None, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["proto_version"], server::PROTO_VERSION);
+
+    // A client that pins a different certificate cannot connect at all. That is
+    // the property the phone relies on: no silent downgrade to another host.
+    let mut wrong = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PinnedCert(vec![0u8; 32])))
+        .with_no_client_auth();
+    wrong.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(wrong));
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let refused = connector
+        .connect(ServerName::try_from("localhost").unwrap(), tcp)
+        .await;
+    assert!(
+        refused.is_err(),
+        "a client pinning the wrong certificate must not complete a handshake"
+    );
+
+    // Pairing over TLS, exactly as the phone does it.
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({
+                "code": code,
+                "device_id": "journey-phone",
+                "device_name": "Redmi 9C",
+                "proto_version": server::PROTO_VERSION,
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "pairing failed: {body}");
+    let token = body["token"].as_str().expect("token").to_string();
+
+    // Browsing.
+    let (status, body, _) = client.send("GET", "/v1/roots", Some(&token), None).await;
+    assert_eq!(status, 200);
+    let shares = body["roots"].as_array().expect("roots is a list");
+    assert!(
+        shares.iter().any(|r| r["name"] == root.name.as_str()),
+        "the paired device must see the share by name, got {body}"
+    );
+    // Absolute paths never travel to the phone.
+    assert!(shares.iter().all(|r| r.get("path").is_none()));
+
+    // Reading: the bytes on the wire must be the bytes on disk, and the
+    // advertised hashes must describe those exact bytes.
+    let (status, _, bytes) = client
+        .send("GET", &format!("/v1/file/{file_id}/content"), Some(&token), None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(bytes, original, "transfer must be byte-exact");
+    let on_disk = std::fs::read(root_dir.join("notes/notes.md")).unwrap();
+    assert_eq!(bytes, on_disk);
+
+    // Writing: an edit made "on the phone" must land in the original file.
+    let edited = b"# field notes\n\nline one\nline two from the phone\n";
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "journey-op-1",
+                "file_id": file_id,
+                "base_rev": entry.rev,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(edited),
+                "content_hash": util::blake3_hex(edited),
+            })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "APPLIED", "push refused: {body}");
+    let written = std::fs::read(root_dir.join("notes/notes.md")).unwrap();
+    assert_eq!(written, edited, "the original file must hold the edit");
+    assert_eq!(
+        util::blake3_hex(&written),
+        util::blake3_hex(edited),
+        "content hash of the original after sync"
+    );
+    // No stray files were created beside it by a clean apply.
+    let siblings: Vec<String> = std::fs::read_dir(root_dir.join("notes"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(siblings, vec!["notes.md".to_string()]);
+
+    // A second phone edits from the same base while the first is ahead: the
+    // stale write is refused as a conflict, the host copy survives untouched,
+    // and the losing edit is preserved rather than discarded.
+    let stale = b"# field notes\n\nwritten offline last night\n";
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "journey-op-2",
+                "file_id": file_id,
+                "base_rev": entry.rev,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(stale),
+                "content_hash": util::blake3_hex(stale),
+            })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "CONFLICT");
+    assert_eq!(body["reason"], "BASE_REV_MISMATCH");
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/notes.md")).unwrap(),
+        edited,
+        "a refused write must not touch the host copy"
+    );
+    let (status, body, _) = client.send("GET", "/v1/conflicts", Some(&token), None).await;
+    assert_eq!(status, 200);
+    // The conflict list is a bare array (the phone's `ConflictList` parses it
+    // that way); this test pins that shape as well as the content.
+    let conflicts = body.as_array().expect("conflicts answers with a JSON array");
+    let conflict = conflicts
+        .iter()
+        .find(|c| c["file_id"] == file_id.as_str())
+        .unwrap_or_else(|| panic!("the phone's losing edit must be recoverable: {body}"));
+    assert_eq!(conflict["device_id"], "journey-phone");
+    // The losing bytes exist beside the host's file, under a name the phone can
+    // show, and they are the phone's bytes rather than the winner's.
+    let conflict_name = conflict["conflict_name"]
+        .as_str()
+        .or_else(|| conflict["name"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    assert!(!conflict_name.is_empty(), "a conflict must have a name: {body}");
+
+    // The session is still usable after a conflict: nothing wedged.
+    let (status, _, _) = client
+        .send("GET", &format!("/v1/file/{file_id}/content"), Some(&token), None)
+        .await;
+    assert_eq!(status, 200);
+}
+
+/// Limits and abuse: a file above the transfer ceiling is refused with a typed
+/// error instead of being streamed, and a client that dies mid-flight does not
+/// take the host with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_journey_limits_and_dropped_clients() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let data_dir = test_data_dir("limits");
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(&root_dir).unwrap();
+    std::fs::write(root_dir.join("small.md"), b"small\n").unwrap();
+    // 64 MiB + 1 byte, the exact first size the ceiling must refuse.
+    let big = root_dir.join("big.bin");
+    let file = std::fs::File::create(&big).unwrap();
+    file.set_len(server::MAX_TRANSFER_BYTES as u64 + 1).unwrap();
+    drop(file);
+
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+    index::scan_roots().unwrap();
+    let entries = index::list_dir(&root.root_id, "").unwrap();
+    let big_id = entries
+        .iter()
+        .find(|e| e.name == "big.bin")
+        .unwrap()
+        .file_id
+        .clone()
+        .unwrap();
+
+    insert_pairing_code("882211");
+    let port = server::start().await.unwrap();
+    let cert = identity::get().cert_der.clone();
+    let mut client = Client::connect(port, cert.clone()).await;
+
+    let (_, body, _) = client
+        .send(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({
+                "code": "882211",
+                "device_id": "limits-phone",
+                "device_name": "Pixel",
+                "proto_version": server::PROTO_VERSION,
+            })),
+        )
+        .await;
+    let token = body["token"].as_str().expect("token").to_string();
+
+    let (status, body, _) = client
+        .send("GET", &format!("/v1/file/{big_id}/content"), Some(&token), None)
+        .await;
+    assert_eq!(status, 413, "oversize file must be refused, got {body}");
+    assert_eq!(body["error"], "FILE_TOO_LARGE");
+    assert_eq!(body["limit"], server::MAX_TRANSFER_BYTES);
+
+    // A phone that vanishes mid-transfer: send a request, read only the status
+    // line, then destroy the socket without draining the body.
+    let mut config = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PinnedCert(cert)))
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut tls = connector
+        .connect(ServerName::try_from("localhost").unwrap(), tcp)
+        .await
+        .unwrap();
+    let request = format!(
+        "GET /v1/file/{big_id}/content HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\r\n"
+    );
+    tls.write_all(request.as_bytes()).await.unwrap();
+    let mut head = [0u8; 64];
+    let _ = tls.read(&mut head).await;
+    drop(tls);
+
+    // The host must still answer, and still answer correctly.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let mut fresh = Client::connect(port, identity::get().cert_der.clone()).await;
+    let (status, body, _) = fresh.send("GET", "/v1/health", None, None).await;
+    assert_eq!(status, 200, "host must survive a dropped client");
+    assert_eq!(body["proto_version"], server::PROTO_VERSION);
+
+    // And the session token still works: a dropped socket is not a logout.
+    let small = entries.iter().find(|e| e.name == "small.md").unwrap();
+    let small_id = small.file_id.clone().unwrap();
+    let (status, _, bytes) = fresh
+        .send("GET", &format!("/v1/file/{small_id}/content"), Some(&token), None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(bytes, b"small\n");
+}

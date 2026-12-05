@@ -28,7 +28,8 @@ Six documents describe the product as it is built today. If they disagree with a
 | Visual taste canvas (measured) | `../taste/docworkspace-references/index.html` | palette shares, fonts, type scale, signature, element states and one application piece, measured from the six references; values are the `:root` block a builder copies |
 | Quality programme (awaiting approval) | `product/QUALITY_PROGRAM.md` | measured baselines, five targets with invariants and proof bars, the anti-slop harness, verification matrix |
 | UI audit and plans | `../design-plans/AUDIT.md` | read-only audit of Files and Android Browse; two implementation plans |
-| Work log (this pass) | `release/WORK_REPORT_2026-12-05B.md` | commit-by-commit record: what broke, why, what was refused and what is still unverified |
+| Integration verification (this pass) | `release/INTEGRATION_VERIFICATION_REPORT.md` | packaged Windows app, sync journeys, CLS root cause, Android limits, backup research; verified vs assumed |
+| Work log (earlier pass) | `release/WORK_REPORT_2026-12-05B.md` | commit-by-commit record: what broke, why, what was refused and what is still unverified |
 | Agent skills | `agent-skills.md` | the seven installed skills, where they live, and the rule that keeps `improve-ui` read-only |
 
 | Visual direction pack (review draft) | `design/DIRECTION_PACK.md` | moodboard with the references in-repo, the direction in one place, brand concept comparison, the two missing surfaces, and the nine decisions that gate implementation |

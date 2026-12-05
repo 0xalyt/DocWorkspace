@@ -566,7 +566,11 @@ export function Browse({
     return (
       <div className="page">
         <div className="card">
-          <SkeletonRows rows={4} />
+          {/* The state that actually shifts is this one: it renders before the
+              first listing exists, so it is the skeleton whose length matters.
+              Without the key it always drew four rows and the list grew past it
+              on every visit, including the second one. */}
+          <SkeletonRows rows={4} countKey="files" />
         </div>
       </div>
     );

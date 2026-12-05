@@ -574,10 +574,40 @@ export function Spinner({ label }: { label?: string }) {
    layout shift with extra steps (fix-layout-shift, "Skeletons"). The count of
    a list we cannot predict is remembered from the last visit, so the second
    load has no jump at all and the first one is as close as we can honestly be. */
+const ROW_COUNT_PREFIX = 'dw.rows.';
+
+/* Scoping this key per layout was tried and measured worse: no run matched a
+   remembered value, so the wide layout lost the improvement it had. The flat
+   key is what the probe showed working, and the narrow residual is reported
+   rather than patched on a theory. */
+function countKeyFor(key: string): string {
+  return ROW_COUNT_PREFIX + key;
+}
+
+function readRememberedCount(key: string): number | undefined {
+  try {
+    const stored = window.localStorage.getItem(countKeyFor(key));
+    const parsed = stored ? Number.parseInt(stored, 10) : Number.NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const rowCounts = new Map<string, number>();
 
+/* The count lives in storage, not only in memory: an in-memory map dies with
+   the reload that creates the shift, so remembering it per visit changed
+   nothing measurable. Storage is what makes the *second* visit exact. */
 export function rememberRowCount(key: string, count: number) {
-  if (count > 0) rowCounts.set(key, count);
+  if (count > 0) {
+    rowCounts.set(key, count);
+    try {
+      window.localStorage.setItem(countKeyFor(key), String(count));
+    } catch {
+      /* A blocked storage area is not a reason to fail the list. */
+    }
+  }
 }
 
 export function SkeletonRows({
@@ -588,7 +618,8 @@ export function SkeletonRows({
   rows?: number;
   countKey?: string;
 }) {
-  const count = countKey ? Math.max(rows, rowCounts.get(countKey) ?? rows) : rows;
+  const remembered = countKey ? (rowCounts.get(countKey) ?? readRememberedCount(countKey)) : undefined;
+  const count = Math.max(rows, remembered ?? rows);
   return (
     <div className="list" aria-hidden>
       {Array.from({ length: count }).map((_, index) => (

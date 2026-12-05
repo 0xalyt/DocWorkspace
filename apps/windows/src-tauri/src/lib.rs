@@ -7,6 +7,8 @@ mod paths;
 #[cfg(test)]
 mod failure_tests;
 #[cfg(test)]
+mod integration_journey;
+#[cfg(test)]
 mod perf_tests;
 #[cfg(test)]
 mod protocol_tests;

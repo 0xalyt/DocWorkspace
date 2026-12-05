@@ -44,7 +44,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function open() {
   if (!EDGE) throw new Error('No Chromium-based browser found.');
-  const profile = mkdtempSync(join(tmpdir(), 'shift-'));
+  // SHIFT_PROFILE_DIR lets a run reuse a profile. That is how the warm run is
+  // measured: the same browser state twice, so a remembered value can be seen
+  // doing its job instead of being reset by a fresh profile every time.
+  let profile;
+  if (process.env.SHIFT_PROFILE_DIR) {
+    mkdirSync(process.env.SHIFT_PROFILE_DIR, { recursive: true });
+    profile = process.env.SHIFT_PROFILE_DIR;
+  } else {
+    profile = mkdtempSync(join(tmpdir(), 'shift-'));
+  }
   const child = spawn(
     EDGE,
     [
