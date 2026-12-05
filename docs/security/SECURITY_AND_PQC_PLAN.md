@@ -230,3 +230,26 @@ If adopted: a crash payload with stack, app version, OS version, and a device-sc
 | 10 | Traversal, symlink and path-prefix attacks refused | Host tests |
 | 11 | No dependency with a known high CVE ships | CI gate |
 | 12 | Diagnostics bundle contains no document names by default | Inspect the exported file |
+
+---
+
+## 4.6 Platform truth and what is now verified (5 December 2026)
+
+The plan above assumed platform support would arrive; this section records what the platforms actually offer and what has been tested, so no claim rests on the assumption.
+
+| Stack | Hybrid ML-KEM in TLS | Source | Consequence |
+|---|---|---|---|
+| rustls 0.23.46 / aws-lc-rs (this host) | yes, `prefer-post-quantum` | local build + tests | the only TLS stack that matters here |
+| Windows Schannel | GA since 14 July 2026, **off by default**, TLS 1.3 only | Microsoft FAQ, *TLS Supported Groups in Windows 11 24H2+* | **irrelevant to this app**: the host terminates TLS in rustls; WebView2 only speaks to `ipc.localhost` |
+| Android platform Conscrypt | group exists, **not offered by default**; needs `SSLParameters.setNamedGroups` | Conscrypt `CAPABILITIES.md` | the phone must ask for it; done in `PqSocketFactory` |
+| Bundled Conscrypt 2.7.0+ | default-on | release notes | not adopted: a second TLS provider is a larger change than the benefit |
+
+**Verified now**
+
+- `server::pq_tests::hybrid_group_is_negotiated_when_offered` — a real rustls client and server complete a handshake and the server reports `X25519MLKEM768`. This tests the *negotiated* group, not the preference list.
+- `server::pq_tests::a_classical_only_client_still_connects` — a client limited to X25519 completes the handshake and the server reports `X25519`, so there is no flag day and no silent mislabelling.
+- `PinnedTrustManager` now compares the certificate digest with `MessageDigest.isEqual` instead of string inequality.
+
+**Implementation note.** `SSLParameters.setNamedGroups` is not part of the SDK surface this project compiles against, so `PqSocketFactory` reaches it by reflection and falls back to platform defaults on any `ReflectiveOperationException` or `IllegalArgumentException`. Requiring `compileSdk` 29+ just for one setter would be a larger change than the guard.
+
+**Still unverified — recorded as a gap, not claimed as working.** The phone half has not been observed in a handshake. `assembleDebug` succeeds, but installing the build on the attached test device (Redmi 9C, Android 11, 2021-era Conscrypt) was refused by the device: `INSTALL_FAILED_USER_RESTRICTED`, which requires "Install via USB" and a confirmation tap on the phone. Until a handshake is recorded on hardware, the honest statement is: *the host prefers hybrid and negotiates it when offered; the Android client asks for it and falls back safely; end-to-end hybrid on that phone is unverified.*

@@ -32,7 +32,9 @@ class HostApi(
         val context = SSLContext.getInstance("TLS")
         context.init(null, arrayOf<TrustManager>(trust), SecureRandom())
         client = OkHttpClient.Builder()
-            .sslSocketFactory(context.socketFactory, trust)
+            // Wraps the platform factory so every connection offers
+            // X25519MLKEM768; the platform default does not (see PqSocketFactory).
+            .sslSocketFactory(PqSocketFactory(context.socketFactory), trust)
             .connectionSpecs(
                 listOf(
                     // TLS 1.2 stays available: Android only gained a TLS 1.3

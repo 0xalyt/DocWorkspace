@@ -886,6 +886,11 @@ async fn conflicts(headers: HeaderMap) -> Response {
 
 #[cfg(test)]
 mod pq_tests {
+    use std::sync::Arc;
+
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+
     /// Pins the property the `prefer-post-quantum` Cargo feature exists for: the
     /// hybrid group is first in the provider's preference order, so a client
     /// that offers it negotiates it. Without the feature the group is still
@@ -900,5 +905,165 @@ mod pq_tests {
             rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768.name(),
             "the host must prefer X25519MLKEM768 over a classical-only group"
         );
+    }
+
+    /// The host's TLS configuration, built the way `start()` builds it, minus
+    /// the identity that lives in the database.
+    fn server_config() -> Arc<rustls::ServerConfig> {
+        let key = rcgen::KeyPair::generate().expect("a key");
+        let params = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+            .expect("certificate parameters");
+        let cert = params.self_signed(&key).expect("a certificate");
+        let certs = vec![CertificateDer::from(cert.der().to_vec())];
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+            rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()),
+        );
+        Arc::new(
+            rustls::ServerConfig::builder_with_protocol_versions(&[
+                &rustls::version::TLS13,
+                &rustls::version::TLS12,
+            ])
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .expect("a server configuration"),
+        )
+    }
+
+    /// The test client trusts whatever it is shown: this is a test of key
+    /// exchange, not of certificate validation, which is covered by the
+    /// pinned-trust tests on the phone side.
+    #[derive(Debug)]
+    struct TrustAnything;
+
+    impl ServerCertVerifier for TrustAnything {
+        fn verify_server_cert(
+            &self,
+            _end_entity: &CertificateDer<'_>,
+            _intermediates: &[CertificateDer<'_>],
+            _server_name: &ServerName<'_>,
+            _ocsp_response: &[u8],
+            _now: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            Ok(ServerCertVerified::assertion())
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            _message: &[u8],
+            _cert: &CertificateDer<'_>,
+            _dss: &rustls::DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            _message: &[u8],
+            _cert: &CertificateDer<'_>,
+            _dss: &rustls::DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            rustls::crypto::aws_lc_rs::default_provider()
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    }
+
+    fn client_config(
+        provider: rustls::crypto::CryptoProvider,
+    ) -> Arc<rustls::ClientConfig> {
+        Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .expect("a protocol version")
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(TrustAnything))
+                .with_no_client_auth(),
+        )
+    }
+
+    /// Moves bytes between the two connections until the handshake settles.
+    fn handshake(
+        client: &mut rustls::ClientConnection,
+        server: &mut rustls::ServerConnection,
+    ) {
+        for _ in 0..20 {
+            let mut to_server = Vec::new();
+            client.write_tls(&mut to_server).expect("client write");
+            if !to_server.is_empty() {
+                let mut buf: &[u8] = &to_server;
+                server.read_tls(&mut buf).expect("server read");
+                server.process_new_packets().expect("server packets");
+            }
+            let mut to_client = Vec::new();
+            server.write_tls(&mut to_client).expect("server write");
+            if !to_client.is_empty() {
+                let mut buf: &[u8] = &to_client;
+                client.read_tls(&mut buf).expect("client read");
+                client.process_new_packets().expect("client packets");
+            }
+            if !client.is_handshaking() && !server.is_handshaking() {
+                return;
+            }
+        }
+        panic!("the handshake did not complete");
+    }
+
+    fn group_of(conn: &rustls::ServerConnection) -> String {
+        conn.negotiated_key_exchange_group()
+            .expect("a negotiated group")
+            .name()
+            .as_str()
+            .unwrap_or("unnamed")
+            .to_string()
+    }
+
+    /// The claim this product makes about post-quantum protection is about the
+    /// group that is *actually negotiated*, not about a preference list. Here a
+    /// client that offers the hybrid group must get it.
+    #[test]
+    fn hybrid_group_is_negotiated_when_offered() {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let mut client = rustls::ClientConnection::new(
+            client_config(provider),
+            ServerName::try_from("localhost").unwrap(),
+        )
+        .expect("a client connection");
+        let server_cfg = server_config();
+        let mut server = rustls::ServerConnection::new(server_cfg).expect("a server connection");
+        handshake(&mut client, &mut server);
+        assert_eq!(group_of(&server), "X25519MLKEM768");
+        assert_eq!(group_of(&server), group_of_client(&client));
+    }
+
+    fn group_of_client(conn: &rustls::ClientConnection) -> String {
+        conn.negotiated_key_exchange_group()
+            .expect("a negotiated group")
+            .name()
+            .as_str()
+            .unwrap_or("unnamed")
+            .to_string()
+    }
+
+    /// A phone whose Conscrypt predates ML-KEM offers only classical groups.
+    /// That must still connect: there is no flag day, and no silent attempt to
+    /// pretend the connection is post-quantum when it is not.
+    #[test]
+    fn a_classical_only_client_still_connects() {
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519];
+        let mut client = rustls::ClientConnection::new(
+            client_config(provider),
+            ServerName::try_from("localhost").unwrap(),
+        )
+        .expect("a client connection");
+        let server_cfg = server_config();
+        let mut server = rustls::ServerConnection::new(server_cfg).expect("a server connection");
+        handshake(&mut client, &mut server);
+        assert_ne!(group_of(&server), "X25519MLKEM768");
+        assert_eq!(group_of(&server), "X25519");
     }
 }
