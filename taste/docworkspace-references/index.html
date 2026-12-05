@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Taste · DocWorkspace references — quiet paper with one warm mark</title>
+<style>
+  /* Values measured from the six references with scripts/taste_measure.py
+     (Pillow), because the skill's Chromium measurement does not run on this
+     machine. Shares below are measured pixel shares, not impressions. */
+  :root {
+    --taste-ground: #fdfdfd;      /* Linear, 72.2% of its pixels */
+    --taste-ground-soft: #f6f7f9; /* DocWorkspace canvas, kept */
+    --taste-ink: #282b2c;         /* Things, measured */
+    --taste-ink-soft: #56606f;
+    --taste-ink-faint: #69727f;
+    --taste-line: #e7eaf0;
+    --taste-accent: #1e44a8;
+    --taste-amber: #b8791a;
+    --taste-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --taste-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+    --taste-radius: 8px;
+    --taste-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --canvas: #f1f2f4;
+    --canvas-ink: #6b7482;
+    --canvas-ink-strong: #0b1220;
+    --canvas-panel: rgba(255, 255, 255, 0.94);
+    --canvas-line: rgba(11, 18, 32, 0.1);
+  }
+
+  /*
+  Feels:  quiet paper, one warm mark, numbers that never jitter; motion you notice only when it explains something
+  Rules:  - Ground #fdfdfd–#fafafa, never large areas of #fff; five of six references hold this (measured 43.7–72.2% near-white)
+          - Ink is soft black #282b2c–#454445, never #000; body 13.5/1.55, headings 500 at 26/1.15, tracking -0.022em
+          - Hairline 1px #e7eaf0 between rows and sections; radius 8 on controls, 6 on chips, 999 on the sync dot only
+          - One accent per screen (indigo #1e44a8 on paper); amber #b8791a appears once, on the thing that needs a decision
+          - Motion 110/170/260ms ease-out; nothing travels further than 4px except a sheet, which follows the finger
+  Swaps:  Segoe UI Variable is Windows-only; the closest open-licence face is Inter, at the same sizes and tracking
+  Avoid:  pure white fields, pure black text, cards inside cards, drop shadows above 8% alpha, more than one accent per screen
+  */
+
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13.5px/1.55 var(--taste-sans); color: var(--taste-ink); }
+  .piece { display: grid; place-items: center; height: 100%; background: var(--taste-ground); padding: 22px; }
+  .piece.dark { background: #0a0d14; color: #eef2f8; }
+  .label { font: 500 10.5px/1 var(--taste-sans); letter-spacing: .09em; text-transform: uppercase; color: var(--taste-ink-faint); }
+  .mono { font-family: 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<!-- ============ source, shown once, whole ============ -->
+<template id="source" data-name="Source · Apple Files, mobile browsing" data-w="420">
+  <style>
+    :host { display: block; height: 100%; background: var(--taste-ground); padding: 14px; }
+    img { display: block; width: 100%; height: auto; border-radius: 10px; }
+    p { margin: 8px 0 0; font: 11px/1.5 var(--taste-sans); color: var(--taste-ink-faint); }
+  </style>
+  <img src="source.webp" alt="Apple Files browsing screen, used as a reference only" />
+  <p>497 × 630 · one of six references · source.webp is the reference, not committed (see .gitignore)</p>
+</template>
+
+<!-- ============ palette ============ -->
+<template id="palette" data-name="Palette · ground, ink, line, accent, attention" data-w="640" data-h="190">
+  <style>
+    :host { display: block; height: 100%; background: var(--taste-ground); padding: 18px 20px; }
+    .strip { display: flex; height: 54px; border-radius: 6px; overflow: hidden; border: 1px solid var(--taste-line); }
+    .strip i { display: block; }
+    ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 14px; font: 11px/1.5 var(--taste-sans); color: var(--taste-ink-soft); }
+    b { color: var(--taste-ink); font-weight: 560; }
+    code { font-family: 'Cascadia Mono', Consolas, monospace; color: var(--taste-ink-faint); }
+  </style>
+  <div class="strip">
+    <i style="flex: 72; background: #fdfdfd"></i>
+    <i style="flex: 13; background: #f6f7f9"></i>
+    <i style="flex: 9; background: #e7eaf0"></i>
+    <i style="flex: 4; background: #56606f"></i>
+    <i style="flex: 1.6; background: #282b2c"></i>
+    <i style="flex: .4; background: #1e44a8"></i>
+    <i style="flex: .25; background: #b8791a"></i>
+  </div>
+  <ul>
+    <li><b>Ground</b> <code>#fdfdfd</code> — 72% of Linear, 44% of Dropbox</li>
+    <li><b>Ink</b> <code>#282b2c</code> — measured on Things</li>
+    <li><b>Soft ink</b> <code>#56606f</code> — metadata</li>
+    <li><b>Line</b> <code>#e7eaf0</code> — 1px, never a box</li>
+    <li><b>Accent</b> <code>#1e44a8</code> — structure</li>
+    <li><b>Attention</b> <code>#b8791a</code> — one per screen</li>
+  </ul>
+</template>
+
+<!-- ============ fonts ============ -->
+<template id="fonts" data-name="Fonts · interface and display" data-w="560" data-h="215">
+  <style>
+    :host { display: block; height: 100%; background: var(--taste-ground); padding: 20px 22px; }
+    .aa { font: 500 64px/1 var(--taste-display); letter-spacing: -0.03em; }
+    .alpha { margin: 8px 0 0; font: 400 15px/1.6 var(--taste-sans); color: var(--taste-ink-soft); }
+    .w { margin: 10px 0 0; font-size: 13px; color: var(--taste-ink-soft); }
+    .w span { display: inline-block; width: 128px; color: var(--taste-ink-faint); font-size: 11.5px; }
+  </style>
+  <div class="aa">Aa</div>
+  <p class="alpha">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br />abcdefghijklmnopqrstuvwxyz 0123456789</p>
+  <p class="w"><span>400 · body</span>Field notes · 8.2 KB · 34 min ago</p>
+  <p class="w"><span>500 · display</span>Studio PC<br /><span>Swap</span>Inter, same sizes and tracking</p>
+</template>
+
+<!-- ============ type scale ============ -->
+<template id="type-scale" data-name="Type scale · five roles, largest first" data-w="600" data-h="220">
+  <style>
+    :host { display: block; height: 100%; background: var(--taste-ground); padding: 20px 22px; }
+    div { display: flex; align-items: baseline; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--taste-line); }
+    div:last-child { border-bottom: 0; }
+    b { font-weight: 500; letter-spacing: -0.022em; }
+    .s1 { font-size: 26px; } .s2 { font-size: 15px; } .s3 { font-size: 13.5px; } .s4 { font-size: 12.5px; } .s5 { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: #69727f; }
+    small { margin-left: auto; font: 11px/1 'Cascadia Mono', Consolas, monospace; color: #69727f; white-space: nowrap; }
+  </style>
+  <div><b class="s1">Studio PC</b><small>title · 500 · 26/1.15 · −0.022em</small></div>
+  <div><b class="s2">Recently changed</b><small>section · 500 · 15/1.3 · −0.012em</small></div>
+  <div><b class="s3">Field notes.md</b><small>body · 400 · 13.5/1.55</small></div>
+  <div><b class="s4">8.2 KB · 34 min ago</b><small>meta · 500 · 12.5/1.4 · tabular</small></div>
+  <div><b class="s5">Name · Size · Updated</b><small>label · 500 · 10.5/1 · 0.09em</small></div>
+</template>
+
+<!-- ============ signature ============ -->
+<template id="signature" data-name="Signature · the document surface, nothing else on it" data-w="720" data-h="300">
+  <style>
+    :host { display: block; height: 100%; background: var(--taste-ground-soft); padding: 22px; }
+    .paper { height: 100%; background: #fdfdfd; border: 1px solid var(--taste-line); border-radius: 10px; display: grid; justify-items: center; align-content: start; padding: 26px 0; }
+    .measure { width: 60ch; }
+    h1 { margin: 0 0 14px; font: 500 22px/1.3 var(--taste-display); letter-spacing: -0.02em; color: var(--taste-ink); }
+    p { margin: 0 0 12px; font-size: 16px; line-height: 1.72; color: var(--taste-ink); }
+    p.quiet { color: var(--taste-ink-soft); }
+    .foot { margin-top: auto; display: flex; gap: 10px; align-items: center; width: 100%; border-top: 1px solid var(--taste-line); padding: 10px 18px 0; font-size: 11.5px; color: var(--taste-ink-faint); }
+    .dot { width: 7px; height: 7px; border-radius: 999px; background: #2e9d6b; }
+    .foot b { margin-left: auto; font-weight: 500; color: var(--taste-ink-soft); }
+  </style>
+  <div class="paper">
+    <div class="measure">
+      <h1>Field notes</h1>
+      <p>A quiet workspace should feel like a desk, not a dashboard.</p>
+      <p class="quiet">The PC holds the originals. The phone keeps a copy and sends edits back only when this computer confirms them.</p>
+    </div>
+    <div class="foot"><span class="dot"></span>Saved to this PC<b>Ctrl S saves</b></div>
+  </div>
+</template>
+
+<!-- ============ elements ============ -->
+<template id="elements" data-name="Element · primary action, sort control, and a row" data-w="560" data-h="200">
+  <style>
+    :host { display: block; height: 100%; background: var(--taste-ground); padding: 20px 22px; }
+    .row { display: flex; gap: 10px; align-items: center; margin-bottom: 18px; }
+    button { height: 32px; padding: 0 13px; border-radius: var(--taste-radius); border: 1px solid var(--taste-line); background: #fff; color: var(--taste-ink); font: 500 12.5px/1 var(--taste-sans); transition: background-color 110ms var(--taste-ease), transform 110ms var(--taste-ease); }
+    button.primary { background: var(--taste-ink); color: #fdfdfd; border-color: transparent; }
+    button.primary:hover { background: #3a3e40; }
+    button.primary:active { transform: translateY(1px); }
+    button:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 2px; }
+    select { height: 32px; border-radius: var(--taste-radius); border: 1px solid var(--taste-line); background: #fff; font: 500 12.5px/1 var(--taste-sans); color: var(--taste-ink); padding: 0 10px; }
+    .list { border-top: 1px solid var(--taste-line); }
+    .item { display: grid; grid-template-columns: 22px minmax(0, 1fr) 70px 80px; gap: 12px; align-items: center; padding: 9px 4px; border-bottom: 1px solid var(--taste-line); font-size: 13px; transition: background-color 110ms var(--taste-ease); }
+    .item:hover { background: #f6f7f9; }
+    .kind { width: 22px; height: 22px; border-radius: 5px; background: #eaeef4; display: grid; place-items: center; font: 500 9px/1 'Cascadia Mono', Consolas, monospace; color: #69727f; }
+    .meta { text-align: right; font-size: 12px; color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+  </style>
+  <div class="row">
+    <button class="primary">Open files</button>
+    <button>Pair a phone</button>
+    <select aria-label="Sort"><option>Name A–Z</option></select>
+  </div>
+  <div class="list">
+    <div class="item"><span class="kind">MD</span><span>Field notes.md</span><span class="meta">8.2 KB</span><span class="meta">34 min ago</span></div>
+    <div class="item"><span class="kind">DOC</span><span>Roadmap.docx</span><span class="meta">94 KB</span><span class="meta">1 d ago</span></div>
+  </div>
+</template>
+
+<!-- ============ application: the taste on something the sources do not have ============ -->
+<template id="application" data-name="Application · the empty state, in this taste" data-w="520" data-h="200">
+  <style>
+    :host { display: block; height: 100%; background: var(--taste-ground); padding: 20px 22px; }
+    .empty { height: 100%; border: 1px dashed var(--taste-line); border-radius: 10px; display: grid; align-content: center; justify-items: center; gap: 8px; padding: 18px; text-align: center; }
+    h2 { margin: 0; font: 500 15px/1.3 var(--taste-display); letter-spacing: -0.012em; }
+    p { margin: 0; max-width: 42ch; font-size: 12.5px; line-height: 1.55; color: var(--taste-ink-soft); }
+    button { margin-top: 4px; height: 30px; padding: 0 12px; border-radius: var(--taste-radius); border: 0; background: var(--taste-ink); color: #fdfdfd; font: 500 12px/1 var(--taste-sans); }
+    .dim { font-size: 11px; }
+  </style>
+  <div class="empty">
+    <h2>This folder is empty</h2>
+    <p class="dim">Documents added here appear after a scan. Hidden files and dependency folders are skipped.</p>
+    <button>Scan again</button>
+  </div>
+</template>
+
+<script src="canvas.js"></script>
+</body>
+</html>

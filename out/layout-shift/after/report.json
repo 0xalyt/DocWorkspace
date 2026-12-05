@@ -1,0 +1,340 @@
+[
+  {
+    "viewport": "phone",
+    "width": 390,
+    "route": "overview",
+    "cls": 0,
+    "shifts": [],
+    "heading": "STUDIO-PC"
+  },
+  {
+    "viewport": "phone",
+    "width": 390,
+    "route": "files",
+    "cls": 0.01130526245015317,
+    "shifts": [
+      {
+        "t": 5259,
+        "value": 0.01130526245015317,
+        "sources": [
+          {
+            "node": "P.page-foot small faint",
+            "from": [
+              82,
+              662
+            ],
+            "to": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    ],
+    "heading": "Files"
+  },
+  {
+    "viewport": "phone",
+    "width": 390,
+    "route": "activity",
+    "cls": 0,
+    "shifts": [],
+    "heading": "Activity"
+  },
+  {
+    "viewport": "phone",
+    "width": 390,
+    "route": "devices",
+    "cls": 0,
+    "shifts": [],
+    "heading": "Devices"
+  },
+  {
+    "viewport": "phone",
+    "width": 390,
+    "route": "settings",
+    "cls": 0,
+    "shifts": [],
+    "heading": "Settings"
+  },
+  {
+    "viewport": "desktop",
+    "width": 1440,
+    "route": "overview",
+    "cls": 0.0000030874077021176267,
+    "shifts": [
+      {
+        "t": 3389,
+        "value": 0.0000030874077021176267,
+        "sources": [
+          {
+            "node": "svg.[object SVGAnimatedString]",
+            "from": [
+              122,
+              860
+            ],
+            "to": [
+              139,
+              860
+            ]
+          }
+        ]
+      }
+    ],
+    "heading": "STUDIO-PC"
+  },
+  {
+    "viewport": "desktop",
+    "width": 1440,
+    "route": "files",
+    "cls": 0.00801815356344843,
+    "shifts": [
+      {
+        "t": 3127,
+        "value": 0.0000030874077021176267,
+        "sources": [
+          {
+            "node": "svg.[object SVGAnimatedString]",
+            "from": [
+              122,
+              860
+            ],
+            "to": [
+              139,
+              860
+            ]
+          }
+        ]
+      },
+      {
+        "t": 4103,
+        "value": 0.006599118565270276,
+        "sources": [
+          {
+            "node": "P.page-foot small faint",
+            "from": [
+              272,
+              415
+            ],
+            "to": [
+              272,
+              710
+            ]
+          }
+        ]
+      },
+      {
+        "t": 4120,
+        "value": 0.0014159475904760375,
+        "sources": [
+          {
+            "node": "P.page-foot small faint",
+            "from": [
+              272,
+              710
+            ],
+            "to": [
+              272,
+              648
+            ]
+          }
+        ]
+      }
+    ],
+    "heading": "Files"
+  },
+  {
+    "viewport": "desktop",
+    "width": 1440,
+    "route": "activity",
+    "cls": 0.0000030874077021176267,
+    "shifts": [
+      {
+        "t": 3167,
+        "value": 0.0000030874077021176267,
+        "sources": [
+          {
+            "node": "svg.[object SVGAnimatedString]",
+            "from": [
+              122,
+              860
+            ],
+            "to": [
+              139,
+              860
+            ]
+          }
+        ]
+      }
+    ],
+    "heading": "Activity"
+  },
+  {
+    "viewport": "desktop",
+    "width": 1440,
+    "route": "devices",
+    "cls": 0.0000030874077021176267,
+    "shifts": [
+      {
+        "t": 3225,
+        "value": 0.0000030874077021176267,
+        "sources": [
+          {
+            "node": "svg.[object SVGAnimatedString]",
+            "from": [
+              122,
+              860
+            ],
+            "to": [
+              139,
+              860
+            ]
+          }
+        ]
+      }
+    ],
+    "heading": "Devices"
+  },
+  {
+    "viewport": "desktop",
+    "width": 1440,
+    "route": "settings",
+    "cls": 0.0000030874077021176267,
+    "shifts": [
+      {
+        "t": 3116,
+        "value": 0.0000030874077021176267,
+        "sources": [
+          {
+            "node": "svg.[object SVGAnimatedString]",
+            "from": [
+              122,
+              860
+            ],
+            "to": [
+              139,
+              860
+            ]
+          }
+        ]
+      }
+    ],
+    "heading": "Settings"
+  },
+  {
+    "viewport": "desktop",
+    "width": 1440,
+    "route": "interaction",
+    "cls": 0.010289552058522757,
+    "shifts": [
+      {
+        "t": 3167,
+        "value": 0.0000030874077021176267,
+        "sources": [
+          {
+            "node": "svg.[object SVGAnimatedString]",
+            "from": [
+              122,
+              860
+            ],
+            "to": [
+              139,
+              860
+            ]
+          }
+        ]
+      },
+      {
+        "t": 4187,
+        "value": 0.00659911788338987,
+        "sources": [
+          {
+            "node": "P.page-foot small faint",
+            "from": [
+              272,
+              415
+            ],
+            "to": [
+              272,
+              710
+            ]
+          }
+        ]
+      },
+      {
+        "t": 4216,
+        "value": 0.0014159475904760375,
+        "sources": [
+          {
+            "node": "P.page-foot small faint",
+            "from": [
+              272,
+              710
+            ],
+            "to": [
+              272,
+              648
+            ]
+          }
+        ]
+      },
+      {
+        "t": 6296,
+        "value": 0.0022713991769547325,
+        "sources": [
+          {
+            "node": "LABEL.search-field",
+            "from": [
+              1037,
+              101
+            ],
+            "to": [
+              771,
+              101
+            ]
+          },
+          {
+            "node": "SPAN.num",
+            "from": [
+              1025,
+              196
+            ],
+            "to": [
+              901,
+              196
+            ]
+          },
+          {
+            "node": "BUTTON.icon-btn sm",
+            "from": [
+              1003,
+              104
+            ],
+            "to": [
+              737,
+              104
+            ]
+          }
+        ]
+      }
+    ],
+    "trace": [
+      [
+        "open first document",
+        null
+      ],
+      [
+        "type in the editor",
+        "no editor"
+      ],
+      [
+        "toggle details",
+        "toggled"
+      ],
+      [
+        "open history",
+        "missing"
+      ]
+    ]
+  }
+]

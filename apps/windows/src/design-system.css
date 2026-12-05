@@ -1972,3 +1972,42 @@ h1 {
 .flat-sections > * > .card + .card {
   border-top: 1px solid var(--line);
 }
+
+/* Skeletons carry the real row's geometry: same chip, same two line heights,
+   same trailing meta columns. A skeleton that is the wrong size is a layout
+   shift with extra steps. */
+.skeleton-row {
+  gap: 12px;
+  min-height: 40px;
+}
+
+.skeleton-chip {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  flex: none;
+}
+
+.skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.skeleton-line {
+  height: 14px;
+  border-radius: 3px;
+}
+
+.skeleton-sub {
+  height: 11px;
+  border-radius: 3px;
+}
+
+.skeleton-meta {
+  width: 56px;
+  height: 11px;
+  border-radius: 3px;
+  margin-left: auto;
+  flex: none;
+}

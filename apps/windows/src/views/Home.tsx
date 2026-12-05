@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../api';
-import { Empty, Icon, ProgressBar, SkeletonRows } from '../components';
+import { Empty, Icon, ProgressBar, rememberRowCount, SkeletonRows } from '../components';
 import { fileChip, formatBytes, plural, timeAgo } from '../format';
 import { setupComplete, setupSteps } from '../navigation';
 import type { HostInfo, RecentFile, Tab, WorkspaceStats } from '../types';
@@ -37,7 +37,9 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
 
   const loadRecent = useCallback(async () => {
     try {
-      setRecent(await api.recentFiles(8));
+      const files = await api.recentFiles(8);
+      rememberRowCount('recent', files.length);
+      setRecent(files);
       setRecentError(null);
     } catch (e) {
       setRecentError(api.errorText(e));
@@ -202,7 +204,7 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
             </button>
           </div>
         ) : recent === null ? (
-          <SkeletonRows rows={5} />
+          <SkeletonRows rows={5} countKey="recent" />
         ) : recent.length === 0 ? (
           <Empty
             icon="files"

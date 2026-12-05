@@ -570,19 +570,36 @@ export function Spinner({ label }: { label?: string }) {
 }
 
 /** Block placeholders that match the final row rhythm. */
-export function SkeletonRows({ rows = 4 }: { rows?: number }) {
+/* The skeleton must be the size of the content that replaces it, or it is a
+   layout shift with extra steps (fix-layout-shift, "Skeletons"). The count of
+   a list we cannot predict is remembered from the last visit, so the second
+   load has no jump at all and the first one is as close as we can honestly be. */
+const rowCounts = new Map<string, number>();
+
+export function rememberRowCount(key: string, count: number) {
+  if (count > 0) rowCounts.set(key, count);
+}
+
+export function SkeletonRows({
+  /* rows is the minimum; a remembered count wins so the list does not grow. */
+  rows = 4,
+  countKey,
+}: {
+  rows?: number;
+  countKey?: string;
+}) {
+  const count = countKey ? Math.max(rows, rowCounts.get(countKey) ?? rows) : rows;
   return (
     <div className="list" aria-hidden>
-      {Array.from({ length: rows }).map((_, index) => (
-        <div className="file-row" key={index}>
-          <span className="skeleton" style={{ width: 34, height: 34, borderRadius: 9 }} />
-          <span className="item-main" style={{ gap: 7 }}>
-            <span
-              className="skeleton"
-              style={{ height: 11, width: index % 3 === 1 ? '42%' : '58%' }}
-            />
-            <span className="skeleton" style={{ height: 9, width: '24%' }} />
+      {Array.from({ length: count }).map((_, index) => (
+        <div className="file-row skeleton-row" key={index}>
+          <span className="skeleton skeleton-chip" />
+          <span className="item-main skeleton-lines">
+            <span className="skeleton skeleton-line" style={{ width: index % 3 === 1 ? '42%' : '58%' }} />
+            <span className="skeleton skeleton-sub" style={{ width: '24%' }} />
           </span>
+          <span className="skeleton skeleton-meta" />
+          <span className="skeleton skeleton-meta" />
         </div>
       ))}
     </div>

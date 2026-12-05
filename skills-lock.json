@@ -1,0 +1,54 @@
+{
+  "skills": {
+    "be-ambitious": {
+      "commit": "6ac2463d48e83bc68310cb305c3c3e7f59d80b0e",
+      "computedHash": "324594e2f9d7c755e2203bf0e5cce0f0dc99259df46f0f282730265de359ec40",
+      "skillPath": "be-ambitious/SKILL.md",
+      "source": "DannyMac180/skills",
+      "sourceType": "github"
+    },
+    "be-delusional": {
+      "commit": "6ac2463d48e83bc68310cb305c3c3e7f59d80b0e",
+      "computedHash": "f5bfc72a6ed43c4fc1fc97126c2428e72e3633fbe1556838dcc642707b26576c",
+      "skillPath": "be-delusional/SKILL.md",
+      "source": "DannyMac180/skills",
+      "sourceType": "github"
+    },
+    "be-superintelligent": {
+      "commit": "6ac2463d48e83bc68310cb305c3c3e7f59d80b0e",
+      "computedHash": "31b66aec639a6194d16d743e2d3eec96aebd9c058d323f25345438b199b20c39",
+      "skillPath": "be-superintelligent/SKILL.md",
+      "source": "DannyMac180/skills",
+      "sourceType": "github"
+    },
+    "extract-taste": {
+      "commit": "aa3806d9817883d1c9d7a0a31d14d22d2da06571",
+      "computedHash": "3caa7f26de31c3e5dab5562b8c6ddf9063d0ce5f09114a6495821e811c3a0764",
+      "skillPath": "skills/extract-taste/SKILL.md",
+      "source": "ibelick/skills",
+      "sourceType": "github"
+    },
+    "fix-layout-shift": {
+      "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+      "computedHash": "793dcba8da9e496154aafad4619f16bb1aeedf563e8c0491de1574f97ca8e3ea",
+      "skillPath": "skills/fix-layout-shift/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "improve-ui": {
+      "commit": "aa3806d9817883d1c9d7a0a31d14d22d2da06571",
+      "computedHash": "7f913010ca7e6b5c224d928d4f2500438d7daacebb25f00e2f4df3bed513d51d",
+      "skillPath": "skills/improve-ui/SKILL.md",
+      "source": "ibelick/skills",
+      "sourceType": "github"
+    },
+    "move-37": {
+      "commit": "6ac2463d48e83bc68310cb305c3c3e7f59d80b0e",
+      "computedHash": "ee165fa815e661e2ce638078cc85ee549e963e78707fc98c499cbff8f35fa103",
+      "skillPath": "move-37/SKILL.md",
+      "source": "DannyMac180/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

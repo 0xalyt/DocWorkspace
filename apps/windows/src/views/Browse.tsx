@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import * as api from '../api';
 import {
+  rememberRowCount,
   Badge,
   Banner,
   Dialog,
@@ -368,6 +369,11 @@ export function Browse({
   useEffect(() => {
     document.querySelector('main')?.scrollTo({ top: 0 });
   }, [rootId, dir]);
+
+  // The skeleton on the next visit is the size of this list, not a guess.
+  useEffect(() => {
+    rememberRowCount('files', entries.length);
+  }, [entries.length]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -1020,7 +1026,7 @@ export function Browse({
           ) : null}
 
           {loading ? (
-            <SkeletonRows rows={5} />
+            <SkeletonRows rows={5} countKey="files" />
           ) : visible.length === 0 ? (
             <Empty
               icon={filtered ? 'search' : 'folder'}
