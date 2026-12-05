@@ -584,3 +584,84 @@ for evaluation**, not commercial release.
 Detailed commands, the 21-scenario matrix and artifact verification are in
 `FINAL_TEST_RESULTS.md`. Open limitations are in `KNOWN_LIMITATIONS.md`.
 The release gate list is in `RELEASE_CHECKLIST.md`.
+
+---
+
+## 13. Addendum — re-evaluated 5 December 2026 (release 1.1.0)
+
+This section re-scores the report above against work done between 2 and 5 December. The earlier sections are left as written; where they are now out of date, this addendum says so.
+
+### 13.1 Limitations closed since 2 December
+
+| ID | Was | Now |
+|---|---|---|
+| LIM-02 | Android targeted API 34, below Play's API 36 requirement | `targetSdk 36`, `compileSdk 36`; `bundleRelease` builds and **`jarsigner -verify` reports "jar verified"** |
+| LIM-03 | release keystore and passwords inside the project tree | key and `keystore.properties` moved to `%USERPROFILE%\.docworkspace-signing`; the project holds only the lookup logic |
+| LIM-05 | foreground-only host, closing the window stopped phone access | tray icon with Open/Quit, close-to-tray, single instance, optional run-at-sign-in |
+
+### 13.2 Evidence added since 2 December
+
+| Area | Evidence |
+|---|---|
+| Sync failure modes | `failure_injection_suite`: **94 checks, 0 failed**, now 20 scenarios including rename, delete and permission change between queueing and applying |
+| Upgrade path | new `db::migration_tests`: a 1.0.x schema opens with rows intact, `versions.device` added empty, shares default to `folder`/`EDIT`, second migration is a no-op |
+| Version restore | snapshots verified against recorded size+hash before restoring; damaged backups refused and shown as damaged; preview before restore |
+| Editor data safety | Windows refuses to edit >2 MiB and says why; one save-state chip instead of two |
+| Post-quantum | host negotiates `X25519MLKEM768` when offered (real handshake test), falls back to X25519; Android asks for the group and falls back safely — **not observed on hardware** |
+| Accessibility | 0 contrast violations, 0 unnamed controls, 0 undersized targets; reduced motion honoured |
+| Version identity | Windows 1.1.0 = Android 1.1.0 (code 2). 1.0.0 had the two platforms disagreeing |
+
+### 13.3 Release-engineering facts re-checked today
+
+| Check | Result |
+|---|---|
+| Android release bundle | `bundleRelease` **BUILD SUCCESSFUL**, signed AAB produced, `jar verified` |
+| Windows MSI | Authenticode: **NotSigned** (LIM-01 still open) |
+| Windows portable EXE | Authenticode: **NotSigned** (LIM-01 still open) |
+| Clean install / upgrade / uninstall of the MSI | **still not executed** (LIM-08) |
+| Android install on hardware today | **blocked**: `INSTALL_FAILED_USER_RESTRICTED` (needs "Install via USB" plus a tap on the phone) |
+| Update channel | **none** — no signed auto-update; a security fix reaches users only if they look for it |
+| Data restore after uninstall | versions live in `%APPDATA%` and survive an uninstall; Android uninstall removes drafts and cache, by design |
+
+### 13.4 Newly identified gaps, not in the 2 December register
+
+| ID | Severity | Gap | Why it blocks a commercial price |
+|---|---|---|---|
+| LIM-10 | **P1** | No backup and no off-device recovery. Version history shares the disk with the documents. | A paid document product whose answer to "my laptop died" is "nothing" is not sellable. Design exists; implementation does not. |
+| LIM-11 | **P1** | No independent security review. The threat model and this report were written by the authors of the code. | The brief itself requires outside review before strong claims; none has happened. |
+| LIM-12 | **P2** | No diagnostics export (extends LIM-09). | Support cannot troubleshoot a crash without a console session. |
+| LIM-13 | **P2** | Windows and Android save-state wording still differs ("Saved on PC" vs "Saved to Windows"). | Cross-device trust erodes exactly where it is claimed; identified in the visual-reference study as the highest-value fix. |
+| LIM-14 | **P2** | Three security deliverables from the current pass are unfinished: security test plan, dependency/supply-chain review, limitations report. | Partial evidence invites over-claiming. |
+
+### 13.5 Re-scored gates
+
+| Gate | 2 Dec | 5 Dec | Why |
+|---|---|---|---|
+| Data loss | ⚠️ | ⚠️ | atomic writes, snapshots and conflicts hold; **no off-device recovery** (LIM-10), terminal-kill window remains (LIM-06) |
+| Synchronization | ✅ | ✅ | 94 checks across 20 scenarios, 0 failed |
+| Security | ⚠️ | ⚠️ | pinning, sealed key, revocation, hybrid KX negotiation; **unsigned MSI**, no independent review (LIM-01, LIM-11) |
+| Installation | ❌ | ⚠️ | Android AAB builds and is signed; **MSI never installed**, both Windows artefacts unsigned |
+| Restoration | ⚠️ | ⚠️ | per-file restore now preview-verified; **no workspace restore**, no backup |
+| Platform compliance | ❌ | ✅ | targetSdk 36 |
+| Hardware verification | ⚠️ | ❌ | nothing could be installed on the test phone today; the 2 Dec device evidence still stands for that build, not this one |
+
+### 13.6 Decision
+
+**NO-GO for an unrestricted commercial release.** The product's core loop is sound and now unusually well tested on the host, but four things a customer would reasonably expect are absent or unproven: a backup that survives the disk (LIM-10), a signed installer (LIM-01), an update path for security fixes, and independent security review (LIM-11). Selling before those would be selling a promise the code does not keep.
+
+**GO for a controlled pilot** of up to 10 users, with these conditions stated to each of them in writing:
+
+1. Keep your documents where they are; DocWorkspace does not become their only copy.
+2. Version history protects against a bad edit, not against a lost disk.
+3. Keep the Windows app running (tray) while using the phone.
+4. Report anything that looks like data loss immediately; a diagnostics export does not exist yet.
+5. No automatic updates: check the release page for fixes.
+
+**Conditions for lifting the no-go** (all required, in this order):
+
+1. Backup: a workspace archive to an external destination, verified on write, encrypted, with a restore that stages before committing.
+2. Authenticode-sign the MSI and portable EXE.
+3. A signed update channel (or a documented, verifiable manual one) so a security fix reaches users.
+4. An independent security review of the pairing, pinning and file-write paths, with its findings published.
+5. A clean install → upgrade → uninstall cycle executed on Windows 10 and 11, with evidence.
+6. A real-device pass of this exact build: pair, edit, conflict, restore, offline, force-stop.

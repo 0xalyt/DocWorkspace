@@ -21,6 +21,8 @@ Six documents describe the product as it is built today. If they disagree with a
 | The journey | `product/USER_JOURNEY_MAP.md` | journeys J0–J13 (target) **and section JA (as built)** |
 | Document state across devices | `product/CROSS_DEVICE_CONTINUITY.md` | identity, revisions, drafts, pending ops, conflicts, the six save states |
 | History, backup, restore, reset | `product/DATA_LIFECYCLE_AND_RECOVERY.md` | what versions are, the backup design and its absence, the reset matrix, control inventory |
+| Commercial model and identity | `product/COMMERCIAL_READINESS.md` | positioning, free/paid boundary, one-time licence proposal, support, privacy obligations, upgrade compatibility |
+| Release decision | `release/LAUNCH_READINESS_REPORT.md` §13 | the 5 December re-evaluation of every gate, and the go/no-go verdict |
 | Reliability and the supported envelope | `product/RELIABILITY_AND_SUPPORT_MATRIX.md` | supported OS/Android/network, every sync failure scenario with its test, measured performance and targets, what is unmeasured |
 | Visual references | `design/VISUAL_REFERENCES.md` | Files, Dropbox, Craft, Things, Raycast, Linear: the idea worth taking, the landing change, the part not to copy |
 

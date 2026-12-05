@@ -346,3 +346,139 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    /// The schema as it was before any of the additive migrations: no `kind`,
+    /// no access controls, no `device` on versions, no `base_hash` on ops.
+    fn legacy_schema(conn: &Connection) {
+        conn.execute_batch(
+            r#"
+            CREATE TABLE roots (
+                id TEXT PRIMARY KEY,
+                path TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE files (
+                id TEXT PRIMARY KEY,
+                root_id TEXT NOT NULL,
+                rel_path TEXT NOT NULL,
+                name TEXT NOT NULL,
+                size INTEGER NOT NULL DEFAULT 0,
+                rev INTEGER NOT NULL DEFAULT 1,
+                content_hash TEXT NOT NULL DEFAULT '',
+                mtime INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE versions (
+                id TEXT PRIMARY KEY,
+                file_id TEXT NOT NULL,
+                rev INTEGER NOT NULL,
+                content_hash TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                path TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE ops (
+                op_id TEXT PRIMARY KEY,
+                device_id TEXT NOT NULL,
+                file_id TEXT NOT NULL,
+                base_rev INTEGER NOT NULL,
+                content_hash TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE devices (
+                device_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                token_hash TEXT NOT NULL,
+                paired_at INTEGER NOT NULL,
+                last_seen_at INTEGER,
+                revoked_at INTEGER
+            );
+            "#,
+        )
+        .unwrap();
+    }
+
+    fn columns(conn: &Connection, table: &str) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        stmt.query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .flatten()
+            .collect()
+    }
+
+    /// A database written by 1.0.x must open in 1.1.0 with its rows intact and
+    /// the new columns present. This is the upgrade path every existing install
+    /// takes, so it is tested rather than assumed.
+    #[test]
+    fn a_legacy_database_upgrades_without_losing_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        legacy_schema(&conn);
+        conn.execute(
+            "INSERT INTO roots (id, path, name, created_at) VALUES ('r1', 'C:/Docs', 'Docs', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
+             VALUES ('v1', 'f1', 3, 'hash', 10, 'C:/Docs/a.txt', 2)",
+            [],
+        )
+        .unwrap();
+
+        migrate(&conn).expect("the legacy schema migrates");
+
+        let root_cols = columns(&conn, "roots");
+        for expected in ["kind", "access_mode", "recursive", "paused", "granted_at"] {
+            assert!(
+                root_cols.iter().any(|c| c == expected),
+                "roots.{expected} was added"
+            );
+        }
+        let version_cols = columns(&conn, "versions");
+        assert!(
+            version_cols.iter().any(|c| c == "device"),
+            "versions.device was added"
+        );
+
+        // The row survived, and its new device column is empty rather than
+        // invented: an old snapshot does not know which device wrote it.
+        let (rev, device): (i64, String) = conn
+            .query_row("SELECT rev, device FROM versions WHERE id = 'v1'", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(rev, 3);
+        assert_eq!(device, "");
+
+        // Existing shares were folders the user explicitly approved.
+        let (kind, access): (String, String) = conn
+            .query_row("SELECT kind, access_mode FROM roots WHERE id = 'r1'", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(kind, "folder");
+        assert_eq!(access, "EDIT");
+    }
+
+    /// Opening an already-migrated database must change nothing. Without this,
+    /// a second launch could add a column twice or rewrite defaults.
+    #[test]
+    fn migrating_twice_is_a_no_op() {
+        let conn = Connection::open_in_memory().unwrap();
+        legacy_schema(&conn);
+        migrate(&conn).expect("first migration");
+        let before = columns(&conn, "versions");
+        migrate(&conn).expect("second migration");
+        assert_eq!(before, columns(&conn, "versions"));
+    }
+}
