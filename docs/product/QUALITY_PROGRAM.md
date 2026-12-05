@@ -56,13 +56,13 @@ A target that cannot be measured does not enter this table.
 | --- | --- | --- | --- | --- |
 | T1 | **CLS < 0.01 on every route at both widths** (from 0.0296 total) | No content is hidden, faded or delayed to pass | `shift_probe.mjs` reports < 0.01 per row, twice in a row, on a cold profile | The first visit of a never-seen list cannot know its length; floor is "stable after one visit", proven by a persisted-count run |
 | T2 | **Interaction starts < 100 ms, p75** on every button in the fixture build | Optimistic states never show success before evidence (`finalize_if_proof` untouched) | INP-style probe: click → first paint of pending state, 20 repetitions per control | Cold-start of the packaged WebView is outside this instrument; it needs a Tauri run |
-| T3 | **One style layer ≤ 3,000 lines** for ten screens (today 5,683 across `index.css` + `design-system.css`) | Pixel parity of all ten screens at 1440 and 640 | Screenshot diff ≤ 0.1 % per screen after the subtraction | Cascade layers that exist only to override earlier files may not be removable without a redesign; floor is documented per file |
+| T3 | **One style layer ≤ 3,000 lines** for ten screens (today 5,826 across `index.css` + `design-system.css`) | Pixel parity of all ten screens at 1440 and 640 | Screenshot diff ≤ 0.1 % per screen after the subtraction | Cascade layers that exist only to override earlier files may not be removable without a redesign; floor is documented per file |
 | T4 | **Every sync indicator is derived from a host reply** | No client-side "saved" without `APPLIED` | `failure_tests.rs` scenario count grows to cover each indicator; grep for success strings not fed by a reply | None — this is already true; the target is to keep it true under the redesign |
 | T5 | **Android cold start < 1.5 s to first frame with data** | Offline drafts survive process death | `adb shell am start -W` + a killed-process reopen | Blocked: install fails on the attached device (see `IMPOSSIBLE.md`) |
 
 **T3 is the delusional one and it is real:** the product has 5,683 lines of CSS for ten screens. Half of
 it exists to override the other half (the "winning values" layer at `design-system.css:1120` says so in
-its own header). Deleting 47 % of it while keeping pixels identical is a subtraction, not a redesign —
+its own header). Deleting 48 % of it while keeping pixels identical is a subtraction, not a redesign —
 and it is the single largest maintainability win available.
 
 ---
