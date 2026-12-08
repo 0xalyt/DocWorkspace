@@ -1,0 +1,112 @@
+# Current state — what is actually built
+
+Snapshot 2026-12-08, commit `5699252`. Everything below was read from source or measured on this
+machine. Nothing is described as working without a pointer to evidence.
+
+## 1. Components
+
+```
+┌────────────────────────── Windows PC (source of truth) ──────────────────────────┐
+│  Tauri 2 shell (productName DocWorkspace, v1.1.0, targets=msi)                   │
+│  ├── React/TS UI            apps/windows/src  (6 views, ~? LOC, dist embedded)    │
+│  ├── Rust core              apps/windows/src-tauri/src  (10,263 LOC)             │
+│  │   ├── axum HTTPS server  /v1/* on 47821–47840, TLS1.3, certificate pinning    │
+│  │   ├── index/ops/recovery  filesystem index, op ledger, crash recovery         │
+│  │   ├── db (rusqlite)      %APPDATA%\DocWorkspace\docworkspace.db (WAL)         │
+│  │   └── identity/secure_store  host key + DPAPI-sealed identity                 │
+│  └── data/backups/<file_id>/<rev>  revision snapshots (plaintext)                │
+└──────────────────────────────────────────────────────────────────────────────────┘
+                    ▲ TLS 1.3, pinned, token auth, JSON + bytes
+                    │ LAN only today
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│  Android (Kotlin/Compose, 14,510 LOC)                                            │
+│  ├── net/       HostApi (OkHttp?), PinnedTrustManager, HostFailure classification │
+│  ├── data/      Room: hosts, cache_entries, drafts, outbox, conflicts, mirrors    │
+│  ├── sync/      SyncEngine (outbox), MirrorEngine (whole-share download)          │
+│  └── ui/        18 files: Onboarding, Home, Browse, Editor, Offline, Conflicts,   │
+│                 Storage, Settings, MirrorSheet, CreateSheet, Components, Icons    │
+└──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+## 2. Protocol (HTTP/1.1 over pinned TLS, JSON)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/v1/health` | app, proto_version, host_name, host_id, port, fingerprint |
+| POST | `/v1/pair` | 6-digit code → device token (SHA-256 stored) |
+| GET | `/v1/roots` | authorized shares (file or folder, EDIT/VIEW, paused) |
+| GET | `/v1/tree?root_id&dir` | one folder's entries (live) |
+| GET | `/v1/files?root_id&dir` | flattened file list |
+| GET | `/v1/file/:id` | metadata |
+| GET | `/v1/file/:id/content` | bytes, hash headers, 64 MiB cap |
+| POST | `/v1/ops` | replace_content / create_file / create_folder |
+| POST | `/v1/ops/query` | settle an ambiguous op by id |
+| GET | `/v1/conflicts` | host-side conflicts (bare JSON array) |
+
+**No endpoint exists for:** rename, move, delete, search, versions, restore-from-phone, subscriptions.
+
+## 3. Data model
+
+Host (`docworkspace.db`):
+
+| Table | Columns |
+| --- | --- |
+| `roots` | id, path, name, created_at, kind(file/folder), access_mode, recursive, paused, granted_at, verified_at |
+| `files` | id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at |
+| `versions` | id, file_id, rev, content_hash, size, path, created_at, device |
+| `ops` | op_id, device_id, file_id, base_rev, state, intent_hash, new_rev, new_hash, conflict_file_id, error, detail, kind, root_id, dir_path, name, timestamps |
+| `devices` | device_id, name, token_hash, paired_at, last_seen_at, revoked_at |
+| `pairing_sessions` | id, code, expires_at, used_at |
+| `conflicts` | id, op_id, file_id, conflict_file_id, device_id, reason, acknowledged_at |
+| `resource_devices` | root_id, device_id, allowed |
+
+Phone (Room):
+
+| Table | Columns |
+| --- | --- |
+| `hosts` | id, name, baseUrl, fingerprint, pairedAt |
+| `cache_entries` | fileId, hostId, rootId, relPath, name, size, rev, contentHash, localPath, cachedAt, lastAccess, pinned, pinReason, acknowledged, hostDeleted |
+| `drafts` | fileId, baseRev, content, updatedAt |
+| `outbox` | opId, fileId, baseRev, content, hostHash, state, attempts, lastError, createdAt, lastAttemptAt, kind, rootId, dirPath, fileName |
+| `conflicts` | id, fileId, name, localContent, localBaseRev, hostRev, hostHash, reason, resolvedAt |
+| `mirrors` | rootId, rootName, dirPath, mode, state, total, done, skipped, failed, bytesTotal, bytesDone, message |
+
+## 4. Operation lifecycle (verified by tests)
+
+Host `ops.state`: `INTENT_RECEIVED → APPLYING → COMMITTED` (or `REJECTED` / `CONFLICT` /
+`UNKNOWN_RECOVERY`). Recovery completes ops whose bytes provably landed, and refuses to guess.
+
+Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after reconcile) with `FAILED`,
+`UNKNOWN` and backoff via `SyncRetry.dueAt`. Ambiguity is resolved by `/v1/ops/query`, never by retry.
+
+## 5. Security, as implemented
+
+- Pairing: 6 digits, single use, expiry, attempt lockout (5 min).
+- Token: random, only its SHA-256 stored; per-device revocation.
+- Transport: TLS 1.3 (1.2 allowed), ALPN `http/1.1`, self-signed cert with SANs (localhost, hostname,
+  LAN IPs), pinned by fingerprint on the phone. `X25519MLKEM768` is the host's preferred group, proven
+  by a test that inspects the *negotiated* group.
+- Paths: `paths::validate_rel` + canonicalisation; symlink escapes rejected in `protocol_tests`.
+- Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
+
+## 6. What has been measured (this machine)
+
+| Check | Result |
+| --- | --- |
+| Rust unit/integration, per module | protocol 4/4, journey 2/2, failures 9/9 (own process), perf ignored |
+| Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
+| Front end | `tsc` 0; vitest 25/25; build 281 KB / 87 KB gzip; a11y probe 0/0/0 |
+| Android | 140 JVM tests, 0 failures; `assembleDebug` OK |
+| Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
+| TLS journeys | byte-exact read, write to original, stale write → conflict, 64 MiB+1 → 413, dropped client tolerated |
+| CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |
+
+## 7. Structural weaknesses
+
+1. **One address, no route abstraction.** Fixed by editable address, but no automatic selection.
+2. **Full listing per folder.** No pagination; a 20k-file directory is one response.
+3. **No push channel.** Change detection is polling; the UI cannot be live.
+4. **No phone-side management ops.** Rename/move/delete exist only as Windows commands.
+5. **Snapshots are plaintext** and only on the same disk as the originals.
+6. **Protocol has no version negotiation beyond major.** `proto_version` checked at pairing only.
+7. **The Rust test suite cannot run as one command** because modules share a process-wide DB.

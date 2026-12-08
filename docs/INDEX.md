@@ -124,3 +124,22 @@ The project root holds twelve documents from the pre-transformation era. They ar
 ## 7. Where the scripts live
 
 Tooling is documented separately in `scripts/README.md`: the CSS pruner, the motion measurement harness, the end-to-end host harness and the failure-injection wire.
+
+## Reinvention program — Phase 0 (2026-12-08)
+
+Read in this order: the vision, the honest inventory, the audit, then the architecture.
+
+| Document | What it answers |
+| --- | --- |
+| `product/VISION.md` | what the product is, its five file states, non-goals, success measures |
+| `product/CAPABILITY_MATRIX.md` | what works / is partial / is absent, with evidence pointers |
+| `product/EXPERIENCE_AUDIT.md` | why the experience feels weak, ranked S1–S3 |
+| `architecture/CURRENT_STATE.md` | components, endpoints, schemas, what was measured |
+| `architecture/REFERENCE_MODELS.md` | which engineering models are adopted, which rejected and why |
+| `architecture/OSI_NETWORK_MAPPING.md` | the real phone→PC path and how to diagnose each layer |
+| `architecture/C4_ARCHITECTURE.md` | context, containers, components, four dynamic flows |
+| `architecture/PROPOSED_ARCHITECTURE.md` | target modules, contracts, ADRs, migration rules |
+| `architecture/REMOTE_ACCESS_RESEARCH.md` | mesh VPN vs relay vs port-forward vs ICE, with a recommendation |
+| `architecture/SECURITY_THREAT_MODEL.md` | assets, boundaries, STRIDE, crypto inventory, residual risk |
+| `product/MASTER_ROADMAP.md` | nine phases with exit criteria and a risk register |
+| `quality/KNOWN_ISSUES.md` | every open defect, including the S1s this program exists to close |

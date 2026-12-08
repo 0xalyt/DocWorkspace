@@ -235,3 +235,41 @@ What remains true:
   says exactly that instead of implying a network fault.
 - Typing a fingerprint by hand is still possible and still required in that
   path, but grouped, spaced or dashed pastes are accepted now.
+
+## Phase 0 of the reinvention — 2026-12-08 (current)
+
+Verified on the packaged Windows binary and a Redmi 9C; see
+`docs/release/INTEGRATION_VERIFICATION_REPORT.md` and `docs/architecture/CURRENT_STATE.md`.
+
+### Fixed this pass
+- **Create in a single-file share** offered a button the host must refuse (`NOT_A_FOLDER`). The phone
+  now disables Create there and explains that a folder share is needed. Reproduced on device first:
+  outbox `create_file … FAILED "this share is a single file"`.
+- **One hard-coded LAN address.** Address is now editable without re-pairing; identity stays the host id
+  plus pinned certificate. Parsing tested (6 tests).
+
+### Open — S1 (blocks the stated product goal)
+- **No remote reach.** No relay, no NAT traversal; a mesh VPN now works manually, but the app neither
+  sets it up nor explains the route it is using.
+- **No rename / move / delete from the phone.** The host has all three; the protocol exposes none.
+- **Version history invisible on the phone**, though the host keeps 20 revisions with verified restore.
+- **Snapshots are plaintext** on the same disk as the originals, and there is no off-device backup.
+
+### Open — S2
+- Search is a filter of the loaded folder only.
+- No upload from the phone; download lands in the app cache, not a chosen folder.
+- No pagination: a large folder is one response.
+- `Connected` reflects the last health check, not a live channel, and does not say *how* it is connected.
+- No per-device rate limiting on `/v1/ops`; only pairing attempts are limited.
+- No phone-side audit trail of what was changed and by which device.
+- Font scaling at 200 % unverified; `contentDescription` present in 4 of 18 UI files.
+
+### Open — S3
+- Terminology drift (share/root/workspace/resource).
+- The 62 px row reflow and 17 px icon shift on Files remain.
+- One vitest run failed twice, then passed five times; cause unknown.
+
+### Environment limits on this evidence
+- No emulator/system image; Android claims rest on one physical device.
+- No code signing; `bundle.targets=msi` exists but no installer was built or upgrade-tested.
+- Rust suite still cannot run as one command (shared process-wide DB).
