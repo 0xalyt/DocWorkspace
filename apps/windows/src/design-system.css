@@ -2178,3 +2178,78 @@ h1 {
     color: CanvasText;
   }
 }
+
+/* ============================================================
+   A single-file share is a document, not a folder with one row
+   ============================================================ */
+
+.is-single .file-bar,
+.is-single .filter-row {
+  display: none;
+}
+
+.single-share {
+  padding: 26px 4px 8px;
+  max-width: 760px;
+}
+
+.single-share-name {
+  margin: 6px 0 4px;
+  font-size: 26px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.single-share-path {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.single-share-note {
+  margin: 14px 0 0;
+  max-width: 62ch;
+}
+
+.single-share-actions {
+  gap: 8px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+
+.single-share-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 26px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.single-share-facts > div {
+  min-width: 120px;
+  padding-right: 28px;
+}
+
+.single-share-facts dt {
+  font: 500 10.5px/1 var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.single-share-facts dd {
+  margin: 5px 0 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The footer used to be a sentence of keyboard documentation that ran off the
+   right edge of the window. It is now one fact, wrapped. */
+.page-foot {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

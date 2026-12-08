@@ -744,7 +744,7 @@ export function Browse({
       <div className="page-head">
         <div style={{ minWidth: 0 }}>
           <h1 style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {currentRoot?.kind === 'file' ? currentRoot.name : 'Files'}
+            Files
           </h1>
           <p className="subtitle">
             {plural(fileCount, 'document')} ·{' '}
@@ -868,7 +868,11 @@ export function Browse({
           </div>
         </aside>
 
-        <section className="files-panel" aria-label="Documents" style={{ overflow: 'clip' }}>
+        <section
+          className={currentRoot?.kind === 'file' ? 'files-panel is-single' : 'files-panel'}
+          aria-label="Documents"
+          style={{ overflow: 'clip' }}
+        >
           {/* Narrow windows lose the roots rail; the same locations become a
               scrollable strip above the list, so nothing is unreachable. One
               root needs no switcher: the breadcrumb already names it. */}
@@ -1008,7 +1012,7 @@ export function Browse({
             </div>
           ) : null}
 
-          {entries.length > 0 ? (
+          {entries.length > 1 ? (
             <div className="filter-row" role="group" aria-label="Filter by type">
               {FILTERS.map((item) => (
                 <button
@@ -1028,7 +1032,52 @@ export function Browse({
             </div>
           ) : null}
 
-          {loading ? (
+          {!loading && currentRoot?.kind === 'file' && entries.length > 0 ? (
+            /* A single-file share is not a folder with one row in it. Showing a
+               table, a search field and type filters for one document is the
+               screen promising a workspace it does not have. */
+            <div className="single-share">
+              <span className="eyebrow">Shared file</span>
+              <h2 className="single-share-name">{entries[0].name}</h2>
+              <p className="mono small muted single-share-path">{currentRoot.path}</p>
+              <p className="small muted single-share-note">
+                Only this file is shared. Its folder and the files beside it stay private on this
+                PC.
+              </p>
+              <div className="row single-share-actions">
+                <button className="btn btn-primary" onClick={() => void openEntry(entries[0])}>
+                  <Icon name="file" size={16} />
+                  Open document
+                </button>
+                <button className="btn" onClick={() => void addFolderNow()} disabled={adding}>
+                  <Icon name="folder" size={16} />
+                  Share its folder instead
+                </button>
+                <button className="btn btn-ghost" onClick={() => void revealEntry(entries[0])}>
+                  <Icon name="external" size={15} />
+                  Show in Explorer
+                </button>
+              </div>
+              <dl className="single-share-facts">
+                <div>
+                  <dt>Size</dt>
+                  <dd>{formatBytes(entries[0].size)}</dd>
+                </div>
+                <div>
+                  <dt>Revision</dt>
+                  <dd>{entries[0].rev}</dd>
+                </div>
+                <div>
+                  <dt>Updated</dt>
+                  <dd>{timeAgo(entries[0].mtime)}</dd>
+                </div>
+                <div>
+                  <dt>Access</dt>
+                  <dd>{currentRoot.access_mode === 'VIEW' ? 'View only' : 'Read and write'}</dd>
+                </div>
+              </dl>
+            </div>
+          ) : loading ? (
             <SkeletonRows rows={5} countKey="files" />
           ) : visible.length === 0 ? (
             <Empty
@@ -1329,10 +1378,7 @@ export function Browse({
         ) : null}
       </div>
 
-      <p className="page-foot small faint">
-        {lastScan ? `Last index: ${lastScan} · ` : ''}
-        Ctrl-click selects several · F2 renames · Del deletes · Ctrl+R refreshes
-      </p>
+      {lastScan ? <p className="page-foot small faint">Index: {lastScan}</p> : null}
 
       {menu ? (
         <ContextMenu

@@ -701,7 +701,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
                             SectionLabel("Being created")
                             Text(
-                                "Saved on this phone first. Each row becomes a real file on the PC once it confirms; none is claimed as created early.",
+                                "Saved here first. Each row becomes a file on the PC once it confirms.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Faint,
                                 modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
@@ -724,7 +724,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 }
                             },
                         )
-                        DividerLine(insetStart = 60)
+                        DividerLine(insetStart = 44)
                     }
                 }
                 if (sharedShown.isNotEmpty()) {
@@ -732,7 +732,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
                             SectionLabel("Shared files")
                             Text(
-                                "Approved one by one. Their folders and sibling files stay private.",
+                                "Approved one file at a time. Their folders and siblings stay private.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Faint,
                                 modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
@@ -744,7 +744,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             root = root,
                             onClick = { openSharedRoot(root) },
                         )
-                        DividerLine(insetStart = 60)
+                        DividerLine(insetStart = 44)
                     }
                 }
                 item(key = "count") {
@@ -787,7 +787,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         onKeep = { pendingKeep = entry },
                         onDetails = { openDetails(entry) },
                     )
-                    DividerLine(insetStart = 60)
+                    DividerLine(insetStart = 44)
                 }
                 item(key = "footer") { Spacer(Modifier.height(12.dp)) }
             }
@@ -1200,33 +1200,25 @@ private fun BrowseRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = 64.dp)
             .pressable(
                 label = if (entry.isDir) "Open folder ${entry.name}" else "Open ${entry.name}",
                 onClick = onClick,
             )
-            .padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
             .semantics { contentDescription = entry.name },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(if (entry.isDir) DocColors.Subtle else DocColors.AccentSoft),
-            contentAlignment = Alignment.Center,
-        ) {
-            DocIcon(
-                kind = if (entry.isDir) {
-                    DocIconKind.Folder
-                } else {
-                    fileIcon(Capabilities.resolve(entry.capability, entry.name))
-                },
-                tint = if (entry.isDir) DocColors.Muted else DocColors.Accent,
-                size = 18.dp,
-            )
-        }
-        Spacer(Modifier.width(11.dp))
+        DocIcon(
+            kind = if (entry.isDir) {
+                DocIconKind.Folder
+            } else {
+                fileIcon(Capabilities.resolve(entry.capability, entry.name))
+            },
+            tint = if (entry.isDir) DocColors.Muted else DocColors.Faint,
+            size = 18.dp,
+        )
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 entry.name,
@@ -1247,12 +1239,14 @@ private fun BrowseRow(
                         !entry.isText ->
                             "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)} · ${StoragePolicy.formatBytes(entry.size)}"
                         entry.rev > 0 ->
-                            "${StoragePolicy.formatBytes(entry.size)} · rev ${entry.rev}"
-                        else -> StoragePolicy.formatBytes(entry.size)
+                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · rev ${entry.rev}"
+                        else ->
+                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (entry.missing) DocColors.Danger else DocColors.Faint,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (state != null && state != DocState.REMOTE && state != DocState.OFFLINE_PREPARED) {
                     Spacer(Modifier.width(8.dp))
@@ -1287,23 +1281,12 @@ private fun BrowseRow(
                 Text("Offline", style = MaterialTheme.typography.labelSmall, color = DocColors.Success)
             }
 
-            else -> Row(
-                Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(DocColors.AccentSoft)
-                    .pressable(label = "Keep ${entry.name} for offline use", onClick = onKeep)
-                    .heightIn(min = 40.dp)
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 14.dp)
-                Text(
-                    "Offline",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DocColors.Accent,
-                )
-            }
+            else -> IconAction(
+                icon = DocIconKind.Cloud,
+                label = "Keep ${entry.name} for offline use",
+                tint = DocColors.Faint,
+                onClick = onKeep,
+            )
         }
         if (!entry.isDir) {
             IconAction(
@@ -1485,7 +1468,7 @@ private fun BrowseToolbar(
         SearchField(
             value = query,
             onValueChange = onQuery,
-            placeholder = "Search by file name",
+            placeholder = "Filter this folder",
         )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1528,22 +1511,14 @@ private fun SharedFileRow(root: RootDto, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = 64.dp)
             .pressable(label = "Open ${root.name}", onClick = onClick)
-            .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
             .semantics { contentDescription = root.name },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(DocColors.AccentSoft),
-            contentAlignment = Alignment.Center,
-        ) {
-            DocIcon(DocIconKind.Document, DocColors.Accent, size = 18.dp)
-        }
-        Spacer(Modifier.width(11.dp))
+        DocIcon(DocIconKind.Document, DocColors.Faint, size = 18.dp)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 root.name,
