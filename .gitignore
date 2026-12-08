@@ -56,3 +56,6 @@ out/layout-shift/profile*/
 out/layout-shift/tp*/
 out/layout-shift/trace-profile/
 out/packaged/data/
+
+# Phone evidence (database copies contain the user's real file names)
+out/phone/

@@ -519,7 +519,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     IconAction(
                         icon = DocIconKind.Plus,
                         label = "Create a file or folder on the PC",
-                        enabled = currentRoot?.canEdit == true,
+                        // A share can be a single file. The PC refuses every create
+                        // there and the phone used to queue the op anyway, so the
+                        // sheet promised something the host would always reject.
+                        enabled = currentRoot?.canEdit == true && currentRoot?.isFile != true,
                         onClick = { showCreate = true },
                     )
                     IconAction(
@@ -535,6 +538,21 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         val keeping = shareJob
         if (keeping != null && keeping.state != MirrorEngine.STATE_CANCELLED) {
             MirrorStrip(job = keeping, onOpen = { showShareSync = true })
+        }
+
+        if (currentRoot?.isFile == true && path.isEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Shared as a single file, so there is nowhere to create. To add, rename or delete, share a folder from your PC.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                )
+            }
         }
 
         if (currentRoot?.accessMode == "VIEW" && path.isEmpty()) {
@@ -900,7 +918,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         )
     }
 
-    if (showCreate) {
+    if (showCreate && currentRoot?.isFile != true) {
         val owner = currentRoot
         CreateSheet(
             rootName = owner?.name ?: "your PC",

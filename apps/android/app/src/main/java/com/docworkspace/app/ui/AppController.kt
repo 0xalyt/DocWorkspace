@@ -147,6 +147,33 @@ class AppController(
         }
     }
 
+    /**
+     * Changes only the route to the paired PC. The identity and the pinned
+     * certificate are untouched, so this cannot silently trust a different PC.
+     */
+    fun changeHostAddress(raw: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.updateHostAddress(raw) }
+            result.onSuccess { url ->
+                host = repo.host()
+                connection = Connection.CHECKING
+                notice = Notice(
+                    "Address saved",
+                    "This phone now looks for ${host?.name ?: "your PC"} at $url. " +
+                        "The pairing and the pinned certificate did not change.",
+                    Tone.INFO,
+                )
+                checkConnection()
+            }.onFailure { error ->
+                notice = Notice(
+                    "That address will not work",
+                    error.message ?: "Use https://address:port",
+                    Tone.WARNING,
+                )
+            }
+        }
+    }
+
     private suspend fun refreshCounts() {
         val (pending, conflicts) = withContext(Dispatchers.IO) { repo.counts() }
         pendingCount = pending

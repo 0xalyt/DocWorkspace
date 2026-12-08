@@ -2,6 +2,7 @@ package com.docworkspace.app.data
 
 import android.content.Context
 import com.docworkspace.app.core.DocSignals
+import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.OutboxState
@@ -59,6 +60,30 @@ class Repository(
     }
 
     suspend fun host(): HostEntity? = db.hostDao().first()
+
+    /**
+     * Points the paired PC at a different address without re-pairing.
+     *
+     * What was trusted is the identity — host id plus the pinned certificate —
+     * and the address is only a route to it. Keeping them separate is what lets
+     * the same pairing survive the PC moving off the LAN: onto a private network
+     * such as Tailscale, behind a forwarded port, or onto a new subnet.
+     */
+    suspend fun updateHostAddress(raw: String): Result<String> = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first()
+            ?: return@withContext Result.failure(IllegalStateException("Pair with a PC first."))
+        val normalized = normalizeHostUrl(raw)
+            ?: return@withContext Result.failure(
+                IllegalArgumentException(
+                    "Use https://address:port, for example https://garv-pc.tailnet.ts.net:47821",
+                ),
+            )
+        db.hostDao().insert(host.copy(baseUrl = normalized))
+        Result.success(normalized)
+    }
+
+    /** Parsing lives in [HostAddress] so it is testable without a database. */
+    internal fun normalizeHostUrl(raw: String): String? = HostAddress.parse(raw)
 
     suspend fun pair(baseUrl: String, code: String, fingerprint: String): Result<HostEntity> =
         withContext(Dispatchers.IO) {

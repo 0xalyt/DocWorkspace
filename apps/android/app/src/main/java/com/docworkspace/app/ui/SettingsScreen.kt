@@ -16,8 +16,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +48,8 @@ fun SettingsScreen(controller: AppController) {
     var confirmUnpair by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var showSecurity by remember { mutableStateOf(false) }
+    var showAddress by remember { mutableStateOf(false) }
+    var addressDraft by remember { mutableStateOf("") }
     val host = controller.host
 
     Column(
@@ -105,6 +110,38 @@ fun SettingsScreen(controller: AppController) {
                             if (controller.connection == Connection.CHECKING) "Checking…" else "Check again",
                             enabled = !controller.syncing,
                         ) { controller.checkConnection() }
+                    }
+                }
+            }
+
+            if (host != null) {
+                CardSurface(padding = 16) {
+                    Column {
+                        Text(
+                            "Where your PC is",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = DocColors.Foreground,
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            host.baseUrl,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = DocColors.Foreground,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "At home this is the PC's address on your network. Away from home it has to be an " +
+                                "address that reaches the PC from anywhere — its name on a private network such " +
+                                "as Tailscale, or a forwarded port. Changing it does not re-pair, and a different " +
+                                "certificate is still refused.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        QuietButton("Change address") {
+                            addressDraft = host.baseUrl
+                            showAddress = true
+                        }
                     }
                 }
             }
@@ -359,6 +396,42 @@ fun SettingsScreen(controller: AppController) {
                     KeyValueRow("Android", android.os.Build.VERSION.RELEASE ?: "—")
                     KeyValueRow("App", "1.0.0")
                 }
+            }
+
+            if (showAddress && host != null) {
+                AlertDialog(
+                    onDismissRequest = { showAddress = false },
+                    shape = RoundedCornerShape(DocRadii.xl),
+                    containerColor = DocColors.Elevated,
+                    title = { Text("Address of your PC", style = MaterialTheme.typography.titleLarge) },
+                    text = {
+                        Column {
+                            OutlinedTextField(
+                                value = addressDraft,
+                                onValueChange = { addressDraft = it },
+                                singleLine = true,
+                                label = { Text("https://address:port") },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Leave the port off to use 47821. The PC may listen on 47821–47840, and the " +
+                                    "Windows app shows the address it is using.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showAddress = false
+                            controller.changeHostAddress(addressDraft)
+                        }) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showAddress = false }) { Text("Cancel") }
+                    },
+                )
             }
 
             CardSurface(padding = 16) {
