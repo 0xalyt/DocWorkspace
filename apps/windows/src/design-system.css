@@ -2011,3 +2011,170 @@ h1 {
   margin-left: auto;
   flex: none;
 }
+
+/* ============================================================
+   Files — dense, ruled, columnar (8 December 2026)
+   ------------------------------------------------------------
+   The list was a rounded card holding a table: corners competing
+   with grid lines, 40px rows for 13px text, and an entrance stagger
+   that made a folder feel slower to read than it is. This layer
+   removes the container, tightens the rhythm and drops the stagger.
+   Only the table's own rules carry structure; selection carries a
+   left marker so it reads while scanning vertically.
+   ============================================================ */
+
+/* The page is the surface: no card around a table. */
+.files-panel {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+.files-panel .file-bar,
+.files-panel .filter-row,
+.files-panel .selection-bar {
+  background: transparent;
+}
+
+.files-panel .file-bar {
+  min-height: 44px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Header: labels, not a band. It sticks because a 2,000-row folder needs
+   its columns named while scrolling, and it sits on the page colour so no
+   second surface appears under the sticky edge. */
+.doc-head {
+  min-height: 30px;
+  padding: 0 10px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--line-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+/* 34px rows: three more files per screen than 40px, no smaller type. */
+.doc-row {
+  min-height: 34px;
+  padding: 3px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  /* Reading order is the order on screen: no staggered entrance. A folder
+     that fades in row by row delays the first useful scan. */
+  animation: none;
+  transition:
+    background-color 90ms var(--ease-standard),
+    box-shadow 120ms var(--ease-standard);
+}
+
+.doc-row > .doc-name {
+  gap: 8px;
+}
+
+/* The format glyph is a glyph: no tile, no accent block, no 22px target
+   inside a 34px row. */
+.doc-row .icon-box,
+.file-row .icon-box {
+  width: 16px;
+  height: 16px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.doc-row:hover .icon-box {
+  color: var(--text-2);
+}
+
+.doc-row.is-selected .icon-box {
+  color: var(--accent);
+}
+
+/* Hover is a tint, not a highlight. */
+@media (hover: hover) {
+  .doc-row:hover:not(.is-selected) {
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+  }
+}
+
+/* Selection: a left marker plus a tint, so a column of selected rows reads
+   as selected even at a glance, without a checkbox hunt. */
+.doc-row.is-selected {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.doc-row:active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Numeric columns are machine facts: mono, tabular, quiet. */
+.doc-row .cell {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: -0.1px;
+  color: var(--text-3);
+}
+
+.doc-row.is-selected .cell {
+  color: var(--text-2);
+}
+
+/* Row focus never changes the row's shape, only adds a ring inside it. */
+.doc-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+/* The checkbox appears when it can be used, stays out of the reading path
+   otherwise: it is still focusable, never hidden from assistive tech. */
+.doc-row .row-check {
+  opacity: 0;
+  transition: opacity 90ms var(--ease-standard);
+}
+
+.doc-row:hover .row-check,
+.doc-row:focus-visible .row-check,
+.doc-row.is-selected .row-check {
+  opacity: 1;
+}
+
+/* Touch and pen: a 34px row is a mouse target. */
+@media (pointer: coarse) {
+  .doc-row {
+    min-height: 48px;
+    padding: 6px 10px;
+  }
+
+  .doc-row .row-check {
+    opacity: 1;
+  }
+}
+
+/* The roots rail is a list of places, not a card inside a card. */
+.workspace > aside[aria-label='Shared locations'] .root-item {
+  min-height: 34px;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+
+.workspace > aside[aria-label='Shared locations'] .root-item[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* High contrast: the marker survives, the tint may not. */
+@media (forced-colors: active) {
+  .doc-row.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .doc-row .icon-box {
+    color: CanvasText;
+  }
+}

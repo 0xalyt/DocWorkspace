@@ -158,3 +158,7 @@ Read in this order: the vision, the honest inventory, the audit, then the archit
 | Artifact: Direction B — Field | dark instrument panel with a visible route line |
 | Artifact: Direction C — Studio | serif, previews, warm and generous |
 | `design/captures/` | current-state screenshots used for the audit |
+
+### Product quality (8 December 2026)
+
+- `design/PRODUCT_QUALITY_SPEC.md` — density, interaction, motion, accessibility, psychology and microcopy rules; what is implemented and what remains.

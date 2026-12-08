@@ -747,9 +747,8 @@ export function Browse({
             {currentRoot?.kind === 'file' ? currentRoot.name : 'Files'}
           </h1>
           <p className="subtitle">
-            {plural(fileCount, 'document')} from{' '}
-            {roots.length === 1 ? 'one shared location' : `${roots.length} shared locations`} on this
-            PC.
+            {plural(fileCount, 'document')} ·{' '}
+            {roots.length === 1 ? 'one shared location' : `${roots.length} shared locations`}
           </p>
         </div>
         <div className="row">
@@ -869,7 +868,7 @@ export function Browse({
           </div>
         </aside>
 
-        <section className="card files-panel" aria-label="Documents" style={{ overflow: 'clip' }}>
+        <section className="files-panel" aria-label="Documents" style={{ overflow: 'clip' }}>
           {/* Narrow windows lose the roots rail; the same locations become a
               scrollable strip above the list, so nothing is unreachable. One
               root needs no switcher: the breadcrumb already names it. */}
@@ -965,12 +964,12 @@ export function Browse({
 
           {selectedEntries.length > 0 ? (
             <div className="selection-bar" role="region" aria-label="Selection actions">
-              <strong>
+              {/* The count is the announcement; how to extend a selection
+                  belongs in the shortcut sheet, not in body text under a
+                  table. */}
+              <strong role="status" aria-live="polite">
                 {selectedEntries.length} {selectedEntries.length === 1 ? 'item' : 'items'} selected
               </strong>
-              <span className="small faint selection-hint">
-                Ctrl-click adds · Shift-click selects a range
-              </span>
               <div className="spacer" />
               {selectedEntries.length === 1 ? (
                 <>
