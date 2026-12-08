@@ -143,3 +143,18 @@ Read in this order: the vision, the honest inventory, the audit, then the archit
 | `architecture/SECURITY_THREAT_MODEL.md` | assets, boundaries, STRIDE, crypto inventory, residual risk |
 | `product/MASTER_ROADMAP.md` | nine phases with exit criteria and a risk register |
 | `quality/KNOWN_ISSUES.md` | every open defect, including the S1s this program exists to close |
+
+## Design reset — review before implementation (2026-12-08)
+
+| Document / artifact | What it is |
+| --- | --- |
+| `design/DESIGN_AUDIT_2026-12-08.md` | critique of the shipped UI, with the ten reasons it reads as generic |
+| `design/REFERENCE_BOARD.md` | seven products, one decision worth learning from each, ten distilled principles |
+| `design/DIRECTIONS.md` | three complete directions (Ledger / Field / Studio), recommendation |
+| `design/DESIGN_SYSTEM_PROPOSAL.md` | tokens, type scale, components, what it deletes |
+| `design/INTERACTION_AND_MOTION.md` | behaviour contracts and a 14-row motion catalogue |
+| `design/PLATFORM_CONSISTENCY.md` | what Windows and Android share, what differs, state parity |
+| Artifact: Direction A — Ledger | desktop + Android file browser, paper/ink/oxide |
+| Artifact: Direction B — Field | dark instrument panel with a visible route line |
+| Artifact: Direction C — Studio | serif, previews, warm and generous |
+| `design/captures/` | current-state screenshots used for the audit |
