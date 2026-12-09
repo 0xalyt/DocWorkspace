@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -385,29 +386,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         )
     }
 
-    /** A file approved on its own opens without exposing the rest of its folder. */
-    fun openSharedRoot(root: RootDto) {
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { repo.tree(root.rootId, "") }
-            result.onSuccess { list ->
-                val entry = list.firstOrNull()
-                if (entry == null) {
-                    controller.setNotice(
-                        "This file is unavailable",
-                        "${root.name} is approved, but the PC does not have it right now. Nothing was changed.",
-                        Tone.WARNING,
-                    )
-                } else {
-                    open(entry, root.rootId)
-                }
-            }.onFailure { error ->
-                val failure = HostFailure.from(error)
-                controller.setNotice(failure.title, failure.detail, Tone.DANGER)
-            }
-        }
-    }
-
     val currentRoot = roots.firstOrNull { it.rootId == rootId }
+    // A share can be one file. That case gets its own surface below, not a
+    // one-row folder with a toolbar that has nothing to filter.
+    val singleFileRoot = currentRoot?.isFile == true && path.isEmpty()
     val sharedRoots = roots.filter {
         it.isFile && !it.paused && !it.missing && it.rootId != rootId
     }
@@ -474,11 +456,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
         ScreenHeader(
-            title = if (path.isEmpty()) {
-                roots.firstOrNull { it.rootId == rootId }?.name ?: "Browse"
-            } else {
-                path.last()
-            },
+            title = if (path.isEmpty()) "Files" else path.last(),
             subtitle = when {
                 controller.syncing -> "Syncing with $hostname…"
                 connected -> "From $hostname · live"
@@ -522,7 +500,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         // A share can be a single file. The PC refuses every create
                         // there and the phone used to queue the op anyway, so the
                         // sheet promised something the host would always reject.
-                        enabled = currentRoot?.canEdit == true && currentRoot?.isFile != true,
+                        enabled = currentRoot?.canEdit == true && currentRoot.isFile != true,
                         onClick = { showCreate = true },
                     )
                     IconAction(
@@ -570,14 +548,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             }
         }
 
-        BrowseToolbar(
-            query = query,
-            onQuery = { query = it },
-            filter = typeFilter,
-            onFilter = { typeFilter = it },
-            sort = sort,
-            onSort = { sort = it },
-        )
+        if (!singleFileRoot) {
+            BrowseToolbar(
+                query = query,
+                onQuery = { query = it },
+                filter = typeFilter,
+                onFilter = { typeFilter = it },
+                sort = sort,
+                onSort = { sort = it },
+            )
+        }
 
         if (roots.size > 1 && path.isEmpty()) {
             LazyRow(
@@ -727,27 +707,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         DividerLine(insetStart = 44)
                     }
                 }
-                if (sharedShown.isNotEmpty()) {
-                    item(key = "shared-header") {
-                        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
-                            SectionLabel("Shared files")
-                            Text(
-                                "Approved one file at a time. Their folders and siblings stay private.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DocColors.Faint,
-                                modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
-                            )
-                        }
-                    }
-                    items(sharedShown, key = { "shared-${it.rootId}" }) { root ->
-                        SharedFileRow(
-                            root = root,
-                            onClick = { openSharedRoot(root) },
-                        )
-                        DividerLine(insetStart = 44)
-                    }
-                }
-                item(key = "count") {
+                if (!singleFileRoot) item(key = "count") {
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -761,14 +721,28 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 if (folders > 0) append("$folders folder${if (folders == 1) "" else "s"}")
                                 if (folders > 0 && files > 0) append(" · ")
                                 if (files > 0) append("$files document${if (files == 1) "" else "s"}")
-                                if (sharedShown.isNotEmpty()) append(" · ${sharedShown.size} shared individually")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = DocColors.Faint,
                         )
                     }
                 }
-                items(visibleEntries, key = { it.relPath + it.name }) { entry ->
+                if (singleFileRoot) {
+                    val owner = currentRoot
+                    val only = visibleEntries.firstOrNull()
+                    if (owner != null) {
+                        item(key = "single-file") {
+                            SingleFileShare(
+                                root = owner,
+                                entry = only,
+                                state = only?.fileId?.let { states[it] },
+                                onOpen = { only?.let { open(it) } },
+                                onKeep = { only?.let { pendingKeep = it } },
+                                onRemove = { only?.let { removeOffline(it) } },
+                            )
+                        }
+                    }
+                } else items(visibleEntries, key = { it.relPath + it.name }) { entry ->
                     val fileId = entry.fileId
                     val state = fileId?.let { states[it] }
                     val fraction = fileId?.let { progress[it] }
@@ -1504,37 +1478,78 @@ private fun BrowseToolbar(
     }
 }
 
-/** One individually approved file, grouped under "Shared files". */
+/**
+ * A share that is one file. It has no folder to browse, so it gets its own
+ * surface: what the file is, where it lives on the PC, and one way to open it.
+ */
 @Composable
-private fun SharedFileRow(root: RootDto, onClick: () -> Unit) {
+private fun SingleFileShare(
+    root: RootDto,
+    entry: EntryDto?,
+    state: DocState?,
+    onOpen: () -> Unit,
+    onKeep: () -> Unit,
+    onRemove: () -> Unit,
+) {
     val format = Capabilities.forName(root.name)
-    Row(
+    // The host can omit ``path`` for a file share; Gson then leaves a null in a
+    // non-null Kotlin field, so never call String methods on it directly.
+    val pcPath = root.path.orEmpty()
+    val prepared = state == DocState.OFFLINE_PREPARED
+    Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .pressable(label = "Open ${root.name}", onClick = onClick)
-            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
-            .semantics { contentDescription = root.name },
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
     ) {
-        DocIcon(DocIconKind.Document, DocColors.Faint, size = 18.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        SectionLabel("SHARED FILE")
+        Spacer(Modifier.height(8.dp))
+        Text(
+            root.name,
+            style = MaterialTheme.typography.headlineSmall,
+            color = DocColors.Foreground,
+        )
+        if (pcPath.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
             Text(
-                root.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = DocColors.Foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "${Capabilities.label(format)} · shared on its own · ${if (root.canEdit) "editable" else "view only"}",
-                style = MaterialTheme.typography.bodySmall,
+                pcPath,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 color = DocColors.Faint,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                buildString {
+                    append(Capabilities.label(format))
+                    if (entry != null && entry.size > 0) {
+                        append(" · ").append(StoragePolicy.formatBytes(entry.size))
+                    }
+                    if (entry != null && entry.rev > 0) append(" · rev ").append(entry.rev)
+                    if (prepared) append(" · offline")
+                    if (!root.canEdit) append(" · view only")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Faint,
+            )
+            if (state != null && state != DocState.REMOTE && !prepared) {
+                Spacer(Modifier.width(8.dp))
+                StatusPill(state)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        PrimaryButton(
+            text = if (entry != null) "Open document" else "This file is not on the PC right now",
+            modifier = Modifier.fillMaxWidth(),
+            enabled = entry != null,
+            onClick = onOpen,
+        )
+        if (entry?.fileId != null) {
+            Spacer(Modifier.height(4.dp))
+            QuietButton(if (prepared) "Remove offline copy" else "Keep offline") {
+                if (prepared) onRemove() else onKeep()
+            }
+        }
     }
 }

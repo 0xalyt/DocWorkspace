@@ -462,7 +462,13 @@ private fun RecentRow(
     state: DocState?,
     onClick: () -> Unit,
 ) {
-    val parent = rootName ?: entry.relPath.substringBeforeLast('/', "").ifBlank { "Shared folder" }
+    // A single-file share is named after its file, so the share name must not
+    // repeat the title on the line below it.
+    val parent = when {
+        rootName != null && rootName != entry.name -> rootName
+        rootName != null -> "Shared file on its own"
+        else -> entry.relPath.substringBeforeLast('/', "").ifBlank { "Shared folder" }
+    }
     Row(
         Modifier
             .fillMaxWidth()
