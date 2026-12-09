@@ -676,6 +676,11 @@ struct OpPushBody {
     dir_path: Option<String>,
     #[serde(default)]
     name: Option<String>,
+    /// Rename, move and delete name the item by its path inside the share.
+    #[serde(default)]
+    rel_path: Option<String>,
+    #[serde(default)]
+    dest_dir: Option<String>,
 }
 
 async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
@@ -688,6 +693,56 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
     } else {
         body.kind.as_str()
     };
+
+    // Renaming, moving and deleting also name the item by path. They are
+    // authorized against the share, and never against a path the phone sends
+    // outside it.
+    if matches!(kind, "rename" | "move" | "delete") {
+        let root_id = body.root_id.clone().unwrap_or_default();
+        let rel_path = body.rel_path.clone().unwrap_or_default();
+        if root_id.is_empty() || rel_path.is_empty() {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "INVALID_PAYLOAD", "detail": "root_id and rel_path are required",
+            }))
+            .into_response();
+        }
+        if !index::device_can_access(&root_id, &device_id) {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "RESOURCE_UNAVAILABLE",
+                "detail": "this resource is paused or not granted to this device",
+            }))
+            .into_response();
+        }
+        if !index::root_edit_allowed(&root_id) {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "READ_ONLY", "detail": "this resource is shared as View only",
+            }))
+            .into_response();
+        }
+        return match ops::change_entry(ops::EntryOp {
+            op_id: body.op_id,
+            device_id,
+            kind: kind.to_string(),
+            root_id,
+            rel_path,
+            new_name: body.name.unwrap_or_default(),
+            dest_dir: body.dest_dir.unwrap_or_default(),
+        }) {
+            Ok(value) => Json(value).into_response(),
+            Err(e) => {
+                eprintln!("[server] entry change failed: {e:#}");
+                Json(json!({
+                    "status": "REJECTED",
+                    "error": "INTERNAL",
+                    "detail": "the PC could not change this item",
+                }))
+                .into_response()
+            }
+        };
+    }
 
     // Creation names a destination instead of an indexed file id, so it is
     // authorized against the root before the payload is decoded.

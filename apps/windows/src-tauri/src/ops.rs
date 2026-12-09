@@ -1708,3 +1708,236 @@ fn outcome(
     }
     body
 }
+
+// ---------------------------------------------------------------------------
+// Rename, move and delete
+// ---------------------------------------------------------------------------
+
+/// A change to a name or a place. It keeps the same durable-intent contract as
+/// an edit: the ledger row is written before the disk changes, and a retry with
+/// the same op id returns the stored answer instead of acting twice.
+pub struct EntryOp {
+    pub op_id: String,
+    pub device_id: String,
+    pub kind: String,
+    pub root_id: String,
+    pub rel_path: String,
+    pub new_name: String,
+    pub dest_dir: String,
+}
+
+fn entry_applied(op_id: &str, body: serde_json::Value) -> serde_json::Value {
+    let mut out = serde_json::json!({
+        "status": "APPLIED", "result": "APPLIED", "op_id": op_id,
+    });
+    if let (Some(map), Some(extra)) = (out.as_object_mut(), body.as_object()) {
+        for (key, value) in extra {
+            map.insert(key.clone(), value.clone());
+        }
+    }
+    out
+}
+
+fn entry_rejected(op_id: &str, error: &str, detail: &str) -> serde_json::Value {
+    serde_json::json!({
+        "status": "REJECTED", "result": "REJECTED", "op_id": op_id,
+        "error": error, "detail": detail,
+    })
+}
+
+fn normalize_rel_path(path: &str) -> String {
+    path.replace('\\', "/").trim_matches('/').to_string()
+}
+
+pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
+    if !matches!(op.kind.as_str(), "rename" | "move" | "delete") {
+        return Ok(entry_rejected(
+            &op.op_id,
+            "UNSUPPORTED_OP",
+            "unknown operation kind",
+        ));
+    }
+    let rel_path = normalize_rel_path(&op.rel_path);
+    if rel_path.is_empty() || paths::validate_rel(&rel_path).is_err() {
+        return Ok(entry_rejected(
+            &op.op_id,
+            "PATH_NOT_ALLOWED",
+            "the item must be inside the approved share",
+        ));
+    }
+    let dest_dir = normalize_rel_path(&op.dest_dir);
+    let new_name = op.new_name.clone();
+    if op.kind == "rename" && new_name.trim().is_empty() {
+        return Ok(entry_rejected(
+            &op.op_id,
+            "INVALID_NAME",
+            "a new name is required",
+        ));
+    }
+    if op.kind == "move" && paths::validate_rel(&dest_dir).is_err() {
+        return Ok(entry_rejected(
+            &op.op_id,
+            "PATH_NOT_ALLOWED",
+            "the destination must be inside the approved share",
+        ));
+    }
+    let intent_hash = util::blake3_hex(rel_path.as_bytes());
+
+    // The ledger is read and written in a scope of its own: the index helpers
+    // below take the same connection lock, so it must be free before they run.
+    let existing: Option<(String, String, String, String, String, String, String, String)> = {
+        let conn = db::db().conn();
+        let row = conn
+        .query_row(
+            "SELECT device_id, state, kind, root_id, dir_path, name, intent_hash, detail
+             FROM ops WHERE op_id = ?1",
+            [&op.op_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ))
+            },
+        )
+        .optional()?;
+        drop(conn);
+        row
+    };
+
+    {
+        let conn = db::db().conn();
+    if let Some((device, state, kind, root, stored_dir, stored_name, stored_hash, detail)) = existing
+    {
+        if device != op.device_id {
+            return Ok(entry_rejected(
+                &op.op_id,
+                "OP_ID_REUSED",
+                "this operation id belongs to another device",
+            ));
+        }
+        if kind != op.kind
+            || root != op.root_id
+            || stored_dir != dest_dir
+            || stored_name != new_name
+            || stored_hash != intent_hash
+        {
+            return Ok(entry_rejected(
+                &op.op_id,
+                "OP_ID_REUSED",
+                "this op id was already used for a different item",
+            ));
+        }
+        match state.as_str() {
+            "COMMITTED" => {
+                let stored: serde_json::Value =
+                    serde_json::from_str(&detail).unwrap_or_else(|_| serde_json::json!({}));
+                return Ok(entry_applied(&op.op_id, stored));
+            }
+            "REJECTED" => {
+                let body: serde_json::Value =
+                    serde_json::from_str(&detail).unwrap_or_else(|_| serde_json::json!({}));
+                return Ok(serde_json::json!({
+                    "status": "REJECTED", "result": "REJECTED", "op_id": op.op_id,
+                    "error": body.get("error").and_then(|v| v.as_str()).unwrap_or("REJECTED"),
+                    "detail": body.get("detail").and_then(|v| v.as_str()).unwrap_or(""),
+                }));
+            }
+            _ => {}
+        }
+    } else {
+        conn.execute(
+            "INSERT INTO ops (op_id, device_id, file_id, base_rev, state, intent_hash, base_hash,
+                              kind, root_id, dir_path, name, created_at, updated_at)
+             VALUES (?1, ?2, '', 0, 'INTENT_RECEIVED', ?3, '', ?4, ?5, ?6, ?7, ?8, ?8)",
+            params![
+                op.op_id,
+                op.device_id,
+                intent_hash,
+                op.kind,
+                op.root_id,
+                dest_dir,
+                new_name,
+                db::now_ms()
+            ],
+        )?;
+    }
+    }
+
+    if index::root_path(&op.root_id).is_err() {
+        let conn = db::db().conn();
+        reject_op(
+            &conn,
+            &op.op_id,
+            "RESOURCE_UNAVAILABLE",
+            "the share is no longer available",
+        );
+        return Ok(entry_rejected(
+            &op.op_id,
+            "RESOURCE_UNAVAILABLE",
+            "the PC no longer has this share, or it is paused",
+        ));
+    }
+    if index::root_is_file(&op.root_id) {
+        {
+            let conn = db::db().conn();
+            reject_op(&conn, &op.op_id, "NOT_A_FOLDER", "this share is a single file");
+        }
+        return Ok(entry_rejected(
+            &op.op_id,
+            "NOT_A_FOLDER",
+            "renaming and deleting are not available for a single-file share",
+        ));
+    }
+
+    let result = match op.kind.as_str() {
+        "rename" => index::rename_entry(&op.root_id, &rel_path, &new_name).map(|change| {
+            serde_json::json!({
+                "rel_path": change.rel_path, "name": change.name, "kind": "rename",
+            })
+        }),
+        "move" => index::move_entry(&op.root_id, &rel_path, &dest_dir).map(|change| {
+            serde_json::json!({
+                "rel_path": change.rel_path, "name": change.name, "kind": "move",
+            })
+        }),
+        _ => index::delete_entry(&op.root_id, &rel_path).map(|result| {
+            serde_json::json!({
+                "rel_path": rel_path,
+                "name": result.name,
+                "entry_kind": result.kind,
+                "restorable": result.restorable,
+                "kind": "delete",
+            })
+        }),
+    };
+
+    match result {
+        Ok(body) => {
+            let conn = db::db().conn();
+            conn.execute(
+                "UPDATE ops SET state = 'COMMITTED', detail = ?1, updated_at = ?2 WHERE op_id = ?3",
+                params![body.to_string(), db::now_ms(), op.op_id],
+            )?;
+            Ok(entry_applied(&op.op_id, body))
+        }
+        Err(error) => {
+            let detail = format!("{error:#}");
+            let conn = db::db().conn();
+            reject_op(&conn, &op.op_id, "REJECTED", &detail);
+            conn.execute(
+                "UPDATE ops SET detail = ?1 WHERE op_id = ?2",
+                params![
+                    serde_json::json!({ "error": "REJECTED", "detail": detail }).to_string(),
+                    op.op_id
+                ],
+            )?;
+            Ok(entry_rejected(&op.op_id, "REJECTED", &detail))
+        }
+    }
+}

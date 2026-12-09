@@ -93,6 +93,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     val progressReported = remember { java.util.concurrent.ConcurrentHashMap<String, Float>() }
     var pendingKeep by remember { mutableStateOf<EntryDto?>(null) }
     var detail by remember { mutableStateOf<EntryDto?>(null) }
+    // Rename, move and delete are named after the PC's own rules. Each one
+    // waits for the PC's answer before the list changes.
+    var renaming by remember { mutableStateOf<EntryDto?>(null) }
+    var moving by remember { mutableStateOf<EntryDto?>(null) }
+    var deleting by remember { mutableStateOf<EntryDto?>(null) }
     var detailCached by remember { mutableStateOf<CacheEntry?>(null) }
     var detailState by remember { mutableStateOf<DocState?>(null) }
     var query by remember { mutableStateOf("") }
@@ -1041,8 +1046,124 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         }
                     }
                 }
+                if (currentRoot?.canEdit == true) {
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        QuietButton("Rename") {
+                            detail = null
+                            renaming = shown
+                        }
+                        QuietButton("Move") {
+                            detail = null
+                            moving = shown
+                        }
+                        QuietButton("Delete") {
+                            detail = null
+                            deleting = shown
+                        }
+                    }
+                }
             }
         }
+    }
+
+    val renameTarget = renaming
+    if (renameTarget != null) {
+        TextEntryDialog(
+            title = "Rename on the PC",
+            label = "New name",
+            initial = renameTarget.name,
+            helper = "The file keeps its place in ${currentRoot?.name ?: "this share"}.",
+            confirmLabel = "Rename",
+            onDismiss = { renaming = null },
+            onConfirm = { value ->
+                renaming = null
+                val root = rootId ?: return@TextEntryDialog
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        repo.renameEntry(root, renameTarget.relPath.ifBlank { renameTarget.name }, value)
+                    }
+                    result.onSuccess { path ->
+                        loadDir(root, path.substringBeforeLast('/', ""))
+                        controller.setNotice("Renamed on the PC", "Now saved as $path", Tone.INFO)
+                    }.onFailure { error ->
+                        controller.setNotice(
+                            "The PC did not rename it",
+                            error.message ?: "Nothing changed.",
+                            Tone.DANGER,
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    val moveTarget = moving
+    if (moveTarget != null) {
+        TextEntryDialog(
+            title = "Move on the PC",
+            label = "Destination folder inside this share",
+            initial = "",
+            helper = "Type a folder path, for example Projects/2026. Leave it empty to move the item to the share root.",
+            confirmLabel = "Move",
+            onDismiss = { moving = null },
+            onConfirm = { value ->
+                moving = null
+                val root = rootId ?: return@TextEntryDialog
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        repo.moveEntry(root, moveTarget.relPath.ifBlank { moveTarget.name }, value)
+                    }
+                    result.onSuccess { path ->
+                        loadDir(root, path)
+                        controller.setNotice("Moved on the PC", "Now saved as $path", Tone.INFO)
+                    }.onFailure { error ->
+                        controller.setNotice(
+                            "The PC did not move it",
+                            error.message ?: "Nothing changed.",
+                            Tone.DANGER,
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    val deleteTarget = deleting
+    if (deleteTarget != null) {
+        ConfirmDialog(
+            title = "Delete on the PC?",
+            body = "${deleteTarget.name}\n\nThis removes the item from its Windows folder. A file keeps a restorable copy in version history; a folder must be empty first.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                deleting = null
+                val root = rootId ?: return@ConfirmDialog
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        repo.deleteEntry(root, deleteTarget.relPath.ifBlank { deleteTarget.name })
+                    }
+                    result.onSuccess {
+                        loadDir(root, path.joinToString("/"))
+                        controller.setNotice(
+                            "Deleted on the PC",
+                            "${deleteTarget.name} is gone from its Windows folder.",
+                            Tone.INFO,
+                        )
+                    }.onFailure { error ->
+                        controller.setNotice(
+                            "The PC did not delete it",
+                            error.message ?: "Nothing changed.",
+                            Tone.DANGER,
+                        )
+                    }
+                }
+            },
+            onDismiss = { deleting = null },
+        )
     }
 }
 
@@ -1552,4 +1673,65 @@ private fun SingleFileShare(
             }
         }
     }
+}
+
+/** One text value, checked by the PC before anything changes on disk. */
+@Composable
+private fun TextEntryDialog(
+    title: String,
+    label: String,
+    initial: String,
+    helper: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var value by remember { mutableStateOf(initial) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DocColors.Elevated,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    label = { Text(label) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    helper,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                )
+            }
+        },
+        confirmButton = {
+            Text(
+                confirmLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (value.isNotBlank()) DocColors.Accent else DocColors.Faint,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .pressable(enabled = value.isNotBlank(), label = confirmLabel) {
+                        onConfirm(value.trim())
+                    }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            )
+        },
+        dismissButton = {
+            Text(
+                "Cancel",
+                style = MaterialTheme.typography.labelLarge,
+                color = DocColors.Muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .pressable(label = "Cancel") { onDismiss() }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            )
+        },
+    )
 }

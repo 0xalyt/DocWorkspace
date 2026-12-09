@@ -12,6 +12,7 @@ import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.PROTO_VERSION
 import com.docworkspace.app.net.RootDto
 import com.docworkspace.app.sync.MirrorEngine
@@ -666,6 +667,62 @@ class Repository(
             )
             opId
         }
+
+    /**
+     * Rename, move and delete act on the PC straight away. The PC keeps the op
+     * ledger, so a retry with the same id can never act twice; the phone shows
+     * only what the PC says happened, including the resulting path.
+     */
+    suspend fun renameEntry(rootId: String, relPath: String, newName: String): Result<String> =
+        changeEntry("rename", rootId, relPath, newName = newName, destDir = "")
+
+    suspend fun moveEntry(rootId: String, relPath: String, destDir: String): Result<String> =
+        changeEntry("move", rootId, relPath, newName = "", destDir = destDir)
+
+    suspend fun deleteEntry(rootId: String, relPath: String): Result<String> =
+        changeEntry("delete", rootId, relPath, newName = "", destDir = "")
+
+    private suspend fun changeEntry(
+        kind: String,
+        rootId: String,
+        relPath: String,
+        newName: String,
+        destDir: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val client = api()
+            ?: return@withContext Result.failure(
+                IllegalStateException("Connect to your PC to change files."),
+            )
+        try {
+            val result = client.pushOp(
+                OpPushRequest(
+                    opId = UUID.randomUUID().toString(),
+                    fileId = "",
+                    baseRev = 0,
+                    kind = kind,
+                    contentB64 = "",
+                    rootId = rootId,
+                    relPath = relPath,
+                    name = newName.takeIf { kind == "rename" },
+                    destDir = destDir.takeIf { kind == "move" },
+                ),
+            )
+            if (result.status == "APPLIED") {
+                Result.success(result.relPath ?: relPath)
+            } else {
+                Result.failure(
+                    IllegalStateException(
+                        result.detail?.takeIf { it.isNotBlank() }
+                            ?: "The PC refused this change.",
+                    ),
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
 
     suspend fun pendingCreates(): List<OutboxEntity> = db.outboxDao().creates()
 

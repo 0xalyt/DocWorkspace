@@ -129,6 +129,9 @@ data class OpPushRequest(
     @SerializedName("root_id") val rootId: String? = null,
     @SerializedName("dir_path") val dirPath: String? = null,
     @SerializedName("name") val name: String? = null,
+    /** Rename, move and delete name the item by its path inside the share. */
+    @SerializedName("rel_path") val relPath: String? = null,
+    @SerializedName("dest_dir") val destDir: String? = null,
 )
 
 data class OpResult(
@@ -149,6 +152,9 @@ data class OpResult(
     @SerializedName("name") val name: String? = null,
     @SerializedName("kind") val kind: String? = null,
     @SerializedName("size") val size: Long = 0,
+    /** Rename and move report the path the PC now uses. */
+    @SerializedName("rel_path") val relPath: String? = null,
+    @SerializedName("restorable") val restorable: Boolean = false,
 )
 
 class ApiException(val code: Int, message: String, val body: String = "") : Exception(message)
