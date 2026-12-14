@@ -64,9 +64,15 @@ import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.RootDto
+import com.docworkspace.app.net.VersionContentDto
+import com.docworkspace.app.net.VersionDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 /**
  * The daily screen. It always separates two things: what the PC is offering
@@ -109,6 +115,19 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var changeBusy by remember { mutableStateOf("") }
     var detailCached by remember { mutableStateOf<CacheEntry?>(null) }
     var detailState by remember { mutableStateOf<DocState?>(null) }
+    // Version history is fetched only for the open document. Null means the PC
+    // has not answered yet; an empty list is a true empty history.
+    var detailVersions by remember { mutableStateOf<List<VersionDto>?>(null) }
+    var detailVersionsError by remember { mutableStateOf<String?>(null) }
+    var versionPreview by remember { mutableStateOf<VersionContentDto?>(null) }
+    var versionPreviewFor by remember { mutableStateOf("") }
+    var versionMessage by remember { mutableStateOf<String?>(null) }
+    var versionBusy by remember { mutableStateOf("") }
+    var restoreTarget by remember { mutableStateOf<VersionDto?>(null) }
+    // A restore can commit on the PC while its answer is lost in transit. The
+    // operation id survives the failed attempt in memory so trying again asks
+    // the PC for the same outcome instead of minting another revision.
+    var restoreOpIds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var query by remember { mutableStateOf("") }
     // All | text | pdf | image | word | offline. Never hides a type: ``All``
     // still lists unknown formats with an honest label.
@@ -236,13 +255,103 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         detail = entry
         detailCached = null
         detailState = null
+        detailVersions = null
+        detailVersionsError = null
+        versionPreview = null
+        versionPreviewFor = ""
+        versionMessage = null
+        versionBusy = ""
         val fileId = entry.fileId ?: return
         scope.launch {
             val cached = withContext(Dispatchers.IO) { repo.cached(fileId) }
             val state = withContext(Dispatchers.IO) { repo.stateFor(fileId) }
+            val history = withContext(Dispatchers.IO) { repo.versions(fileId) }
             if (detail?.fileId == fileId) {
                 detailCached = cached
                 detailState = state
+                history.onSuccess { detailVersions = it }
+                    .onFailure {
+                        detailVersions = emptyList()
+                        detailVersionsError = HostFailure.from(it).detail
+                    }
+            }
+        }
+    }
+
+    fun toggleVersionPreview(version: VersionDto) {
+        if (versionBusy.isNotEmpty()) return
+        if (versionPreviewFor == version.versionId && versionPreview != null) {
+            versionPreview = null
+            versionPreviewFor = ""
+            return
+        }
+        val fileId = detail?.fileId ?: return
+        versionBusy = "preview:${version.versionId}"
+        versionMessage = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.versionContent(version.versionId) }
+            if (detail?.fileId == fileId) {
+                result.onSuccess {
+                    versionPreview = it
+                    versionPreviewFor = version.versionId
+                    if (!it.matchesRecorded) {
+                        versionMessage = "This backup no longer matches the PC's record. Do not restore it."
+                    }
+                }.onFailure {
+                    versionPreview = null
+                    versionPreviewFor = ""
+                    versionMessage = HostFailure.from(it).detail
+                }
+            }
+            versionBusy = ""
+        }
+    }
+
+    fun beginRestore(version: VersionDto) {
+        if (!restoreOpIds.containsKey(version.versionId)) {
+            restoreOpIds = restoreOpIds + (version.versionId to UUID.randomUUID().toString())
+        }
+        restoreTarget = version
+    }
+
+    fun restoreVersion(version: VersionDto) {
+        val entry = detail ?: return
+        val fileId = entry.fileId ?: return
+        if (versionBusy.isNotEmpty()) return
+        val opId = restoreOpIds[version.versionId] ?: UUID.randomUUID().toString().also {
+            restoreOpIds = restoreOpIds + (version.versionId to it)
+        }
+        versionBusy = "restore:${version.versionId}"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repo.restoreVersion(fileId, version.versionId, opId)
+            }
+            versionBusy = ""
+            result.onSuccess { outcome ->
+                if (outcome.status == "APPLIED") {
+                    restoreOpIds = restoreOpIds - version.versionId
+                    controller.setNotice(
+                        "Version restored",
+                        "${entry.name} is now revision ${outcome.newRev} on the PC. The version it replaced is still in history.",
+                        Tone.SUCCESS,
+                    )
+                    loadDir(rootId ?: "", path.joinToString("/")).join()
+                    val refreshed = entries.firstOrNull { it.fileId == fileId }
+                        ?: entry.copy(rev = outcome.newRev, size = outcome.size)
+                    openDetails(refreshed)
+                } else {
+                    controller.setNotice(
+                        "Not restored",
+                        outcome.detail ?: outcome.error ?: "The PC refused the restore. Nothing was overwritten.",
+                        Tone.WARNING,
+                    )
+                }
+            }.onFailure {
+                controller.setNotice(
+                    "Not restored",
+                    HostFailure.from(it).detail,
+                    Tone.DANGER,
+                )
             }
         }
     }
@@ -861,6 +970,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 entry = detail,
                 cached = detailCached,
                 state = detailState,
+                versions = detailVersions,
+                versionsError = detailVersionsError,
+                versionPreview = versionPreview,
+                versionPreviewFor = versionPreviewFor,
+                versionMessage = versionMessage,
+                versionBusy = versionBusy,
+                canWrite = currentRoot?.canEdit == true,
                 onClose = { detail = null },
                 onOpen = {
                     detail = null
@@ -868,6 +984,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 },
                 onKeep = { pendingKeep = it },
                 onRemoveOffline = { removeOffline(it) },
+                onPreviewVersion = { toggleVersionPreview(it) },
+                onRestoreVersion = { beginRestore(it) },
             )
         }
     }
@@ -1038,6 +1156,25 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         )
     }
 
+    val restoring = restoreTarget
+    if (restoring != null) {
+        val current = detail
+        ConfirmDialog(
+            title = "Restore revision ${restoring.rev}?",
+            body = buildString {
+                append(current?.name ?: "This document")
+                append(" will return to the selected version on the PC. ")
+                append("The PC first keeps the version it replaces in history, so this restore can be undone.")
+                if (detailState == DocState.WAITING_TO_SYNC || detailState == DocState.SAVED_LOCALLY) {
+                    append("\n\nThis phone has unsynced changes. They are not deleted; if the PC moved on, they will need a conflict decision.")
+                }
+            },
+            confirmLabel = "Restore",
+            onConfirm = { restoreVersion(restoring) },
+            onDismiss = { restoreTarget = null },
+        )
+    }
+
     val shown = detail
     if (shown != null && !wide) {
         val cached = detailCached
@@ -1051,6 +1188,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 22.dp)
                     .padding(bottom = 30.dp),
             ) {
@@ -1096,6 +1234,20 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 val format = Capabilities.resolve(shown.capability, shown.name)
                 KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
                 KeyValueRow("Access", if (shown.editable) "View and edit" else "View only")
+                if (!shown.isDir && shown.fileId != null) {
+                    VersionHistorySection(
+                        versions = detailVersions,
+                        loadError = detailVersionsError,
+                        preview = versionPreview,
+                        previewFor = versionPreviewFor,
+                        message = versionMessage,
+                        busy = versionBusy,
+                        canWrite = currentRoot?.canEdit == true,
+                        canPreview = Capabilities.isText(format),
+                        onPreview = { toggleVersionPreview(it) },
+                        onRestore = { beginRestore(it) },
+                    )
+                }
                 Spacer(Modifier.height(18.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1339,6 +1491,145 @@ private fun copyNameFor(name: String): String {
     }
 }
 
+private fun versionTime(at: Long): String =
+    if (at <= 0) {
+        "time unknown"
+    } else {
+        SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(at))
+    }
+
+/**
+ * Recovery inside file details. The list is deliberately small: a person is
+ * usually looking for the last good copy, not administering a backup system.
+ * Preview is offered only where the format can honestly be shown as text;
+ * restore remains available for binary formats because the PC verifies the
+ * snapshot bytes rather than parsing them.
+ */
+@Composable
+private fun VersionHistorySection(
+    versions: List<VersionDto>?,
+    loadError: String?,
+    preview: VersionContentDto?,
+    previewFor: String,
+    message: String?,
+    busy: String,
+    canWrite: Boolean,
+    canPreview: Boolean,
+    onPreview: (VersionDto) -> Unit,
+    onRestore: (VersionDto) -> Unit,
+) {
+    Spacer(Modifier.height(14.dp))
+    Text(
+        "Version history",
+        style = MaterialTheme.typography.labelSmall,
+        color = DocColors.Muted,
+    )
+    Spacer(Modifier.height(6.dp))
+    when {
+        versions == null -> Text(
+            "Checking the PC…",
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Faint,
+        )
+
+        loadError != null -> Text(
+            loadError,
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Warning,
+        )
+
+        versions.isEmpty() -> Text(
+            "No earlier versions yet. The PC keeps one when a document is saved or removed.",
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Faint,
+        )
+
+        else -> Column {
+            versions.take(4).forEachIndexed { index, version ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Revision ${version.rev}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = DocColors.Foreground,
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            listOf(
+                                StoragePolicy.formatBytes(version.size),
+                                versionTime(version.createdAt),
+                                version.deviceName.ifBlank { "Unknown device" },
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Faint,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (canPreview) {
+                        val open = previewFor == version.versionId && preview != null
+                        IconAction(
+                            icon = DocIconKind.Document,
+                            label = if (open) "Hide revision ${version.rev}" else "Preview revision ${version.rev}",
+                            enabled = busy.isEmpty(),
+                            tint = if (open) DocColors.Accent else DocColors.Faint,
+                        ) { onPreview(version) }
+                    }
+                    if (canWrite) {
+                        IconAction(
+                            icon = DocIconKind.Undo,
+                            label = "Restore revision ${version.rev}",
+                            enabled = busy.isEmpty(),
+                            tint = DocColors.Faint,
+                        ) { onRestore(version) }
+                    }
+                }
+                if (previewFor == version.versionId && preview != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp)
+                            .clip(RoundedCornerShape(DocRadii.md))
+                            .background(DocColors.Subtle)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            preview.text.take(4000),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+                if (index < versions.take(4).lastIndex) DividerLine()
+            }
+            if (versions.size > 4) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "${versions.size - 4} more on the PC",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                )
+            }
+        }
+    }
+    message?.let {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            it,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (it.startsWith("This backup")) DocColors.Danger else DocColors.Warning,
+        )
+    }
+}
+
 /**
  * Width inspector for tablets and foldables: the details that open in a modal
  * sheet on a phone live beside the list once there is room, so browsing keeps
@@ -1349,10 +1640,19 @@ private fun DetailsPane(
     entry: EntryDto?,
     cached: CacheEntry?,
     state: DocState?,
+    versions: List<VersionDto>?,
+    versionsError: String?,
+    versionPreview: VersionContentDto?,
+    versionPreviewFor: String,
+    versionMessage: String?,
+    versionBusy: String,
+    canWrite: Boolean,
     onClose: () -> Unit,
     onOpen: (EntryDto) -> Unit,
     onKeep: (EntryDto) -> Unit,
     onRemoveOffline: (EntryDto) -> Unit,
+    onPreviewVersion: (VersionDto) -> Unit,
+    onRestoreVersion: (VersionDto) -> Unit,
 ) {
     Column(
         Modifier
@@ -1443,6 +1743,20 @@ private fun DetailsPane(
         val format = Capabilities.resolve(entry.capability, entry.name)
         KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
         KeyValueRow("Access", if (entry.editable) "View and edit" else "View only")
+        if (!entry.isDir && entry.fileId != null) {
+            VersionHistorySection(
+                versions = versions,
+                loadError = versionsError,
+                preview = versionPreview,
+                previewFor = versionPreviewFor,
+                message = versionMessage,
+                busy = versionBusy,
+                canWrite = canWrite,
+                canPreview = Capabilities.isText(format),
+                onPreview = onPreviewVersion,
+                onRestore = onRestoreVersion,
+            )
+        }
         Spacer(Modifier.height(16.dp))
         PrimaryButton("Open", Modifier.fillMaxWidth()) { onOpen(entry) }
         Spacer(Modifier.height(4.dp))

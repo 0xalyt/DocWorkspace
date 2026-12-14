@@ -221,6 +221,7 @@ fn migrate(conn: &Connection) -> Result<()> {
 
 pub struct Db {
     conn: Mutex<Connection>,
+    path: PathBuf,
 }
 
 impl Db {
@@ -236,6 +237,7 @@ impl Db {
         migrate(&conn).context("applying migrations")?;
         Ok(Self {
             conn: Mutex::new(conn),
+            path: path.clone(),
         })
     }
 
@@ -289,7 +291,11 @@ impl Db {
     /// while the main connection is already held. Re-locking the same mutex
     /// there would deadlock.
     pub fn read(&self) -> Result<Connection> {
-        let conn = Connection::open(db_path()).context("opening read connection")?;
+        // Read connections must follow the database that was actually opened.
+        // Re-reading the environment here makes tests that isolate their data
+        // directory open a different, empty SQLite file while the primary
+        // connection still belongs to the process-wide database.
+        let conn = Connection::open(&self.path).context("opening read connection")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(conn)
     }

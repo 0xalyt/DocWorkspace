@@ -102,6 +102,30 @@ class HostApi(
     fun meta(fileId: String): FileMetaDto =
         ApiJson.decode("/v1/file/$fileId", get("/v1/file/$fileId"), gson, FileMetaDto::class.java)
 
+    fun versions(fileId: String): List<VersionDto> = ApiJson.decode(
+        "/v1/file/$fileId/versions",
+        get("/v1/file/$fileId/versions"),
+        gson,
+        VersionsResponse::class.java,
+    ).versions
+
+    fun versionContent(versionId: String): VersionContentDto = ApiJson.decode(
+        "/v1/version/$versionId",
+        get("/v1/version/$versionId"),
+        gson,
+        VersionContentDto::class.java,
+    )
+
+    fun restoreVersion(versionId: String, opId: String): RestoreVersionResponse = ApiJson.decode(
+        "/v1/version/$versionId/restore",
+        post(
+            "/v1/version/$versionId/restore",
+            gson.toJson(mapOf("op_id" to opId)),
+        ),
+        gson,
+        RestoreVersionResponse::class.java,
+    )
+
     /**
      * Streams a document into [target] (a temporary file owned by the caller),
      * hashing as it writes. Nothing is promoted into place here: the caller

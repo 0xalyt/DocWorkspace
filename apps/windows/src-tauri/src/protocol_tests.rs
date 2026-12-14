@@ -56,10 +56,10 @@ async fn host_protocol_end_to_end() {
     std::fs::write(root_dir.join("notes/todo.md"), b"# hello\n").unwrap();
 
     let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
-    let summary = index::scan_roots().unwrap();
-    assert_eq!(summary.files, 1);
+    index::scan_roots().unwrap();
 
     let entries = index::list_dir(&root.root_id, "notes").unwrap();
+    assert_eq!(entries.len(), 1, "the fixture root contains exactly its fixture file");
     let file = entries
         .iter()
         .find(|e| e.name == "todo.md")
@@ -146,15 +146,18 @@ async fn host_protocol_end_to_end() {
     let roots = body["roots"]
         .as_array()
         .expect("/v1/roots must answer with { roots: [...] }");
-    assert_eq!(roots.len(), 1);
-    assert_eq!(roots[0]["name"], root.name);
-    assert_eq!(roots[0]["kind"], "folder");
-    assert!(roots[0].get("path").is_none());
+    let listed_root = roots
+        .iter()
+        .find(|item| item["root_id"] == root.root_id)
+        .expect("the fixture root is visible to the paired device");
+    assert_eq!(listed_root["name"], root.name);
+    assert_eq!(listed_root["kind"], "folder");
+    assert!(listed_root.get("path").is_none());
     // Access state travels to the phone, but absolute paths never do.
-    assert_eq!(roots[0]["access_mode"], "EDIT");
-    assert_eq!(roots[0]["paused"], false);
-    assert_eq!(roots[0]["missing"], false);
-    assert_eq!(roots[0]["recursive"], true);
+    assert_eq!(listed_root["access_mode"], "EDIT");
+    assert_eq!(listed_root["paused"], false);
+    assert_eq!(listed_root["missing"], false);
+    assert_eq!(listed_root["recursive"], true);
 
     let (status, body) = send(
         &router,
@@ -249,6 +252,41 @@ async fn host_protocol_end_to_end() {
     assert_eq!(body["status"], "APPLIED");
     assert_eq!(body["new_rev"], 2);
 
+    // Version history is part of the phone API, not only the desktop app.
+    // The first revision was snapshotted by the scan, so it can be inspected
+    // after the phone edit without any fixture reaching into private tables.
+    let (status, body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/file/{file_id}/versions"),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let version_rows = body["versions"].as_array().expect("versions array");
+    assert!(
+        !version_rows.is_empty(),
+        "a saved edit must have a restorable previous version"
+    );
+    let version_id = version_rows[0]["version_id"].as_str().unwrap().to_string();
+
+    let (status, body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/version/{version_id}"),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["text"], "# hello\n");
+    assert_eq!(body["matches_recorded"], true);
+
     // ---- Device scoping: a second paired phone is not a second owner ----
     let code2 = "535353";
     db::db()
@@ -319,7 +357,14 @@ async fn host_protocol_end_to_end() {
     // tree; it is not merely hidden in the phone UI.
     index::set_device_access(&root.root_id, "device-2", false).unwrap();
     let (_, body) = send(&router, request("GET", "/v1/roots", Some(&token2), None)).await;
-    assert_eq!(body["roots"].as_array().unwrap().len(), 0);
+    assert!(
+        body["roots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["root_id"] != root.root_id),
+        "a denied resource must disappear from that device's roots"
+    );
     let (denied, _) = send(
         &router,
         request(
@@ -331,6 +376,21 @@ async fn host_protocol_end_to_end() {
     )
     .await;
     assert_eq!(denied, StatusCode::FORBIDDEN);
+    let (denied, _) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/version/{version_id}"),
+            Some(&token2),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(
+        denied,
+        StatusCode::FORBIDDEN,
+        "history must obey the same resource grant as content"
+    );
     index::set_device_access(&root.root_id, "device-2", true).unwrap();
 
     // ---- Crash boundaries: a provable commit must never look unapplied ----
@@ -1372,6 +1432,46 @@ async fn host_protocol_end_to_end() {
     index::set_access_mode(&fileops_root.root_id, "VIEW").unwrap();
     assert!(index::rename_entry(&fileops_root.root_id, "Archive/summary.txt", "x.txt").is_err());
     assert!(fileops_dir.join("Archive/summary.txt").is_file());
+
+    // Restoring that verified snapshot recreates the previous bytes as a new
+    // revision; it does not rewind time or destroy the intervening version.
+    let (status, body) = send(
+        &router,
+        request(
+            "POST",
+            &format!("/v1/version/{version_id}/restore"),
+            Some(&token),
+            Some(json!({ "op_id": "restore-op-1" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"]["status"], "APPLIED", "got {body}");
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/todo.md")).unwrap(),
+        b"# hello\n"
+    );
+    assert_eq!(body["outcome"]["new_rev"], 3);
+
+    // A retried restore with the same operation id replays the recorded outcome;
+    // it does not mint another revision after a response is lost in transit.
+    let (status, retry) = send(
+        &router,
+        request(
+            "POST",
+            &format!("/v1/version/{version_id}/restore"),
+            Some(&token),
+            Some(json!({ "op_id": "restore-op-1" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retry["outcome"]["status"], "APPLIED", "got {retry}");
+    assert_eq!(retry["outcome"]["new_rev"], 3);
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/todo.md")).unwrap(),
+        b"# hello\n"
+    );
 
     // Revocation takes effect immediately.
     db::db()

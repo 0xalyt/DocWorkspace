@@ -7,6 +7,8 @@ import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.RootsResponse
 import com.docworkspace.app.net.TreeResponse
+import com.docworkspace.app.net.VersionContentDto
+import com.docworkspace.app.net.VersionsResponse
 import com.google.gson.Gson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -200,6 +202,37 @@ class HostContractTest {
             error
         }
         assertEquals(FailureKind.CONTRACT, HostFailure.from(error).kind)
+    }
+
+    // ---- /v1/file/:id/versions and /v1/version/:id -------------------------
+
+    @Test
+    fun versionHistoryParsesWithoutAbsolutePcPaths() {
+        val response = ApiJson.decode(
+            "/v1/file/f/versions",
+            """{"file_id":"f","versions":[
+              {"version_id":"v2","rev":4,"size":128,"created_at":1760000000000,"device_name":"Pixel"}
+            ]}""",
+            gson,
+            VersionsResponse::class.java,
+        )
+        val version = response.versions.single()
+        assertEquals("v2", version.versionId)
+        assertEquals(4L, version.rev)
+        assertEquals(128L, version.size)
+        assertEquals("Pixel", version.deviceName)
+    }
+
+    @Test
+    fun versionPreviewKeepsIntegrityVerdict() {
+        val preview = ApiJson.decode(
+            "/v1/version/v2",
+            """{"version_id":"v2","file_id":"f","rev":4,"text":"before","matches_recorded":false}""",
+            gson,
+            VersionContentDto::class.java,
+        )
+        assertEquals("before", preview.text)
+        assertFalse(preview.matchesRecorded)
     }
 
     // ---- HTTP statuses -----------------------------------------------------

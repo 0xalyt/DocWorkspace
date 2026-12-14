@@ -814,6 +814,62 @@ pub fn restore_content(
 ) -> Result<Outcome> {
     let conn = db::db().conn();
 
+    // Restore is a network operation too, so a retry must be as safe as an
+    // ordinary edit: the same op id returns its recorded outcome and never
+    // increments the document twice after a lost response.
+    if let Ok((owner, state, intent_hash, new_rev, new_hash, error, detail)) = conn.query_row(
+        "SELECT device_id, state, intent_hash, new_rev, new_hash, error, detail FROM ops WHERE op_id = ?1",
+        [&op_id],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        },
+    ) {
+        if owner != device_id || intent_hash != content_hash {
+            return Ok(Outcome::Rejected {
+                op_id,
+                error: "OP_ID_REUSED".into(),
+                detail: "this operation id already belongs to a different restore".into(),
+            });
+        }
+        match state.as_str() {
+            "COMMITTED" => {
+                return Ok(Outcome::Applied {
+                    op_id,
+                    file_id,
+                    new_rev: new_rev.unwrap_or(0),
+                    content_hash: new_hash.unwrap_or_else(|| content_hash.clone()),
+                    size: content.len() as i64,
+                });
+            }
+            "REJECTED" => {
+                return Ok(Outcome::Rejected {
+                    op_id,
+                    error: error.unwrap_or_else(|| "REJECTED".into()),
+                    detail: detail.filter(|d| !d.is_empty()).unwrap_or_else(|| {
+                        "the PC refused this restore; its reason is recorded on the host".into()
+                    }),
+                });
+            }
+            "UNKNOWN_RECOVERY" => {
+                return Ok(Outcome::Unknown {
+                    op_id,
+                    detail: error.filter(|d| !d.is_empty()).unwrap_or_else(|| {
+                        "the PC cannot prove whether this restore was written; it needs recovery".into()
+                    }),
+                });
+            }
+            _ => return Ok(Outcome::InProgress { op_id }),
+        }
+    }
+
     if util::blake3_hex(&content) != content_hash {
         return Ok(Outcome::Rejected {
             op_id,

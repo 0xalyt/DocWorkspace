@@ -17,6 +17,8 @@ import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.OpResult
 import com.docworkspace.app.net.PROTO_VERSION
 import com.docworkspace.app.net.RootDto
+import com.docworkspace.app.net.VersionContentDto
+import com.docworkspace.app.net.VersionDto
 import com.docworkspace.app.sync.MirrorEngine
 import com.docworkspace.app.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
@@ -713,6 +715,30 @@ class Repository(
             MirrorEngine.Report(0, 0, 1, 0, MirrorEngine.STATE_PAUSED, error.message ?: "Could not resume")
         }
     }
+
+    suspend fun versions(fileId: String): Result<List<VersionDto>> =
+        routed("GET /v1/file/versions") { client -> client.versions(fileId) }
+
+    suspend fun versionContent(versionId: String): Result<VersionContentDto> =
+        routed("GET /v1/version") { client -> client.versionContent(versionId) }
+
+    /**
+     * Restores through the PC's verified snapshot path. A successful restore is
+     * a new PC revision, so the local copy is pulled forward before the caller
+     * refreshes its listing.
+     */
+    suspend fun restoreVersion(fileId: String, versionId: String, opId: String): Result<OpResult> =
+        withContext(Dispatchers.IO) {
+            guarded("POST /v1/version/restore") {
+                val response = withRoute { client -> client.restoreVersion(versionId, opId) }
+                val outcome = response.outcome
+                    ?: throw java.io.IOException(response.detail ?: "The PC did not report a restore result")
+                if (outcome.status == "APPLIED") {
+                    refreshDocument(fileId)
+                }
+                outcome
+            }
+        }
 
     /**
      * Checks one cached document against the PC and copies new bytes down when

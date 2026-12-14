@@ -22,6 +22,14 @@ pub fn validate_rel(rel: &str) -> Result<PathBuf> {
         bail!("PATH_NOT_ALLOWED: NUL in path");
     }
     let normalized = rel.replace('\\', "/");
+    // Windows drive prefixes are absolute even when the binary validating the
+    // path is running on another platform. `Path::components` only recognises
+    // them on Windows, while the network API must reject the same strings in
+    // tests and in cross-platform development builds.
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        bail!("PATH_NOT_ALLOWED: drive prefix");
+    }
     let trimmed = normalized.trim_start_matches('/');
     if trimmed.split('/').any(|p| p == "..") {
         bail!("PATH_NOT_ALLOWED: parent traversal");

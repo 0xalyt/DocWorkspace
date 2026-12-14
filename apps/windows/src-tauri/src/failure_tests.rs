@@ -868,7 +868,7 @@ async fn all_scenarios(
     let locked = make_doc(root_dir, root_id, "locked.md", "locked original\n");
     let locked_base = rev_of(&locked);
     let locked_path = root_dir.join("locked.md");
-    let lock_handle = {
+    let lock_handle: Option<std::fs::File> = {
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
