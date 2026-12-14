@@ -21,7 +21,12 @@ CREATE TABLE IF NOT EXISTS files (
     content_hash  TEXT NOT NULL DEFAULT '',
     mtime         INTEGER NOT NULL DEFAULT 0,
     deleted       INTEGER NOT NULL DEFAULT 0,
-    updated_at    INTEGER NOT NULL DEFAULT 0
+    updated_at    INTEGER NOT NULL DEFAULT 0,
+    -- Why the file left the disk: '' = live or unknown, 'api' = a deliberate
+    -- delete through DocWorkspace, 'vanished' = gone without our say-so.
+    -- Only 'vanished' files are listed as missing; an 'api' delete is done
+    -- and the row stays only for version history and restore.
+    deleted_kind  TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_files_path ON files(root_id, rel_path);
 CREATE INDEX IF NOT EXISTS idx_files_root ON files(root_id);
@@ -187,6 +192,30 @@ fn migrate(conn: &Connection) -> Result<()> {
             conn.execute(&format!("ALTER TABLE ops ADD COLUMN {ddl}"), [])?;
         }
     }
+
+    // Why a file left the disk. Rows written before this column existed keep
+    // an empty value, which code treats as an external vanish: a file deleted
+    // before this upgrade can still be listed as missing, but a delete made
+    // through the app after the upgrade is never listed again.
+    let file_cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(files)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        names.flatten().collect()
+    };
+    if !file_cols.iter().any(|c| c == "deleted_kind") {
+        conn.execute(
+            "ALTER TABLE files ADD COLUMN deleted_kind TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    // Rows deleted before the column existed carry no reason. When the ledger
+    // has a committed delete for that path, the app made the delete on purpose,
+    // so it is safe to stop listing it as missing. Files that only vanished on
+    // disk have no such record and stay visible as missing, which is the point.
+    conn.execute(
+        "UPDATE files SET deleted_kind = 'api'\n         WHERE deleted = 1 AND deleted_kind = ''\n           AND EXISTS (\n             SELECT 1 FROM ops o\n             WHERE o.kind = 'delete' AND o.state = 'COMMITTED'\n               AND (o.base_hash = files.rel_path OR files.rel_path LIKE o.base_hash || '/%')\n           )",
+        [],
+    )?;
     Ok(())
 }
 

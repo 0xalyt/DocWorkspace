@@ -194,6 +194,35 @@ pub fn local_url(port: u16) -> String {
     }
 }
 
+/// Every address this PC answers on. The LAN address comes first; a private
+/// overlay such as WireGuard or Tailscale adds an interface here too, which is
+/// what lets the phone reach the same PC from another network. The phone pins
+/// the certificate, not the name, so any of these URLs pairs the same way.
+pub fn reachable_urls(port: u16) -> Vec<String> {
+    let mut out = Vec::new();
+    if port == 0 {
+        return out;
+    }
+    if let Ok(ip) = local_ip_address::local_ip() {
+        out.push(format!("https://{ip}:{port}"));
+    }
+    if let Ok(list) = local_ip_address::list_afinet_netifas() {
+        for (_, ip) in list {
+            if !ip.is_ipv4() || ip.is_loopback() {
+                continue;
+            }
+            let url = format!("https://{ip}:{port}");
+            if !out.contains(&url) {
+                out.push(url);
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push(format!("https://127.0.0.1:{port}"));
+    }
+    out
+}
+
 /// Marks a device as seen. Returns the device id when the token is valid.
 pub fn authenticate_token(token: &str) -> Option<String> {
     let token_hash = util::sha256_hex(token.as_bytes());

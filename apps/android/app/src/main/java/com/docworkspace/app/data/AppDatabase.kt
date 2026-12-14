@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConflictEntity::class,
         MirrorEntity::class,
     ],
-    version = 5,
+    version = 6,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -94,6 +94,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // The PC's address list. The primary address keeps leading
+                // the list, so an upgrade changes no route the user relies on.
+                db.execSQL("ALTER TABLE hosts ADD COLUMN routes TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -103,7 +111,7 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "docworkspace.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
                 .also { instance = it }
         }

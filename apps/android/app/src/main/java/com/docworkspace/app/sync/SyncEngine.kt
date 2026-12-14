@@ -69,6 +69,9 @@ class SyncEngine(
     suspend fun syncAll(force: Boolean = false): Report = gate.withLock { syncAllLocked(force) }
 
     private suspend fun syncAllLocked(force: Boolean): Report {
+        // Drafts with no outbox row are work the PC has never seen. They used
+        // to sit here forever while Home said "Everything is in step".
+        adoptUnqueuedDrafts()
         val pushed = syncPendingLocked(force)
         val client = api() ?: return pushed
         val pulled = pullChanges(client)
@@ -90,6 +93,47 @@ class SyncEngine(
     }
 
     suspend fun syncPending(force: Boolean = false): Report = gate.withLock { syncPendingLocked(force) }
+
+    /**
+     * A draft can exist without an outbox row: the editor wrote the journal and
+     * the process died before the send, or the person saved and the send never
+     * started. Queue every such draft so the normal push decides its fate. A
+     * draft that already equals the copy the PC confirmed is not work and is
+     * removed instead.
+     */
+    suspend fun adoptUnqueuedDrafts(): Int {
+        val held = db.outboxDao().all().map { it.fileId }.toSet()
+        var adopted = 0
+        for (draft in db.draftDao().all()) {
+            if (draft.fileId in held) continue
+            val confirmed = db.cacheDao().find(draft.fileId)
+            if (confirmed != null && confirmed.acknowledged && confirmed.localPath.isNotBlank()) {
+                val stored = runCatching {
+                    java.io.File(confirmed.localPath).readBytes()
+                }.getOrNull()
+                if (stored != null && stored.contentEquals(draft.content.toByteArray(Charsets.UTF_8))) {
+                    db.draftDao().delete(draft.fileId)
+                    files.delete(files.journalFile(draft.fileId))
+                    continue
+                }
+            }
+            db.outboxDao().upsert(
+                OutboxEntity(
+                    opId = UUID.randomUUID().toString(),
+                    fileId = draft.fileId,
+                    baseRev = draft.baseRev,
+                    content = draft.content,
+                    hostHash = null,
+                    state = "QUEUED",
+                    attempts = 0,
+                    lastError = null,
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+            adopted++
+        }
+        return adopted
+    }
 
     private suspend fun syncPendingLocked(force: Boolean): Report {
         val client = api() ?: return Report(0, 0, 0, 0, "Not connected to a host")

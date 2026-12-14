@@ -23,8 +23,12 @@ class HostApi(
     fingerprint: String,
     private val token: String? = null,
 ) {
-    private val base = baseUrl.trimEnd('/')
+    val baseUrl: String = baseUrl.trimEnd('/')
+
     private val gson = Gson()
+
+    /** The route this client reaches the PC on. */
+    val base: String = baseUrl.trimEnd('/')
     private val client: OkHttpClient
 
     init {

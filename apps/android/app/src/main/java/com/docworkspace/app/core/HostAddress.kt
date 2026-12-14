@@ -1,5 +1,8 @@
 package com.docworkspace.app.core
 
+import java.io.IOException
+import java.io.InterruptedIOException
+
 /**
  * Parsing for the address the phone uses to reach its PC.
  *
@@ -7,6 +10,11 @@ package com.docworkspace.app.core
  * certificate, so this must never invent a route that cannot be pinned. Every
  * request is TLS with a certificate check, which is why plain http is refused
  * rather than silently upgraded.
+ *
+ * A PC answers on several addresses at once (LAN, then any private overlay),
+ * so the phone stores the full list as routes and tries them in order. The
+ * practice of a single saved address is what made "same PC, other network"
+ * fail until the user knew to edit it by hand.
  */
 object HostAddress {
     const val DEFAULT_PORT = 47821
@@ -31,5 +39,66 @@ object HostAddress {
         val port = portText.toIntOrNull() ?: return null
         if (port !in 1..65535) return null
         return "https://$host:$port"
+    }
+
+    /**
+     * The stored route list: the working address first, then the rest of the
+     * PC's addresses in the order it reported them. Every entry is re-parsed,
+     * so a damaged or foreign stored value can never become a route. The
+     * primary address always leads, even for a host saved before routes existed.
+     */
+    fun routes(primary: String, stored: String?): List<String> {
+        val out = mutableListOf<String>()
+        parse(primary)?.let { out += it }
+        for (part in stored.orEmpty().split('|')) {
+            val parsed = parse(part) ?: continue
+            if (parsed !in out) out += parsed
+        }
+        return out
+    }
+
+    /** Encodes the full PC route list for storage. [primary] leads the list. */
+    fun encodeRoutes(primary: String, urls: List<String>): String {
+        val ordered = routes(primary, urls.joinToString("|"))
+        return ordered.joinToString("|")
+    }
+
+    /**
+     * True when a failure means "this route did not answer", so the next route
+     * may be tried. A wrong certificate, a refusal from the cert pin, an HTTP
+     * error from the host itself, and a revoked device are all answers — the
+     * PC was reached — so they stop the fallback instead of trying every
+     * address and hiding the real problem.
+     */
+    fun isRouteMiss(error: Throwable): Boolean {
+        return when {
+            error is InterruptedIOException && error !is java.net.SocketTimeoutException -> false
+            error is IOException -> {
+                val chain = generateSequence<Throwable>(error) { it.cause }.toList()
+                val text = chain.joinToString(" ") { it.message.orEmpty() }.lowercase()
+                "fingerprint" !in text && "certificate" !in text
+            }
+            else -> false
+        }
+    }
+
+    /**
+     * Runs [call] against each route in order, stopping at the first answer.
+     * Returns the successful value with the route that answered, or rethrows
+     * the last route failure when no route answered. A failure that is not a
+     * route miss is thrown at once: the PC spoke, and trying other addresses
+     * would only delay the truth.
+     */
+    fun <T> firstRoute(routes: List<String>, call: (String) -> T): Pair<String, T> {
+        var last: Throwable? = null
+        for (route in routes) {
+            try {
+                return route to call(route)
+            } catch (error: Throwable) {
+                if (!isRouteMiss(error)) throw error
+                last = error
+            }
+        }
+        throw last ?: IOException("No address is saved for this PC.")
     }
 }

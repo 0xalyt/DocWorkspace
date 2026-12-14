@@ -30,7 +30,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val files = FileStore(applicationContext)
         val host = db.hostDao().first() ?: return Result.success()
         val token = secrets.token(host.id) ?: return Result.success()
-        val engine = SyncEngine(db, files) { HostApi(host.baseUrl, host.fingerprint, token) }
+        val routes = com.docworkspace.app.core.HostAddress.routes(host.baseUrl, host.routes)
+        val engine = SyncEngine(db, files) { HostApi(routes.firstOrNull() ?: host.baseUrl, host.fingerprint, token) }
         // Push local edits first, then pull PC-side changes into every cached copy.
         val report = engine.syncAll()
         // Only an unreachable PC is worth an automatic retry. A rejected op

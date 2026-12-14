@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
+import com.docworkspace.app.core.EntryRefresh
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.CacheEntry
@@ -84,6 +85,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         mutableStateOf(controller.browsePath.split('/').filter { it.isNotBlank() })
     }
     var entries by remember { mutableStateOf<List<EntryDto>>(emptyList()) }
+    // One generation per requested folder load. A slow answer for the folder
+    // the person just left must never overwrite the folder they are looking
+    // at now, which is how a deleted row used to reappear after a refresh.
+    var loadGeneration by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<HostFailure?>(null) }
     var states by remember { mutableStateOf<Map<String, DocState>>(emptyMap()) }
@@ -98,6 +103,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var renaming by remember { mutableStateOf<EntryDto?>(null) }
     var moving by remember { mutableStateOf<EntryDto?>(null) }
     var deleting by remember { mutableStateOf<EntryDto?>(null) }
+    var copying by remember { mutableStateOf<EntryDto?>(null) }
+    // Non-empty while a change is in flight. The button row goes quiet and the
+    // sheet says what is happening, so a slow PC never looks like a dead tap.
+    var changeBusy by remember { mutableStateOf("") }
     var detailCached by remember { mutableStateOf<CacheEntry?>(null) }
     var detailState by remember { mutableStateOf<DocState?>(null) }
     var query by remember { mutableStateOf("") }
@@ -105,6 +114,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // still lists unknown formats with an honest label.
     var typeFilter by remember { mutableStateOf("all") }
     var sort by remember { mutableStateOf("name") }
+    // Missing rows are real, but one folder full of them made the list look
+    // broken. They get one honest summary line that opens the full list.
+    var showMissing by remember { mutableStateOf(false) }
     // New files/folders exist as durable outbox rows before the PC sees them.
     var pendingCreates by remember { mutableStateOf<List<OutboxEntity>>(emptyList()) }
     var showCreate by remember { mutableStateOf(false) }
@@ -121,6 +133,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     LaunchedEffect(rootId, path) {
         controller.rememberBrowseLocation(rootId, path.joinToString("/"))
+        showMissing = false
     }
 
     suspend fun loadShareJob() {
@@ -158,11 +171,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         pendingCreates = withContext(Dispatchers.IO) { repo.pendingCreates() }
     }
 
-    fun loadDir(id: String, dir: String) {
+    fun loadDir(id: String, dir: String): kotlinx.coroutines.Job {
+        val generation = ++loadGeneration
         loading = true
         error = null
-        scope.launch {
+        return scope.launch {
             val result = withContext(Dispatchers.IO) { repo.tree(id, dir) }
+            // A newer load has superseded this one, or the person navigated
+            // away meanwhile: drop the stale answer instead of showing it.
+            if (generation != loadGeneration) return@launch
+            if (rootId != id || path.joinToString("/") != dir) return@launch
             loading = false
             result.onSuccess {
                 entries = it
@@ -440,6 +458,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             )
     }
 
+    // Missing rows are kept apart from the files that are here now.
+    val missingEntries = remember(visibleEntries) { visibleEntries.filter { it.missing } }
+    val presentEntries = remember(visibleEntries) { visibleEntries.filterNot { it.missing } }
+
     fun removeOffline(entry: EntryDto) {
         val id = entry.fileId ?: return
         scope.launch {
@@ -461,6 +483,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
         ScreenHeader(
+            eyebrow = if (path.isEmpty()) "DocWorkspace" else
+                (roots.firstOrNull { it.rootId == rootId }?.name ?: "DocWorkspace"),
             title = if (path.isEmpty()) "Files" else path.last(),
             subtitle = when {
                 controller.syncing -> "Syncing with $hostname…"
@@ -553,17 +577,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             }
         }
 
-        if (!singleFileRoot) {
-            BrowseToolbar(
-                query = query,
-                onQuery = { query = it },
-                filter = typeFilter,
-                onFilter = { typeFilter = it },
-                sort = sort,
-                onSort = { sort = it },
-            )
-        }
-
+        // The folder switcher belongs to the page title, not to the filter
+        // tools, so it sits directly under the header.
         if (roots.size > 1 && path.isEmpty()) {
             LazyRow(
                 Modifier.fillMaxWidth(),
@@ -586,6 +601,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 }
             }
             Spacer(Modifier.height(10.dp))
+        }
+
+        if (!singleFileRoot) {
+            BrowseToolbar(
+                query = query,
+                onQuery = { query = it },
+                filter = typeFilter,
+                onFilter = { typeFilter = it },
+                sort = sort,
+                onSort = { sort = it },
+            )
         }
 
         if (path.isNotEmpty()) {
@@ -721,8 +747,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     ) {
                         Text(
                             buildString {
-                                val folders = visibleEntries.count { it.isDir }
-                                val files = visibleEntries.size - folders
+                                val folders = presentEntries.count { it.isDir }
+                                val files = presentEntries.size - folders
                                 if (folders > 0) append("$folders folder${if (folders == 1) "" else "s"}")
                                 if (folders > 0 && files > 0) append(" · ")
                                 if (files > 0) append("$files document${if (files == 1) "" else "s"}")
@@ -747,7 +773,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             )
                         }
                     }
-                } else items(visibleEntries, key = { it.relPath + it.name }) { entry ->
+                } else items(presentEntries, key = { it.relPath + it.name }) { entry ->
                     val fileId = entry.fileId
                     val state = fileId?.let { states[it] }
                     val fraction = fileId?.let { progress[it] }
@@ -768,8 +794,64 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     )
                     DividerLine(insetStart = 44)
                 }
-                item(key = "footer") { Spacer(Modifier.height(12.dp)) }
-            }
+                if (missingEntries.isNotEmpty()) {
+                    // One compact notice instead of a paragraph. It is a fact
+                    // about the PC, not a row, so it sits in its own tinted box
+                    // and the count stays the loudest thing in it.
+                    item(key = "missing-summary") {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .clip(RoundedCornerShape(DocRadii.md))
+                                .background(DocColors.Subtle)
+                                .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DocIcon(DocIconKind.Alert, DocColors.Faint, size = 15.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (missingEntries.size == 1) "1 document is missing on the PC"
+                                    else "${missingEntries.size} documents are missing on the PC",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DocColors.Muted,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    "Moved or deleted on the PC. Nothing here changed.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DocColors.Faint,
+                                )
+                            }
+                            Text(
+                                if (showMissing) "Hide" else "Show",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DocColors.Accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(DocRadii.sm))
+                                    .pressable(label = if (showMissing) "Hide missing documents" else "Show missing documents") {
+                                        showMissing = !showMissing
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    if (showMissing) {
+                        items(missingEntries, key = { "missing-" + it.relPath + it.name }) { entry ->
+                            BrowseRow(
+                                entry = entry,
+                                state = entry.fileId?.let { states[it] },
+                                fraction = null,
+                                onClick = { open(entry) },
+                                onKeep = { pendingKeep = entry },
+                                onDetails = { openDetails(entry) },
+                            )
+                            DividerLine(insetStart = 44)
+                        }
+                    }
+                }
+                item(key = "footer") { Spacer(Modifier.height(12.dp)) }            }
         }
         }
 
@@ -1053,18 +1135,35 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        QuietButton("Rename") {
+                        QuietButton("Rename", enabled = changeBusy.isEmpty()) {
                             detail = null
                             renaming = shown
                         }
-                        QuietButton("Move") {
+                        QuietButton("Copy", enabled = changeBusy.isEmpty()) {
+                            detail = null
+                            copying = shown
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        QuietButton("Move", enabled = changeBusy.isEmpty()) {
                             detail = null
                             moving = shown
                         }
-                        QuietButton("Delete") {
+                        QuietButton("Delete", enabled = changeBusy.isEmpty()) {
                             detail = null
                             deleting = shown
                         }
+                    }
+                    if (changeBusy.isNotEmpty()) {
+                        Text(
+                            changeBusy,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DocColors.Accent,
+                        )
                     }
                 }
             }
@@ -1083,14 +1182,20 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             onConfirm = { value ->
                 renaming = null
                 val root = rootId ?: return@TextEntryDialog
+                val sourceDir = EntryRefresh.reloadAfterRenameOrMove(path.joinToString("/"))
                 scope.launch {
+                    changeBusy = "Renaming on the PC…"
                     val result = withContext(Dispatchers.IO) {
                         repo.renameEntry(root, renameTarget.relPath.ifBlank { renameTarget.name }, value)
                     }
-                    result.onSuccess { path ->
-                        loadDir(root, path.substringBeforeLast('/', ""))
-                        controller.setNotice("Renamed on the PC", "Now saved as $path", Tone.INFO)
+                    result.onSuccess { newPath ->
+                        // Reload the folder on screen; the PC's answer names
+                        // the item, not the folder to show.
+                        val reload = loadDir(root, sourceDir)
+                        reload.invokeOnCompletion { changeBusy = "" }
+                        controller.setNotice("Renamed on the PC", "Now saved as $newPath", Tone.INFO)
                     }.onFailure { error ->
+                        changeBusy = ""
                         controller.setNotice(
                             "The PC did not rename it",
                             error.message ?: "Nothing changed.",
@@ -1114,14 +1219,21 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             onConfirm = { value ->
                 moving = null
                 val root = rootId ?: return@TextEntryDialog
+                val sourceDir = EntryRefresh.reloadAfterRenameOrMove(path.joinToString("/"))
                 scope.launch {
+                    changeBusy = "Moving on the PC…"
                     val result = withContext(Dispatchers.IO) {
                         repo.moveEntry(root, moveTarget.relPath.ifBlank { moveTarget.name }, value)
                     }
-                    result.onSuccess { path ->
-                        loadDir(root, path)
-                        controller.setNotice("Moved on the PC", "Now saved as $path", Tone.INFO)
+                    result.onSuccess { newPath ->
+                        // Refresh the folder the item left. Reloading the
+                        // result path loaded the moved item itself as a
+                        // folder, so the source listing never updated.
+                        val reload = loadDir(root, sourceDir)
+                        reload.invokeOnCompletion { changeBusy = "" }
+                        controller.setNotice("Moved on the PC", "Now saved as $newPath", Tone.INFO)
                     }.onFailure { error ->
+                        changeBusy = ""
                         controller.setNotice(
                             "The PC did not move it",
                             error.message ?: "Nothing changed.",
@@ -1142,18 +1254,27 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             onConfirm = {
                 deleting = null
                 val root = rootId ?: return@ConfirmDialog
+                val sourceDir = EntryRefresh.reloadAfterDelete(path.joinToString("/"))
+                val deletedRel = deleteTarget.relPath.ifBlank { deleteTarget.name }
                 scope.launch {
+                    changeBusy = "Deleting on the PC…"
                     val result = withContext(Dispatchers.IO) {
-                        repo.deleteEntry(root, deleteTarget.relPath.ifBlank { deleteTarget.name })
+                        repo.deleteEntry(root, deletedRel)
                     }
                     result.onSuccess {
-                        loadDir(root, path.joinToString("/"))
+                        // Gone from the list now, not after a manual sync.
+                        // The reload right behind it confirms the PC's view.
+                        val keep = EntryRefresh.visibleAfterDelete(entries.map { it.relPath }, deletedRel).toSet()
+                        entries = entries.filter { it.relPath in keep }
+                        val reload = loadDir(root, sourceDir)
+                        reload.invokeOnCompletion { changeBusy = "" }
                         controller.setNotice(
                             "Deleted on the PC",
                             "${deleteTarget.name} is gone from its Windows folder.",
                             Tone.INFO,
                         )
                     }.onFailure { error ->
+                        changeBusy = ""
                         controller.setNotice(
                             "The PC did not delete it",
                             error.message ?: "Nothing changed.",
@@ -1164,6 +1285,57 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             },
             onDismiss = { deleting = null },
         )
+    }
+
+    val copyTarget = copying
+    if (copyTarget != null) {
+        TextEntryDialog(
+            title = "Copy on the PC",
+            label = "Name for the copy",
+            initial = copyNameFor(copyTarget.name),
+            helper = "The PC makes the copy in the same folder. A copy never replaces the original.",
+            confirmLabel = "Copy",
+            onDismiss = { copying = null },
+            onConfirm = { value ->
+                copying = null
+                val root = rootId ?: return@TextEntryDialog
+                scope.launch {
+                    changeBusy = "Copying on the PC…"
+                    val result = withContext(Dispatchers.IO) {
+                        repo.copyEntry(
+                            root,
+                            copyTarget.relPath.ifBlank { copyTarget.name },
+                            value.trim(),
+                            path.joinToString("/"),
+                        )
+                    }
+                    result.onSuccess { copyPath ->
+                        // The copy lands in this folder; reload it so the new
+                        // row appears without a manual sync.
+                        val reload = loadDir(root, EntryRefresh.reloadAfterCopy(path.joinToString("/")))
+                        reload.invokeOnCompletion { changeBusy = "" }
+                        controller.setNotice("Copied on the PC", "Now saved as $copyPath", Tone.INFO)
+                    }.onFailure { error ->
+                        changeBusy = ""
+                        controller.setNotice(
+                            "The PC did not copy it",
+                            error.message ?: "Nothing changed.",
+                            Tone.DANGER,
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** "report.pdf" becomes "report copy.pdf" so the copy never collides with the original. */
+private fun copyNameFor(name: String): String {
+    val dot = name.lastIndexOf('.')
+    return if (dot > 0) {
+        "${name.substring(0, dot)} copy${name.substring(dot)}"
+    } else {
+        "$name copy"
     }
 }
 
@@ -1557,8 +1729,8 @@ private fun BrowseToolbar(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         SearchField(
             value = query,
@@ -1566,33 +1738,48 @@ private fun BrowseToolbar(
             placeholder = "Filter this folder",
         )
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(
-                Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val filters = listOf(
-                    "all" to "All",
-                    "text" to "Text",
-                    "pdf" to "PDF",
-                    "image" to "Images",
-                    "word" to "Word",
-                    "offline" to "Offline",
-                )
-                items(filters, key = { it.first }) { (id, label) ->
-                    Chip(text = label, active = filter == id, onClick = { onFilter(id) })
-                }
+        // Filters get their own scrollable row, sorting a quiet second row.
+        // Putting both in one row clipped the later chips at this width and
+        // hid the active sort behind the filter pill.
+        LazyRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val filters = listOf(
+                "all" to "All",
+                "text" to "Text",
+                "pdf" to "PDF",
+                "image" to "Images",
+                "word" to "Word",
+                "offline" to "Offline",
+            )
+            items(filters, key = { it.first }) { (id, label) ->
+                Chip(text = label, active = filter == id, onClick = { onFilter(id) })
             }
-            Spacer(Modifier.width(6.dp))
+        }
+        // Sorting is one quiet line: the words carry the state, and the active
+        // word sits in the text colour with a small rule under it. No third row
+        // of pills, and no sentence repeating that folders come first.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Sort",
+                style = MaterialTheme.typography.labelSmall,
+                color = DocColors.Faint,
+            )
+            Spacer(Modifier.width(4.dp))
             listOf("name" to "Name", "recent" to "Recent", "size" to "Size").forEach { (id, label) ->
+                val active = sort == id
                 Text(
                     label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (sort == id) DocColors.Foreground else DocColors.Faint,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold
+                        else androidx.compose.ui.text.font.FontWeight.Normal,
+                    ),
+                    color = if (active) DocColors.Foreground else DocColors.Faint,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(DocRadii.sm))
                         .pressable(label = "Sort by $label", onClick = { onSort(id) })
-                        .padding(horizontal = 7.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                 )
             }
         }

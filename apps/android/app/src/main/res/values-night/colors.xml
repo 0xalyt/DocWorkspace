@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="window_background">#0A0F1B</color>
+    <!-- Matches the Compose dark palette paper. -->
+    <color name="window_background">#101216</color>
+    <color name="splash_background">#101216</color>
 </resources>

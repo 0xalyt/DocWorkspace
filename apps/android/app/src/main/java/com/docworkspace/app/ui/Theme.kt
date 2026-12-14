@@ -17,10 +17,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.docworkspace.app.R
 
 /**
  * One palette for both themes. Every value is chosen for a specific job:
@@ -61,23 +63,22 @@ data class DocPalette(
 private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 private val LightPalette = DocPalette(
-    // A cool paper canvas; cards are pure white so they read as physical sheets
-    // without needing heavy shadow. Hairlines stay a full step lighter than the
-    // fill so grouping comes from space, not from drawn boxes.
-    background = Color(0xFFF7F8FA),
-    elevated = Color(0xFFFFFFFF),
-    subtle = Color(0xFFF2F4F8),
-    inset = Color(0xFFEDF0F5),
-    foreground = Color(0xFF0B1220),
-    muted = Color(0xFF56606F),
+    // Warm paper. One surface for the page, one for raised sheets, and
+    // hairlines that separate sections instead of boxes around them.
+    background = Color(0xFFF6F4EF),
+    elevated = Color(0xFFFFFEFA),
+    subtle = Color(0xFFEFede6),
+    inset = Color(0xFFE7E4DA),
+    foreground = Color(0xFF17202E),
+    muted = Color(0xFF525B68),
     // 12.5sp metadata must clear 4.5:1 on paper and on a raised card.
-    faint = Color(0xFF69727F),
-    border = Color(0xFFE8EBF1),
-    borderStrong = Color(0xFFD4DAE4),
-    ink = Color(0xFF0C1424),
-    onInk = Color(0xFFFFFFFF),
-    accent = Color(0xFF1E44A8),
-    accentSoft = Color(0xFFECF0FB),
+    faint = Color(0xFF666F7A),
+    border = Color(0xFFE3E0D6),
+    borderStrong = Color(0xFFCFCCC0),
+    ink = Color(0xFF17202E),
+    onInk = Color(0xFFFFFEFA),
+    accent = Color(0xFF2F5D8A),
+    accentSoft = Color(0xFFE9EFF5),
     onAccent = Color(0xFFFFFFFF),
     amber = Color(0xFFB06A12),
     amberSoft = Color(0xFFFCF0DE),
@@ -92,21 +93,20 @@ private val LightPalette = DocPalette(
 )
 
 private val DarkPalette = DocPalette(
-    // Ink-black canvas, not navy-black: raised surfaces lift by lightness, so
-    // the page can go almost to black without the cards looking washed out.
-    background = Color(0xFF0A0D14),
-    elevated = Color(0xFF141823),
-    subtle = Color(0xFF1B202C),
-    inset = Color(0xFF070A10),
-    foreground = Color(0xFFF1F4F9),
-    muted = Color(0xFFA6B0C0),
-    faint = Color(0xFF97A2B4),
-    border = Color(0xFF242A37),
-    borderStrong = Color(0xFF343C4D),
-    ink = Color(0xFFEDF2FA),
-    onInk = Color(0xFF0A0E16),
-    accent = Color(0xFF9FB8FF),
-    accentSoft = Color(0xFF1C2540),
+    // Neutral near-black paper. Raised surfaces lift by step, not by blue.
+    background = Color(0xFF101216),
+    elevated = Color(0xFF171A1F),
+    subtle = Color(0xFF1D2127),
+    inset = Color(0xFF0B0D10),
+    foreground = Color(0xFFECEFF2),
+    muted = Color(0xFFA7AEBA),
+    faint = Color(0xFF8B94A1),
+    border = Color(0xFF262A31),
+    borderStrong = Color(0xFF39404B),
+    ink = Color(0xFFECEFF2),
+    onInk = Color(0xFF11151B),
+    accent = Color(0xFF8FB3D9),
+    accentSoft = Color(0xFF1E2A38),
     onAccent = Color(0xFF0A0E16),
     amber = Color(0xFFF2BC77),
     amberSoft = Color(0xFF2C2418),
@@ -223,12 +223,12 @@ object DocSizes {
 }
 
 object DocElevation {
-    /** Hairline card: the browser and list groups. */
-    val card = 4.dp
-    /** Floating panel: the tab bar, the share-sync sheet cards. */
-    val float = 14.dp
+    /** Flat on the page: grouping comes from hairlines and space. */
+    val card = 0.dp
+    /** Floating panel: menus and the editor toolbar only. */
+    val float = 4.dp
     /** Sheet and modal layer. */
-    val sheet = 28.dp
+    val sheet = 16.dp
 }
 
 /**
@@ -239,13 +239,40 @@ object DocElevation {
  */
 private val TrimPadding = PlatformTextStyle(includeFontPadding = false)
 
+/**
+ * The app has two voices, and they never swap jobs.
+ *
+ * [DocSerif] is a text face: news-style, high contrast, drawn for reading on
+ * paper. It carries screen titles, sheet titles and the one figure a screen
+ * wants you to read first. Nothing sets a button or a label in it.
+ *
+ * [DocSans] is a humanist sans with an open bowl and a calm lowercase. It does
+ * every other job: rows, labels, body copy, numbers in lists. At 12.5sp it still
+ * has a clear `a` and `e`, which is what keeps a dense file list readable.
+ *
+ * Both are open-licence faces bundled in `res/font`; the phone never fetches
+ * a font at run time.
+ */
+val DocSerif = FontFamily(
+    Font(R.font.newsreader_latin_500_normal, FontWeight.Medium),
+    Font(R.font.newsreader_latin_600_normal, FontWeight.SemiBold),
+)
+
+val DocSans = FontFamily(
+    Font(R.font.figtree_latin_400_normal, FontWeight.Normal),
+    Font(R.font.figtree_latin_500_normal, FontWeight.Medium),
+    Font(R.font.figtree_latin_600_normal, FontWeight.SemiBold),
+    Font(R.font.figtree_latin_700_normal, FontWeight.Bold),
+)
+
 private fun docStyle(
     weight: FontWeight,
     size: Float,
     lineHeight: Float,
     tracking: Float = 0f,
+    family: FontFamily = DocSans,
 ) = TextStyle(
-    fontFamily = FontFamily.Default,
+    fontFamily = family,
     fontWeight = weight,
     fontSize = size.sp,
     lineHeight = lineHeight.sp,
@@ -257,13 +284,13 @@ private val DocTypography = Typography(
     // Three display steps: the greeting on Home, a sheet title, and a large
     // number (files to download, storage used). Tracking tightens as size grows
     // so big type holds together instead of drifting apart.
-    displayLarge = docStyle(FontWeight.SemiBold, 34f, 40f, -1.1f),
-    displayMedium = docStyle(FontWeight.SemiBold, 29f, 35f, -0.9f),
-    displaySmall = docStyle(FontWeight.SemiBold, 25f, 31f, -0.6f),
-    headlineLarge = docStyle(FontWeight.SemiBold, 23f, 29f, -0.5f),
-    headlineMedium = docStyle(FontWeight.SemiBold, 21f, 27f, -0.4f),
-    headlineSmall = docStyle(FontWeight.SemiBold, 19f, 25f, -0.3f),
-    titleLarge = docStyle(FontWeight.SemiBold, 17f, 23f, -0.15f),
+    displayLarge = docStyle(FontWeight.Medium, 34f, 40f, -0.3f, DocSerif),
+    displayMedium = docStyle(FontWeight.Medium, 29f, 35f, -0.2f, DocSerif),
+    displaySmall = docStyle(FontWeight.Medium, 26f, 32f, -0.1f, DocSerif),
+    headlineLarge = docStyle(FontWeight.Medium, 22f, 29f, 0f, DocSerif),
+    headlineMedium = docStyle(FontWeight.SemiBold, 20f, 26f, -0.4f),
+    headlineSmall = docStyle(FontWeight.SemiBold, 18f, 24f, -0.3f),
+    titleLarge = docStyle(FontWeight.SemiBold, 16f, 22f, -0.15f),
     titleMedium = docStyle(FontWeight.Medium, 15f, 21f, -0.05f),
     titleSmall = docStyle(FontWeight.SemiBold, 14f, 19f, -0.05f),
     bodyLarge = docStyle(FontWeight.Normal, 15f, 23f),

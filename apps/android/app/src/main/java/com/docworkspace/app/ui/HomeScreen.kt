@@ -146,13 +146,15 @@ fun HomeScreen(controller: AppController) {
                 .verticalScroll(rememberScrollState()),
         ) {
         ScreenHeader(
-            title = "Home",
+            eyebrow = "DocWorkspace",
+            title = "Your workspace",
             subtitle = "${controller.host?.name ?: "Your PC"} · ${connectionLabel(controller.connection)}",
             trailing = {
                 IconAction(
                     icon = DocIconKind.Sync,
                     label = if (controller.syncing) "Syncing" else "Sync now",
                     enabled = !controller.syncing && !controller.syncPaused,
+                    container = true,
                     onClick = { controller.syncNow() },
                 )
             },
@@ -169,26 +171,29 @@ fun HomeScreen(controller: AppController) {
                 onNavigate = { controller.selectTab(it) },
             )
 
-            if (!loading) {
+            // Three zeroes are noise: the strip only earns its space when at
+            // least one figure is real.
+            val hasWork = pinnedCount > 0 || controller.pendingCount > 0 || controller.conflictCount > 0
+            if (!loading && hasWork) {
                 GlanceStrip(
                     items = listOf(
                         GlanceItem(
                             value = "$pinnedCount",
-                            label = "ready offline",
+                            label = "Offline",
                             icon = DocIconKind.Cloud,
-                            tint = DocColors.Success,
+                            tint = DocColors.Faint,
                             onClick = { controller.selectTab(Tab.OFFLINE) },
                         ),
                         GlanceItem(
                             value = "${controller.pendingCount}",
-                            label = "in flight",
+                            label = "Syncing",
                             icon = DocIconKind.Sync,
-                            tint = DocColors.Accent,
+                            tint = if (controller.pendingCount > 0) DocColors.Warning else DocColors.Faint,
                             onClick = { controller.selectTab(Tab.OFFLINE) },
                         ),
                         GlanceItem(
                             value = "${controller.conflictCount}",
-                            label = "to review",
+                            label = "To review",
                             icon = DocIconKind.Alert,
                             tint = if (controller.conflictCount > 0) DocColors.Warning else DocColors.Faint,
                             onClick = { controller.selectTab(Tab.CONFLICTS) },
@@ -258,7 +263,7 @@ fun HomeScreen(controller: AppController) {
                 )
             }
 
-            SectionLabel("Continue")
+            if (loading || recents.isNotEmpty()) SectionLabel("Continue")
             if (loading) {
                 CardSurface(padding = 18) {
                     Text(
@@ -268,21 +273,34 @@ fun HomeScreen(controller: AppController) {
                     )
                 }
             } else if (recents.isEmpty()) {
-                CardSurface(padding = 20) {
-                    Column {
-                        Text(
-                            "Nothing opened yet",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = DocColors.Foreground,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            "Documents you open appear here, so you can pick up where you stopped.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DocColors.Muted,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        PrimaryButton("Browse your files", onClick = { controller.selectTab(Tab.BROWSE) })
+                // One row, one destination. A second big button here competed
+                // with the one in the state card above.
+                CardSurface(padding = 16, onClick = { controller.selectTab(Tab.BROWSE) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(DocRadii.sm))
+                                .background(DocColors.Subtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DocIcon(DocIconKind.Folder, DocColors.Muted, size = 16.dp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Nothing open yet",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = DocColors.Foreground,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "Documents you open appear here, so you can pick up where you stopped.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
+                        DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
                     }
                 }
             } else {
@@ -311,7 +329,7 @@ fun HomeScreen(controller: AppController) {
                     icon = DocIconKind.Cloud,
                     title = if (pinnedCount == 1) "One document ready offline"
                     else "$pinnedCount documents ready offline",
-                    body = "Opens without your PC, even on a train.",
+                    body = "Available without your PC.",
                     onClick = { controller.selectTab(Tab.OFFLINE) },
                 )
             }
@@ -373,7 +391,7 @@ private fun StatusCard(
         Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(dot)
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(9.dp))
                 Text(
                     status.title,
                     style = MaterialTheme.typography.titleLarge,
@@ -388,31 +406,42 @@ private fun StatusCard(
                 color = DocColors.Muted,
             )
             Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 val primaryLabel = when (status.action) {
                     HomeAction.REVIEW -> "Review"
                     HomeAction.SETTINGS -> "Sync details"
                     HomeAction.SYNC -> if (syncing) "Syncing…" else "Sync now"
                     HomeAction.RECONNECT -> "Try again"
-                    null -> "Open Files"
+                    null -> null
                 }
-                PrimaryButton(
-                    text = primaryLabel,
-                    modifier = Modifier.weight(1f),
-                    enabled = !(status.action == HomeAction.SYNC && syncing),
-                    onClick = {
-                        when (status.action) {
-                            HomeAction.REVIEW -> onNavigate(Tab.CONFLICTS)
-                            HomeAction.SETTINGS -> onNavigate(Tab.SETTINGS)
-                            HomeAction.SYNC -> controller.syncNow()
-                            HomeAction.RECONNECT -> controller.checkConnection()
-                            null -> onNavigate(Tab.BROWSE)
-                        }
-                    },
+                // The state is the headline. The action is a pill that hugs its
+                // words, so the card never becomes a black bar with a sentence
+                // above it.
+                if (primaryLabel != null) {
+                    PrimaryButton(
+                        text = primaryLabel,
+                        enabled = !(status.action == HomeAction.SYNC && syncing),
+                        onClick = {
+                            when (status.action) {
+                                HomeAction.REVIEW -> onNavigate(Tab.CONFLICTS)
+                                HomeAction.SETTINGS -> onNavigate(Tab.SETTINGS)
+                                HomeAction.SYNC -> controller.syncNow()
+                                HomeAction.RECONNECT -> controller.checkConnection()
+                                null -> onNavigate(Tab.BROWSE)
+                            }
+                        },
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Open Files",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DocColors.Accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(DocRadii.sm))
+                        .pressable(label = "Open Files") { onNavigate(Tab.BROWSE) }
+                        .padding(start = 8.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
                 )
-                if (status.action != null) {
-                    QuietButton("Open Files") { onNavigate(Tab.BROWSE) }
-                }
             }
         }
     }
@@ -427,10 +456,10 @@ private fun SetupFolderCard(onRefresh: () -> Unit, onOpenFiles: () -> Unit) {
                     Modifier
                         .size(30.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(DocColors.AccentSoft),
+                        .background(DocColors.Subtle),
                     contentAlignment = Alignment.Center,
                 ) {
-                    DocIcon(DocIconKind.Folder, DocColors.Accent, size = 15.dp)
+                    DocIcon(DocIconKind.Folder, DocColors.Muted, size = 15.dp)
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -529,10 +558,10 @@ private fun NavigationRow(
                 Modifier
                     .size(32.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(DocColors.AccentSoft),
+                    .background(DocColors.Subtle),
                 contentAlignment = Alignment.Center,
             ) {
-                DocIcon(icon, DocColors.Accent, size = 16.dp)
+                DocIcon(icon, DocColors.Muted, size = 16.dp)
             }
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {

@@ -23,10 +23,9 @@ function connectionFor(device: Device): {
   return { label: 'Not seen recently', tone: 'warning' };
 }
 
-function identity(id: string): string {
-  if (!id) return '—';
-  return id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}`.toUpperCase() : id.toUpperCase();
-}
+/* Title badges carry the status. The full identity is only needed when
+ * copying it for support, so it lives on the Copy button, not in the
+ * reading path. */
 
 export function Devices({ host }: Props) {
   const [session, setSession] = useState<PairingSession | null>(null);
@@ -343,27 +342,19 @@ export function Devices({ host }: Props) {
 
                       <div className="device-facts">
                         <span>
-                          <span className="device-fact-label">Identity</span>
-                          <span className="mono" title={device.device_id}>
-                            {identity(device.device_id)}
-                          </span>
-                        </span>
-                        <span>
-                          <span className="device-fact-label">Paired</span>
-                          {timeAgo(device.paired_at)}
-                        </span>
-                        <span>
-                          <span className="device-fact-label">Last successful contact</span>
-                          {device.last_seen_at ? timeAgo(device.last_seen_at) : 'None since pairing'}
+                          Paired {timeAgo(device.paired_at)}
+                          {device.last_seen_at
+                            ? ` · last contact ${timeAgo(device.last_seen_at)}`
+                            : ' · no contact yet'}
                         </span>
                       </div>
 
                       <div className="device-access">
-                        <span className="device-fact-label">Authorized access</span>
+                        <span className="device-fact-label">Can open</span>
                         {device.revoked ? (
-                          <span className="small faint">Revoked — every request is refused</span>
+                          <span className="small faint">Revoked. Requests are refused.</span>
                         ) : shared.length === 0 ? (
-                          <span className="small faint">No shared folders yet</span>
+                          <span className="small faint">Nothing shared yet</span>
                         ) : (
                           <>
                             {shared.slice(0, 4).map((rootId) => (
@@ -449,6 +440,36 @@ export function Devices({ host }: Props) {
                   <dd>{host.host_name}</dd>
                   <dt>Address</dt>
                   <dd className="mono">{host.url || 'starting…'}</dd>
+                  {(host.urls?.length ?? 0) > 1 ? (
+                    <>
+                      <dt>Other addresses</dt>
+                      <dd>
+                        <div style={{ display: 'grid', gap: 6 }}>
+                          {host.urls
+                            ?.filter((url) => url !== host.url)
+                            .map((url) => (
+                              <div
+                                key={url}
+                                style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                              >
+                                <span className="mono small">{url.replace('https://', '')}</span>
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => void copy(url)}
+                                >
+                                  {copied === url ? 'Copied' : 'Copy'}
+                                </button>
+                              </div>
+                            ))}
+                        </div>
+                        <p className="small faint" style={{ marginTop: 6 }}>
+                          A private network such as Tailscale or WireGuard adds one of these.
+                          Enter it on the phone to use this PC from another network; it pins
+                          the certificate, so the address does not need to match a name.
+                        </p>
+                      </dd>
+                    </>
+                  ) : null}
                   <dt>Fingerprint</dt>
                   <dd className="mono">{shortFingerprint(host.fingerprint)}</dd>
                   <dt>Protocol</dt>

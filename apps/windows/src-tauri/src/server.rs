@@ -237,6 +237,10 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "host_name": ident.host_name,
         "fingerprint": ident.fingerprint,
         "port": state.port,
+        // Every address this PC answers on, LAN first. The phone stores the
+        // list as its routes, so a network change falls back to the next
+        // address instead of going dark until the user edits it.
+        "urls": identity::reachable_urls(state.port),
     }))
 }
 
@@ -697,7 +701,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
     // Renaming, moving and deleting also name the item by path. They are
     // authorized against the share, and never against a path the phone sends
     // outside it.
-    if matches!(kind, "rename" | "move" | "delete") {
+    if matches!(kind, "rename" | "move" | "delete" | "copy") {
         let root_id = body.root_id.clone().unwrap_or_default();
         let rel_path = body.rel_path.clone().unwrap_or_default();
         if root_id.is_empty() || rel_path.is_empty() {

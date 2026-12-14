@@ -44,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -52,6 +51,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -362,34 +362,23 @@ private fun RailStatus(controller: AppController) {
 }
 
 /**
- * A floating capsule rather than a docked bar. It keeps the thumb target where
- * it was, but the content behind it stays whole: the page is never cropped by a
- * full-width slab, and the shell reads as one layer instead of two.
+ * A docked bar on the page colour, separated by one hairline. The active tab
+ * is a quiet tinted pill; nothing floats, and the content above keeps its
+ * full height.
  */
 @Composable
 private fun TabBar(controller: AppController) {
-    val dark = DocColors.palette().isDark
-    val shape = RoundedCornerShape(DocRadii.xxl)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .background(DocColors.Background)
-            .padding(horizontal = 12.dp)
-            .padding(top = 4.dp, bottom = 8.dp),
-    ) {
+    Column(Modifier.fillMaxWidth().background(DocColors.Background)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(DocColors.Border),
+        )
         Row(
             Modifier
                 .fillMaxWidth()
-                .shadow(
-                    elevation = if (dark) 26.dp else 16.dp,
-                    shape = shape,
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = if (dark) 0.5f else 0.05f),
-                    spotColor = Color.Black.copy(alpha = if (dark) 0.55f else 0.09f),
-                )
-                .clip(shape)
                 .background(DocColors.Elevated)
-                .border(1.dp, DocColors.Border, shape)
                 .padding(horizontal = 5.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -429,6 +418,8 @@ private fun TabItem(
         label = "tab-tint",
     )
     val label = if (badge > 0) "${tab.label}, $badge waiting" else tab.label
+    // The indicator wraps the icon only. A tinted block behind the label too
+    // made the bar read as five buttons rather than one navigation surface.
     Column(
         modifier = modifier
             .semantics {
@@ -436,35 +427,43 @@ private fun TabItem(
                 role = Role.Tab
                 selected = active
             }
-            .clip(RoundedCornerShape(DocRadii.lg))
-            .background(if (active) DocColors.AccentSoft else Color.Transparent)
             .pressable(label = label, onClick = onClick)
-            .padding(vertical = 9.dp),
+            .padding(vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            DocIcon(kind = tab.icon, tint = tint, size = 21.dp)
-            if (badge > 0) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (tab == Tab.CONFLICTS) DocColors.Danger else DocColors.Ink)
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
-                ) {
-                    Text(
-                        if (badge > 9) "9+" else "$badge",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DocColors.OnInk,
-                        textAlign = TextAlign.Center,
-                    )
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(DocRadii.sm))
+                .background(if (active) DocColors.Subtle else Color.Transparent)
+                .padding(horizontal = 12.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                DocIcon(kind = tab.icon, tint = tint, size = 21.dp)
+                if (badge > 0) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (tab == Tab.CONFLICTS) DocColors.Danger else DocColors.Ink)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            if (badge > 9) "9+" else "$badge",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DocColors.OnInk,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             tab.label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            ),
             color = tint,
             maxLines = 1,
         )

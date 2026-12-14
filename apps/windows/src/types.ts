@@ -3,6 +3,8 @@ export interface HostInfo {
   host_name: string;
   port: number;
   url: string;
+  /** Every interface the PC answers on: LAN first, then any private overlay. */
+  urls?: string[];
   fingerprint: string;
   proto_version: string;
   sealed: boolean;

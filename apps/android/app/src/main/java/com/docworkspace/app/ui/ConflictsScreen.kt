@@ -100,6 +100,7 @@ fun ConflictsScreen(controller: AppController) {
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
+            eyebrow = "Needs you",
             title = "Conflicts",
             subtitle = if (conflicts.isEmpty()) {
                 "Nothing needs a decision"

@@ -840,6 +840,102 @@ pub fn move_entry(root_id: &str, rel_path: &str, dest_dir: &str) -> Result<Entry
     })
 }
 
+/// Copy a file or folder to another folder inside the same share. The PC makes
+/// the copy, so the bytes never travel to the phone and back.
+pub fn copy_entry(
+    root_id: &str,
+    rel_path: &str,
+    dest_dir: &str,
+    new_name: &str,
+) -> Result<EntryChange> {
+    if !root_edit_allowed(root_id) {
+        anyhow::bail!("This share is View only or paused. Change its access in Settings first.");
+    }
+    let source_rel = normalized_rel(rel_path);
+    let source = resolve_change_target(root_id, &source_rel)?;
+    let new_name = new_name.trim();
+    if let Some(detail) = crate::ops::validate_new_name(new_name) {
+        anyhow::bail!("{detail}");
+    }
+    let dest_rel = normalized_rel(dest_dir);
+    if paths::validate_rel(&dest_rel).is_err() {
+        anyhow::bail!("The destination must be inside the shared folder.");
+    }
+    let root = root_path(root_id)?;
+    let dest = paths::resolve_dir(&root, &dest_rel)
+        .context("That destination folder no longer exists.")?;
+    if source.is_dir() && (dest == source || dest.starts_with(&source)) {
+        anyhow::bail!("A folder cannot be copied into itself.");
+    }
+    let target = dest.join(new_name);
+    if target.exists() {
+        anyhow::bail!("A copy named {new_name} already exists in that folder.");
+    }
+    if source.is_dir() {
+        copy_dir_recursive(&source, &target)?;
+    } else {
+        std::fs::copy(&source, &target)
+            .context("Windows refused the copy. The file may be open in another app.")?;
+    }
+    util::flush_dir(&dest);
+    let new_rel = if dest_rel.is_empty() {
+        new_name.to_string()
+    } else {
+        format!("{dest_rel}/{new_name}")
+    };
+    index_copied_files(root_id, &target, &new_rel)?;
+    Ok(EntryChange {
+        rel_path: new_rel,
+        name: new_name.to_string(),
+    })
+}
+
+fn copy_dir_recursive(source: &Path, target: &Path) -> Result<()> {
+    std::fs::create_dir(target).context("Windows refused to create the copied folder.")?;
+    for entry in std::fs::read_dir(source).context("The folder cannot be read.")? {
+        let entry = entry.context("The folder cannot be read.")?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to).context("Windows refused to copy a file in that folder.")?;
+        }
+    }
+    util::flush_dir(target);
+    Ok(())
+}
+
+/// Put the copied bytes in the index immediately, so the folder list the phone
+/// reloads already knows their size, hash and revision.
+fn index_copied_files(root_id: &str, target: &Path, new_rel: &str) -> Result<()> {
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    if target.is_file() {
+        files.push((target.to_path_buf(), new_rel.to_string()));
+    } else {
+        for entry in walkdir::WalkDir::new(target).follow_links(false) {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let rel = match paths::rel_from_canonical_root(target, entry.path()) {
+                Ok(rel) => rel,
+                Err(_) => continue,
+            };
+            files.push((entry.path().to_path_buf(), format!("{new_rel}/{rel}")));
+        }
+    }
+    for (path, rel) in files {
+        let size = std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
+        let hash = util::blake3_file(&path).context("The copy cannot be read back.")?;
+        register_new_file(root_id, &rel, size, &hash)?;
+    }
+    Ok(())
+}
+
 /// Delete a file, keeping its current bytes in version history so the existing
 /// restore path can bring it back. Folders are only removed when empty, which
 /// makes a recursive delete impossible from a single click.
@@ -881,7 +977,7 @@ pub fn delete_entry(root_id: &str, rel_path: &str) -> Result<DeleteResult> {
     if let Some(file) = row {
         let conn = db::db().conn();
         let _ = conn.execute(
-            "UPDATE files SET deleted = 1, updated_at = ?1 WHERE id = ?2",
+            "UPDATE files SET deleted = 1, deleted_kind = 'api', updated_at = ?1 WHERE id = ?2",
             params![db::now_ms(), file.id],
         );
     }
@@ -891,6 +987,181 @@ pub fn delete_entry(root_id: &str, rel_path: &str) -> Result<DeleteResult> {
         kind: "file".into(),
         restorable,
     })
+}
+
+/// Proves, from the disk alone, that a rename, move or delete which never
+/// reached a terminal ledger state actually happened — and repairs the index
+/// path if the crash left it stale.
+///
+/// The proof is the absence of the source plus the presence of the exact
+/// target. Nothing is claimed while the source is still where it was: that
+/// means the change never started, and the caller must run it normally.
+pub fn prove_entry_change(
+    root_id: &str,
+    kind: &str,
+    rel_path: &str,
+    dest_dir: &str,
+    new_name: &str,
+) -> Result<Option<serde_json::Value>> {
+    if root_is_file(root_id) || !matches!(kind, "rename" | "move" | "delete" | "copy") {
+        return Ok(None);
+    }
+    let rel = normalized_rel(rel_path);
+    if rel.is_empty() || paths::validate_rel(&rel).is_err() {
+        return Ok(None);
+    }
+    let Ok(root) = root_path(root_id) else {
+        return Ok(None);
+    };
+    let Ok(canonical) = root.canonicalize() else {
+        return Ok(None);
+    };
+    let source = canonical.join(&rel);
+    // A copy leaves its source in place, so its proof is the target instead.
+    // Nothing to prove while the source itself is missing: the copy could not
+    // have run.
+    if kind == "copy" {
+        if !source.exists() {
+            return Ok(None);
+        }
+        let name = new_name.trim();
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let dest_rel = normalized_rel(dest_dir);
+        let Ok(dest) = paths::resolve_dir(&root, &dest_rel) else {
+            return Ok(None);
+        };
+        let target = dest.join(name);
+        if !target.exists() {
+            return Ok(None);
+        }
+        let new_rel = if dest_rel.is_empty() {
+            name.to_string()
+        } else {
+            format!("{dest_rel}/{name}")
+        };
+        // The bytes are there but the ledger never recorded them: index the
+        // copy that the disk already holds, instead of claiming nothing.
+        if file_at_path(root_id, &new_rel).is_none() && index_copied_files(root_id, &target, &new_rel).is_err()
+        {
+            return Ok(None);
+        }
+        return Ok(Some(serde_json::json!({
+            "rel_path": new_rel, "name": name, "kind": "copy",
+        })));
+    }
+    // Still in place: the disk refuses to prove anything, so the caller runs
+    // the change as a first attempt.
+    if source.exists() {
+        return Ok(None);
+    }
+
+    match kind {
+        "rename" | "move" => {
+            let name = if kind == "rename" {
+                new_name.trim().to_string()
+            } else {
+                rel.rsplit('/').next().unwrap_or_default().to_string()
+            };
+            if name.is_empty() {
+                return Ok(None);
+            }
+            let parent_rel = if kind == "rename" {
+                rel.rsplit_once('/')
+                    .map(|(p, _)| p.to_string())
+                    .unwrap_or_default()
+            } else {
+                normalized_rel(dest_dir)
+            };
+            let parent = if parent_rel.is_empty() {
+                canonical.clone()
+            } else {
+                match canonical.join(&parent_rel).canonicalize() {
+                    Ok(parent) => parent,
+                    Err(_) => return Ok(None),
+                }
+            };
+            if !parent.starts_with(&canonical) || parent == source {
+                return Ok(None);
+            }
+            let target = parent.join(&name);
+            if !target.exists() {
+                return Ok(None);
+            }
+            let new_rel = if parent_rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{parent_rel}/{name}")
+            };
+            // A scan may already have moved the rows. Remapping twice would
+            // collide with the row that is already at the target, so only do
+            // it when the old path is still what the index holds.
+            if index_has_live_path(root_id, &rel) {
+                if remap_index_paths(
+                    root_id,
+                    &rel,
+                    &new_rel,
+                    if kind == "rename" { Some(&name) } else { None },
+                )
+                .is_err()
+                {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(serde_json::json!({
+                "rel_path": new_rel, "name": name, "kind": kind,
+            })))
+        }
+        _ => {
+            // A deleted file keeps its row (marked deleted) so version history
+            // and restore can still find it. The bytes were not kept by any
+            // step that survived the crash, so `restorable` stays false.
+            let row = file_at_path(root_id, &rel);
+            let name = row
+                .as_ref()
+                .map(|f| f.name.clone())
+                .or_else(|| rel.rsplit('/').next().map(|s| s.to_string()))
+                .unwrap_or_default();
+            let entry_kind = if row.is_some() { "file" } else { "folder" };
+            if let Some(file) = row {
+                let conn = db::db().conn();
+                let _ = conn.execute(
+                    "UPDATE files SET deleted = 1, deleted_kind = 'api', updated_at = ?1 WHERE id = ?2",
+                    params![db::now_ms(), file.id],
+                );
+            }
+            Ok(Some(serde_json::json!({
+                "rel_path": rel,
+                "name": name,
+                "entry_kind": entry_kind,
+                "restorable": false,
+                "kind": "delete",
+            })))
+        }
+    }
+}
+
+/// True when the index still maps any live row to this path or below it.
+fn index_has_live_path(root_id: &str, rel: &str) -> bool {
+    let prefix = format!("{rel}/");
+    let conn = db::db().conn();
+    let mut stmt = match conn.prepare(
+        "SELECT rel_path FROM files WHERE root_id = ?1 AND deleted = 0",
+    ) {
+        Ok(stmt) => stmt,
+        Err(_) => return false,
+    };
+    let rows = match stmt.query_map([root_id], |row| row.get::<_, String>(0)) {
+        Ok(rows) => rows,
+        Err(_) => return false,
+    };
+    for path in rows.filter_map(|r| r.ok()) {
+        if path == rel || path.starts_with(&prefix) {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn is_editable_public(rel_path: &str, size: i64) -> bool {
@@ -1202,7 +1473,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 let content_changed = current_hash != hash;
                 if content_changed {
                     tx.execute(
-                        "UPDATE files SET name = ?1, size = ?2, rev = ?3, content_hash = ?4, mtime = ?5, deleted = 0, updated_at = ?6 WHERE id = ?7",
+                        "UPDATE files SET name = ?1, size = ?2, rev = ?3, content_hash = ?4, mtime = ?5, deleted = 0, deleted_kind = '', updated_at = ?6 WHERE id = ?7",
                         params![name, size, rev + 1, hash, mtime, db::now_ms(), id],
                     )?;
                     record_safety_snapshot(&tx, &id, rev + 1, &hash, size, path);
@@ -1210,7 +1481,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 } else {
                     // Same content: keep the revision, refresh metadata only.
                     tx.execute(
-                        "UPDATE files SET name = ?1, size = ?2, mtime = ?3, deleted = 0 WHERE id = ?4",
+                        "UPDATE files SET name = ?1, size = ?2, mtime = ?3, deleted = 0, deleted_kind = '' WHERE id = ?4",
                         params![name, size, mtime, id],
                     )?;
                     // Covers a database upgraded from a build that never kept
@@ -1240,7 +1511,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
     for (id, _rel) in known {
         if !present.contains(id.as_str()) {
             tx.execute(
-                "UPDATE files SET deleted = 1, updated_at = ?1 WHERE id = ?2",
+                "UPDATE files SET deleted = 1, deleted_kind = 'vanished', updated_at = ?1 WHERE id = ?2",
                 params![db::now_ms(), id],
             )?;
             removed += 1;
@@ -1569,11 +1840,13 @@ pub fn list_dir(root_id: &str, dir: &str) -> Result<Vec<Entry>> {
         }
     }
 
-    // Files that vanished from disk stay visible (with `missing: true`) as long
-    // as the workspace still knows about them, so a deletion is explained
-    // instead of silently shrinking the folder, and history stays reachable.
-    let gone: Vec<(String, String, String, i64, i64, String)> = match conn.prepare(
-        "SELECT id, rel_path, name, size, rev, content_hash FROM files
+    // Files that vanished from disk outside DocWorkspace stay visible (with
+    // `missing: true`), so an external deletion is explained instead of
+    // silently shrinking the folder, and history stays reachable. Files
+    // deleted deliberately through the app (deleted_kind = 'api') are
+    // skipped below: they are gone, and the row remains only for history.
+    let gone: Vec<(String, String, String, i64, i64, String, String)> = match conn.prepare(
+        "SELECT id, rel_path, name, size, rev, content_hash, deleted_kind FROM files
          WHERE root_id = ?1 AND deleted = 1",
     ) {
         Ok(mut stmt) => stmt
@@ -1585,13 +1858,21 @@ pub fn list_dir(root_id: &str, dir: &str) -> Result<Vec<Entry>> {
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get::<_, String>(6).unwrap_or_default(),
                 ))
             })
             .map(|r| r.filter_map(|x| x.ok()).collect())
             .unwrap_or_default(),
         Err(_) => Vec::new(),
     };
-    for (file_id, rel_path, name, size, rev, content_hash) in gone {
+    for (file_id, rel_path, name, size, rev, content_hash, deleted_kind) in gone {
+        // A file deleted deliberately through DocWorkspace is done: its row
+        // stays for version history and restore, but it never appears in a
+        // folder listing again. Only a file that vanished outside the app
+        // is shown as missing, so the disappearance is explained.
+        if deleted_kind == "api" {
+            continue;
+        }
         let normalized = normalize(&rel_path);
         let parent = normalized
             .rsplit_once('/')
@@ -1755,7 +2036,7 @@ pub fn register_new_file(root_id: &str, rel_path: &str, size: i64, hash: &str) -
     conn.execute(
         "INSERT INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, 0, ?8)
-         ON CONFLICT(root_id, rel_path) DO UPDATE SET size = excluded.size, content_hash = excluded.content_hash, deleted = 0, updated_at = excluded.updated_at",
+         ON CONFLICT(root_id, rel_path) DO UPDATE SET size = excluded.size, content_hash = excluded.content_hash, deleted = 0, deleted_kind = '', updated_at = excluded.updated_at",
         params![id, root_id, rel_path, name, size, hash, db::now_ms(), db::now_ms()],
     )?;
     let actual: String = conn.query_row(

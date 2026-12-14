@@ -190,9 +190,7 @@ class AppController(
         scope.launch {
             val reachable = withContext(Dispatchers.IO) {
                 try {
-                    repo.api()?.health() != null
-                } catch (_: IOException) {
-                    false
+                    repo.health() != null
                 } catch (_: Exception) {
                     false
                 }

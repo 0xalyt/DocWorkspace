@@ -423,7 +423,7 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
     let size = op.content.len() as i64;
     let persisted = (|| -> rusqlite::Result<()> {
         conn.execute(
-            "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, updated_at = ?5 WHERE id = ?6",
+            "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, deleted_kind = '', updated_at = ?5 WHERE id = ?6",
             params![size, new_rev, op.content_hash, db::now_ms(), db::now_ms(), file.id],
         )?;
         // No copy means the policy declined (too large, empty, or already
@@ -912,7 +912,7 @@ pub fn restore_content(
     let new_rev = file.rev + 1;
     let size = content.len() as i64;
     conn.execute(
-        "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, updated_at = ?5 WHERE id = ?6",
+        "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, deleted_kind = '', updated_at = ?5 WHERE id = ?6",
         params![size, new_rev, content_hash, db::now_ms(), db::now_ms(), file.id],
     )?;
     if let Some(path) = backup_path {
@@ -1589,7 +1589,48 @@ pub fn query_for_device(op_id: &str, device_id: &str) -> Result<serde_json::Valu
     query(op_id)
 }
 
+/// The same disk proof as above, for a rename, move or delete. It runs before a
+/// connection is held, because the index helpers take the same lock.
+fn recover_entry_intent(op_id: &str) -> Result<()> {
+    let row: Option<(String, String, String, String, String)> = {
+        let conn = db::db().conn();
+        conn.query_row(
+            "SELECT kind, root_id, base_hash, dir_path, name FROM ops
+             WHERE op_id = ?1 AND state IN ('INTENT_RECEIVED', 'PREPARING', 'APPLYING')
+             AND kind IN ('rename', 'move', 'delete')",
+            [op_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                ))
+            },
+        )
+        .optional()?
+    };
+    let Some((kind, root_id, source_path, dest_dir, name)) = row else {
+        return Ok(());
+    };
+    // Rows written before the source path was recorded cannot be proven from
+    // disk; they keep the old uncertain answer.
+    if source_path.is_empty() {
+        return Ok(());
+    }
+    if let Some(body) = index::prove_entry_change(&root_id, &kind, &source_path, &dest_dir, &name)? {
+        let conn = db::db().conn();
+        conn.execute(
+            "UPDATE ops SET state = 'COMMITTED', detail = ?1, updated_at = ?2 WHERE op_id = ?3",
+            params![body.to_string(), db::now_ms(), op_id],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn query(op_id: &str) -> Result<serde_json::Value> {
+    recover_entry_intent(op_id)?;
     let conn = db::db().conn();
     // A crash can leave a real commit unrecorded; answer APPLIED, never
     // IN_PROGRESS, when the bytes prove it.
@@ -1632,21 +1673,40 @@ pub fn query(op_id: &str) -> Result<serde_json::Value> {
                 .ok()
             });
             let body = match state.as_str() {
-                "COMMITTED" => outcome(
-                    "APPLIED",
-                    op_id,
-                    if file_id.is_empty() {
-                        None
-                    } else {
-                        Some(&file_id)
-                    },
-                    serde_json::json!({
+                "COMMITTED" => {
+                    let mut extra = serde_json::json!({
                         "new_rev": new_rev,
                         "content_hash": new_hash,
                         "name": name,
                         "kind": kind,
-                    }),
-                ),
+                    });
+                    // A rename, move or delete stores its reply body in
+                    // `detail`. A client that lost the acknowledgement needs
+                    // the new path from here, not only from a second push.
+                    if !created && file_id.is_empty() {
+                        if let Ok(stored) = serde_json::from_str::<serde_json::Value>(
+                            detail.as_deref().unwrap_or(""),
+                        ) {
+                            if let (Some(dst), Some(src)) =
+                                (extra.as_object_mut(), stored.as_object())
+                            {
+                                for (key, value) in src {
+                                    dst.insert(key.clone(), value.clone());
+                                }
+                            }
+                        }
+                    }
+                    outcome(
+                        "APPLIED",
+                        op_id,
+                        if file_id.is_empty() {
+                            None
+                        } else {
+                            Some(&file_id)
+                        },
+                        extra,
+                    )
+                }
                 "CONFLICT" => outcome(
                     "CONFLICT",
                     op_id,
@@ -1750,7 +1810,7 @@ fn normalize_rel_path(path: &str) -> String {
 }
 
 pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
-    if !matches!(op.kind.as_str(), "rename" | "move" | "delete") {
+    if !matches!(op.kind.as_str(), "rename" | "move" | "delete" | "copy") {
         return Ok(entry_rejected(
             &op.op_id,
             "UNSUPPORTED_OP",
@@ -1774,12 +1834,24 @@ pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
             "a new name is required",
         ));
     }
-    if op.kind == "move" && paths::validate_rel(&dest_dir).is_err() {
+    if matches!(op.kind.as_str(), "move" | "copy") && paths::validate_rel(&dest_dir).is_err() {
         return Ok(entry_rejected(
             &op.op_id,
             "PATH_NOT_ALLOWED",
             "the destination must be inside the approved share",
         ));
+    }
+    if op.kind == "copy" {
+        if new_name.trim().is_empty() {
+            return Ok(entry_rejected(
+                &op.op_id,
+                "INVALID_NAME",
+                "a name for the copy is required",
+            ));
+        }
+        if let Some(detail) = validate_new_name(new_name.trim()) {
+            return Ok(entry_rejected(&op.op_id, "INVALID_NAME", &detail));
+        }
     }
     let intent_hash = util::blake3_hex(rel_path.as_bytes());
 
@@ -1809,6 +1881,15 @@ pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
         drop(conn);
         row
     };
+
+    // A retry whose intent row never reached a terminal state must ask the disk
+    // before it acts again. A crash between the change and the ledger write
+    // leaves the item already renamed, moved or deleted; running the change a
+    // second time used to answer "no longer on disk" for work that was done.
+    let pending_recovery = existing
+        .as_ref()
+        .map(|row| matches!(row.1.as_str(), "INTENT_RECEIVED" | "PREPARING" | "APPLYING"))
+        .unwrap_or(false);
 
     {
         let conn = db::db().conn();
@@ -1854,11 +1935,15 @@ pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
         conn.execute(
             "INSERT INTO ops (op_id, device_id, file_id, base_rev, state, intent_hash, base_hash,
                               kind, root_id, dir_path, name, created_at, updated_at)
-             VALUES (?1, ?2, '', 0, 'INTENT_RECEIVED', ?3, '', ?4, ?5, ?6, ?7, ?8, ?8)",
+             VALUES (?1, ?2, '', 0, 'INTENT_RECEIVED', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
             params![
                 op.op_id,
                 op.device_id,
                 intent_hash,
+                // `base_hash` carries the source path for an entry op. Nothing
+                // else reads it for these kinds, and without it a recovery
+                // could not know which item the intent was about.
+                rel_path,
                 op.kind,
                 op.root_id,
                 dest_dir,
@@ -1867,6 +1952,19 @@ pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
             ],
         )?;
     }
+    }
+
+    if pending_recovery {
+        if let Some(body) =
+            index::prove_entry_change(&op.root_id, &op.kind, &rel_path, &dest_dir, &new_name)?
+        {
+            let conn = db::db().conn();
+            conn.execute(
+                "UPDATE ops SET state = 'COMMITTED', detail = ?1, updated_at = ?2 WHERE op_id = ?3",
+                params![body.to_string(), db::now_ms(), op.op_id],
+            )?;
+            return Ok(entry_applied(&op.op_id, body));
+        }
     }
 
     if index::root_path(&op.root_id).is_err() {
@@ -1904,6 +2002,11 @@ pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
         "move" => index::move_entry(&op.root_id, &rel_path, &dest_dir).map(|change| {
             serde_json::json!({
                 "rel_path": change.rel_path, "name": change.name, "kind": "move",
+            })
+        }),
+        "copy" => index::copy_entry(&op.root_id, &rel_path, &dest_dir, &new_name).map(|change| {
+            serde_json::json!({
+                "rel_path": change.rel_path, "name": change.name, "kind": "copy",
             })
         }),
         _ => index::delete_entry(&op.root_id, &rel_path).map(|result| {

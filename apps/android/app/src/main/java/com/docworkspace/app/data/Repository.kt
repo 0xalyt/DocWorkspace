@@ -11,8 +11,10 @@ import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostApi
+import com.docworkspace.app.net.HealthDto
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.OpPushRequest
+import com.docworkspace.app.net.OpResult
 import com.docworkspace.app.net.PROTO_VERSION
 import com.docworkspace.app.net.RootDto
 import com.docworkspace.app.sync.MirrorEngine
@@ -48,19 +50,120 @@ class Repository(
 
     val engine = SyncEngine(db, files) { api() }
 
+    /** The address that last answered, for status text and Settings. */
+    @Volatile
+    private var workingRoute: String? = null
+
+    /**
+     * Builds a client for one route to the paired PC. Identity is the pinned
+     * certificate, never the address, so every route reaches the same PC.
+     */
+    private fun clientFor(host: HostEntity, route: String, token: String): HostApi =
+        HostApi(route, host.fingerprint, token)
+
+    /**
+     * Tries each saved route in order until the PC answers, then remembers
+     * the working one for the next call. A wrong certificate or a revoked
+     * device stops the tries: the PC was reached, and the real cause must be
+     * reported, not hidden behind a tour of addresses.
+     */
+    private suspend fun <T> withRoute(block: (HostApi) -> T): T = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: throw IllegalStateException("Pair with a PC first.")
+        val token = secrets.token(host.id) ?: throw IllegalStateException("Pair with a PC first.")
+        val routes = HostAddress.routes(host.baseUrl, host.routes)
+        val first = run {
+            val lead = workingRoute
+            if (lead != null && lead in routes) listOf(lead) + routes.filter { it != lead } else routes
+        }
+        val (route, value) = HostAddress.firstRoute(first) { clientFor(host, it, token).let(block) }
+        if (route != workingRoute) {
+            workingRoute = route
+            // Promote the answering route and merge in any routes the PC now
+            // reports, so a new overlay address is learned without re-pairing.
+            val known = HostAddress.routes(host.baseUrl, host.routes)
+            db.hostDao().insert(
+                host.copy(baseUrl = route, routes = known.joinToString("|")),
+            )
+        }
+        value
+    }
+
     /**
      * Bulk downloads for a whole share. The quota is read at call time, so
      * raising the limit in Settings takes effect on the very next file.
      */
     val mirror = MirrorEngine(db, files, { api() }, { secrets.storageQuotaBytes })
 
+    private fun orderedRoutes(host: HostEntity): List<String> {
+        val all = HostAddress.routes(host.baseUrl, host.routes)
+        val lead = workingRoute
+        return if (lead != null && lead in all) listOf(lead) + all.filter { it != lead } else all
+    }
+
+    /**
+     * Internal client for the engines' bulk passes: one client for the route
+     * that last answered. A single sync pass keeps one client so a classified
+     * NOT_SENT stays a real not-sent; per-request fallback lives here in the
+     * Repository calls below.
+     */
     suspend fun api(): HostApi? {
         val host = db.hostDao().first() ?: return null
         val token = secrets.token(host.id) ?: return null
-        return HostApi(host.baseUrl, host.fingerprint, token)
+        return HostApi(workingRoute ?: host.baseUrl, host.fingerprint, token)
+    }
+
+    /**
+     * The address list for one request. [block] runs against the first route
+     * that answers; a route that does not answer falls through to the next.
+     */
+    suspend fun <T> call(block: (HostApi) -> T): T = withRoute(block)
+
+    /** Route-aware one-shot call that maps every failure through [guarded] rules. */
+    private suspend fun <T> routed(label: String, block: (HostApi) -> T): Result<T> =
+        withContext(Dispatchers.IO) { guarded(label) { withRoute(block) } }
+
+    /**
+     * Merges a fresh address list from the PC into the saved routes. The
+     * answering route leads; hosts that report no list change nothing.
+     */
+    suspend fun learnRoutes(urls: List<String>) = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: return@withContext
+        val primary = workingRoute ?: host.baseUrl
+        val merged = HostAddress.encodeRoutes(primary, urls)
+        if (merged != host.routes && merged.isNotBlank()) {
+            db.hostDao().insert(host.copy(baseUrl = primary, routes = merged))
+        }
     }
 
     suspend fun host(): HostEntity? = db.hostDao().first()
+
+    /**
+     * Probes every saved route until the PC answers, and learns the address
+     * list it reports. Returns the working health, or null when no route
+     * answered. A wrong certificate stops the probe at once.
+     */
+    suspend fun health(): HealthDto? = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: return@withContext null
+        val token = secrets.token(host.id)
+        val routes = HostAddress.routes(host.baseUrl, host.routes)
+        val first = run {
+            val lead = workingRoute
+            if (lead != null && lead in routes) listOf(lead) + routes.filter { it != lead } else routes
+        }
+        val (route, health) = try {
+            HostAddress.firstRoute(first) { r -> clientFor(host, r, token.orEmpty()).health() }
+        } catch (error: Throwable) {
+            if (HostAddress.isRouteMiss(error)) null else throw error
+        } ?: return@withContext null
+        workingRoute = route
+        if (route != host.baseUrl || health.urls.isNotEmpty()) {
+            val merged = HostAddress.encodeRoutes(route, health.urls)
+            if (merged.isNotBlank() && merged != host.routes) {
+                db.hostDao().insert(host.copy(baseUrl = route, routes = merged))
+            }
+        }
+        health
+    }
 
     /**
      * Points the paired PC at a different address without re-pairing.
@@ -79,7 +182,11 @@ class Repository(
                     "Use https://address:port, for example https://garv-pc.tailnet.ts.net:47821",
                 ),
             )
-        db.hostDao().insert(host.copy(baseUrl = normalized))
+        // The new address leads the route list; the old ones stay behind it,
+        // so a typo does not strand the pairing at the old network.
+        val routes = HostAddress.encodeRoutes(normalized, HostAddress.routes(host.baseUrl, host.routes))
+        db.hostDao().insert(host.copy(baseUrl = normalized, routes = routes))
+        workingRoute = normalized
         Result.success(normalized)
     }
 
@@ -128,6 +235,7 @@ class Repository(
                     id = hostId,
                     name = response.hostName ?: health.hostName,
                     baseUrl = url,
+                    routes = HostAddress.encodeRoutes(url, health.urls),
                     fingerprint = normalizedFingerprint,
                     pairedAt = System.currentTimeMillis(),
                 )
@@ -174,13 +282,11 @@ class Repository(
         files.clearAll()
     }
 
-    suspend fun roots(): Result<List<RootDto>> = withContext(Dispatchers.IO) {
-        guarded("GET /v1/roots") { requireApi().roots() }
-    }
+    suspend fun roots(): Result<List<RootDto>> = routed("GET /v1/roots") { client -> client.roots() }
 
     suspend fun tree(rootId: String, dir: String): Result<List<EntryDto>> = withContext(Dispatchers.IO) {
         guarded("GET /v1/tree") {
-            val response = requireApi().tree(rootId, dir)
+            val response = withRoute { client -> client.tree(rootId, dir) }
             if (response.error != null) throw HostFailure(
                 kind = FailureKind.ACCESS,
                 title = "The PC could not open this folder",
@@ -310,14 +416,15 @@ class Repository(
                 freeDiskBytes = files.freeBytes(),
             )
             if (!check.allowed) return@withContext PrepareResult(false, check.reason, false)
-            val client = requireApi()
             val target = if (pin) files.offlineFile(fileId, name) else files.cacheFile(fileId, name)
             // Download into a sibling temp file: the verified copy in place is
             // untouched until the transfer passes every check.
             val staging = files.tempFor(target)
             temp = staging
-            val download = client.downloadTo(fileId, staging) { written, total ->
-                if (total > 0) onProgress?.invoke((written.toFloat() / total).coerceIn(0f, 1f))
+            val download = withRoute { client ->
+                client.downloadTo(fileId, staging) { written, total ->
+                    if (total > 0) onProgress?.invoke((written.toFloat() / total).coerceIn(0f, 1f))
+                }
             }
             if (download.size == 0L && size > 0) {
                 return@withContext PrepareResult(false, "The PC sent an empty file — nothing was replaced", false)
@@ -435,6 +542,20 @@ class Repository(
         val latest = lastDraftVersion[fileId] ?: Long.MIN_VALUE
         if (version < latest) return false
         lastDraftVersion[fileId] = version
+        // Text that already equals the copy the PC confirmed is not pending
+        // work. Writing it left a draft behind after a successful send, so
+        // Offline showed an unsent edit that did not exist.
+        val confirmed = db.cacheDao().find(fileId)
+        if (confirmed != null && confirmed.acknowledged && confirmed.localPath.isNotBlank()) {
+            val stored = runCatching { File(confirmed.localPath).readBytes() }.getOrNull()
+            if (stored != null && stored.contentEquals(content.toByteArray(Charsets.UTF_8))) {
+                if (db.draftDao().find(fileId) != null) {
+                    db.draftDao().delete(fileId)
+                    files.delete(files.journalFile(fileId))
+                }
+                return false
+            }
+        }
         files.writeSynced(files.journalFile(fileId), content)
         db.draftDao().upsert(
             DraftEntity(
@@ -598,16 +719,16 @@ class Repository(
      * the PC revision moved on. Returns true when the local copy changed.
      */
     suspend fun refreshDocument(fileId: String): Boolean = withContext(Dispatchers.IO) {
-        val client = api() ?: return@withContext false
+        if (db.hostDao().first() == null) return@withContext false
         try {
-            if (engine.refreshDocument(client, fileId)) {
+            val client = withRoute { it }
+            val changed = engine.refreshDocument(client, fileId)
+            if (changed) {
                 db.cacheDao().find(fileId)?.let {
                     db.cacheDao().touch(fileId, System.currentTimeMillis())
                 }
-                true
-            } else {
-                false
             }
+            changed
         } catch (_: Exception) {
             false
         }
@@ -682,6 +803,17 @@ class Repository(
     suspend fun deleteEntry(rootId: String, relPath: String): Result<String> =
         changeEntry("delete", rootId, relPath, newName = "", destDir = "")
 
+    /**
+     * Copy stays on the PC: the bytes are duplicated there, so a 200 MB video
+     * never crosses the phone's network to come straight back.
+     */
+    suspend fun copyEntry(
+        rootId: String,
+        relPath: String,
+        newName: String,
+        destDir: String,
+    ): Result<String> = changeEntry("copy", rootId, relPath, newName = newName, destDir = destDir)
+
     private suspend fun changeEntry(
         kind: String,
         rootId: String,
@@ -689,38 +821,101 @@ class Repository(
         newName: String,
         destDir: String,
     ): Result<String> = withContext(Dispatchers.IO) {
-        val client = api()
-            ?: return@withContext Result.failure(
+        if (db.hostDao().first() == null) {
+            return@withContext Result.failure(
                 IllegalStateException("Connect to your PC to change files."),
             )
+        }
+        // One id for this intent. If the reply is lost, the same id makes the
+        // next question idempotent: the PC proves from the disk whether the
+        // change happened, instead of the phone guessing or acting twice.
+        val opId = UUID.randomUUID().toString()
+        val request = OpPushRequest(
+            opId = opId,
+            fileId = "",
+            baseRev = 0,
+            kind = kind,
+            contentB64 = "",
+            rootId = rootId,
+            relPath = relPath,
+            name = newName.takeIf { kind == "rename" || kind == "copy" },
+            destDir = destDir.takeIf { kind == "move" || kind == "copy" },
+        )
         try {
-            val result = client.pushOp(
-                OpPushRequest(
-                    opId = UUID.randomUUID().toString(),
-                    fileId = "",
-                    baseRev = 0,
-                    kind = kind,
-                    contentB64 = "",
-                    rootId = rootId,
-                    relPath = relPath,
-                    name = newName.takeIf { kind == "rename" },
-                    destDir = destDir.takeIf { kind == "move" },
-                ),
-            )
-            if (result.status == "APPLIED") {
-                Result.success(result.relPath ?: relPath)
-            } else {
-                Result.failure(
-                    IllegalStateException(
-                        result.detail?.takeIf { it.isNotBlank() }
-                            ?: "The PC refused this change.",
-                    ),
-                )
-            }
+            applyEntryResult(withRoute { client -> client.pushOp(request) }, relPath)
+                .onSuccess { newPath -> reconcileCacheAfterEntryChange(kind, rootId, relPath, newPath) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Result.failure(error)
+            val settled = try {
+                withRoute { client -> client.queryOp(opId) }
+            } catch (alsoLost: Exception) {
+                null
+            }
+            when {
+                settled == null -> Result.failure(error)
+                settled.status == "APPLIED" -> {
+                    val newPath = settled.relPath ?: relPath
+                    reconcileCacheAfterEntryChange(kind, rootId, relPath, newPath)
+                    Result.success(newPath)
+                }
+                settled.status == "IN_PROGRESS" || settled.status == "UNKNOWN_RECOVERY" ->
+                    Result.failure(
+                        IllegalStateException(
+                            "The PC received this change but has not confirmed it yet. " +
+                                "Refresh in a moment to see the result.",
+                        ),
+                    )
+                else -> applyEntryResult(settled, relPath)
+                    .onSuccess { newPath -> reconcileCacheAfterEntryChange(kind, rootId, relPath, newPath) }
+            }
+        }
+    }
+
+    private fun applyEntryResult(result: OpResult, relPath: String): Result<String> =
+        if (result.status == "APPLIED") {
+            Result.success(result.relPath ?: relPath)
+        } else {
+            Result.failure(
+                IllegalStateException(
+                    result.detail?.takeIf { it.isNotBlank() }
+                        ?: "The PC refused this change.",
+                ),
+            )
+        }
+
+    /**
+     * Mirror a confirmed entry change into the local cache, so Home, recents
+     * and offline lists never keep offering the old name or a deleted file.
+     * The entry itself is a child of [relPath]; folder changes repoint every
+     * cached path below them too. Copy changes nothing cached: the source
+     * keeps its cached copy and the copy appears on the next folder refresh.
+     * Runs inside changeEntry's IO context; failures here never undo the PC
+     * change, they only leave the cache for the next sync to heal.
+     */
+    private suspend fun reconcileCacheAfterEntryChange(
+        kind: String,
+        rootId: String,
+        relPath: String,
+        newRelPath: String,
+    ) {
+        try {
+            val dao = db.cacheDao()
+            val name = newRelPath.substringAfterLast('/')
+            when (kind) {
+                "rename", "move" -> {
+                    dao.updatePath(rootId, relPath, newRelPath, name)
+                    dao.updatePathsBelow(rootId, "$relPath/", relPath, newRelPath)
+                }
+                "delete" -> {
+                    dao.markHostDeleted(rootId, relPath)
+                    dao.markHostDeletedBelow(rootId, "$relPath/")
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The PC change stands; the next sync reconciles the cache.
         }
     }
 
@@ -752,7 +947,14 @@ class Repository(
 
     suspend fun pendingOps(): List<OutboxEntity> = db.outboxDao().all()
 
-    suspend fun counts(): Pair<Int, Int> = db.outboxDao().pendingCount() to db.conflictDao().openCount()
+    suspend fun counts(): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        // A draft with no outbox row is still an edit the PC has never seen.
+        // Counting only outbox rows made Home say "Everything is in step"
+        // while two documents said "Saved on this phone".
+        val held = db.outboxDao().all().map { it.fileId }.toSet()
+        val unqueuedDrafts = db.draftDao().all().count { it.fileId !in held }
+        (db.outboxDao().pendingCount() + unqueuedDrafts) to db.conflictDao().openCount()
+    }
 
     suspend fun drafts(): List<DraftEntity> = db.draftDao().all()
 
@@ -803,9 +1005,6 @@ class Repository(
     }
 
     suspend fun deleteLocalCopy(file: File) = withContext(Dispatchers.IO) { files.delete(file) }
-
-    private suspend fun requireApi(): HostApi =
-        api() ?: throw IllegalStateException("Pair with a PC first")
 
     private fun deviceName(): String = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android device"
 

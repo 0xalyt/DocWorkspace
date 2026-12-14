@@ -7,7 +7,14 @@ import androidx.room.PrimaryKey
 data class HostEntity(
     @PrimaryKey val id: String,
     val name: String,
+    /** The address that last answered. Routes below it are fallbacks. */
     val baseUrl: String,
+    /**
+     * Every address the PC reported at pairing and on each sync, '|'-joined,
+     * LAN first. [baseUrl] is the address that last answered. Older hosts
+     * report none, in which case this holds just [baseUrl].
+     */
+    val routes: String = "",
     /** Lowercase hex SHA-256 of the host certificate, pinned at pairing time. */
     val fingerprint: String,
     val pairedAt: Long,

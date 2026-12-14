@@ -138,32 +138,50 @@ fun StatusDot(color: Color, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * Every screen opens the same way: an optional small caps line that says which
+ * part of the product you are in, then the page name in the serif face, then one
+ * quiet line of fact under it. The title is the only serif on the screen, so it
+ * sets the hierarchy without a single divider or box.
+ */
 @Composable
 fun ScreenHeader(
     title: String,
     subtitle: String? = null,
+    eyebrow: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
-                start = DocSpacing.xxl,
+                start = DocSpacing.xl,
                 end = DocSpacing.md,
-                top = DocSpacing.xl,
-                bottom = DocSpacing.md,
+                top = DocSpacing.lg,
+                bottom = DocSpacing.lg,
             ),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Bottom,
     ) {
         Column(Modifier.weight(1f)) {
+            if (eyebrow != null) {
+                Text(
+                    text = eyebrow.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(3.dp))
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.displaySmall,
                 color = DocColors.Foreground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() },
             )
             if (subtitle != null) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -214,11 +232,10 @@ fun SectionLabel(
 }
 
 /**
- * The one card in the app. Grouping comes from the gap between cards and a
- * single hairline; shadow is reserved for genuinely floating layers, so a screen
- * of cards still reads as one calm surface. [glow] adds an off-screen radial
- * tint — enough colour to mark the card as the hero, never enough to be "a
- * gradient card".
+ * The one raised sheet in the app. It sits flat on the page — a hairline
+ * separates groups, space makes the hierarchy, and shadow belongs only to
+ * layers that float (menus, sheets). [glow] is accepted for call sites that
+ * still pass it and is now ignored: colour never decorates a card.
  */
 @Composable
 fun CardSurface(
@@ -230,89 +247,26 @@ fun CardSurface(
     glow: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(DocRadii.xl)
-    val dark = DocColors.palette().isDark
+    val shape = RoundedCornerShape(DocRadii.lg)
     Box(
         modifier
             .fillMaxWidth()
-            .then(
-                if (elevated) {
-                    Modifier.shadow(
-                        elevation = if (dark) DocElevation.float else DocElevation.card,
-                        shape = shape,
-                        clip = false,
-                        ambientColor = Color.Black.copy(alpha = if (dark) 0.42f else 0.05f),
-                        spotColor = Color.Black.copy(alpha = if (dark) 0.48f else 0.08f),
-                    )
-                } else {
-                    Modifier
-                },
-            )
             .clip(shape)
             .background(tint ?: DocColors.Elevated)
-            .then(
-                if (glow == null) {
-                    Modifier
-                } else {
-                    Modifier.drawBehind {
-                        val centre = Offset(size.width * 0.98f, size.height * -0.16f)
-                        val radius = size.width * 0.86f
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    glow.copy(alpha = if (dark) 0.30f else 0.16f),
-                                    Color.Transparent,
-                                ),
-                                center = centre,
-                                radius = radius,
-                            ),
-                            radius = radius,
-                            center = centre,
-                        )
-                    }
-                },
-            )
-            .border(1.dp, if (dark) DocColors.Border.copy(alpha = 0.92f) else DocColors.Border, shape)
+            .border(1.dp, DocColors.Border, shape)
             .then(if (onClick != null) Modifier.pressable(onClick = onClick) else Modifier)
             .padding(padding.dp),
     ) { content() }
 }
 
 /**
- * The ambient wash behind a screen's scrolling content: two off-canvas radial
- * tints, both far below text contrast. It replaces flat grey with depth and
- * costs no layout, no image and no extra node.
+ * Flat paper behind scrolling content. The redesign removes the ambient
+ * gradients: the page colour itself is the depth, and cards separate by
+ * hairline. Kept as a no-op so screens that still compose it keep working.
  */
 @Composable
 fun AmbientBackdrop(modifier: Modifier = Modifier) {
-    val palette = DocColors.palette()
-    val dark = palette.isDark
-    Box(
-        modifier
-            .fillMaxSize()
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            palette.accent.copy(alpha = if (dark) 0.20f else 0.10f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.88f, size.height * 0.02f),
-                        radius = size.width * 0.95f,
-                    ),
-                )
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            palette.amber.copy(alpha = if (dark) 0.10f else 0.07f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.04f, size.height * 0.34f),
-                        radius = size.width * 0.82f,
-                    ),
-                )
-            },
-    )
+    Box(modifier.fillMaxSize().background(DocColors.Background))
 }
 
 /** One number in a glance strip. */
@@ -325,24 +279,35 @@ data class GlanceItem(
 )
 
 /**
- * A row of three tappable figures between the hero card and the list. It answers
- * "what is the state of my workspace?" in one glance instead of making the user
- * open three screens to count things.
+ * Three figures inside one panel, divided by hairlines. One panel reads as an
+ * instrument; three separate boxes read as three equal demands for attention.
+ * The number is set in the serif face at heading size, so the figure is the
+ * thing you see and the label is the caption under it.
  */
 @Composable
 fun GlanceStrip(items: List<GlanceItem>, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(DocRadii.lg)
     Row(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(DocSpacing.md),
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DocColors.Elevated)
+            .border(1.dp, DocColors.Border, shape)
+            .padding(vertical = DocSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        items.forEach { item ->
+        items.forEachIndexed { index, item ->
+            if (index > 0) {
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(34.dp)
+                        .background(DocColors.Border),
+                )
+            }
             Column(
                 Modifier
                     .weight(1f)
-                    .clip(shape)
-                    .background(DocColors.Elevated)
-                    .border(1.dp, DocColors.Border, shape)
                     .then(
                         if (item.onClick != null) {
                             Modifier.pressable(label = item.label, onClick = item.onClick)
@@ -350,31 +315,31 @@ fun GlanceStrip(items: List<GlanceItem>, modifier: Modifier = Modifier) {
                             Modifier
                         },
                     )
-                    .padding(horizontal = DocSpacing.lg, vertical = DocSpacing.lg),
+                    .padding(horizontal = DocSpacing.lg),
             ) {
-                Box(
-                    Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(DocRadii.sm))
-                        .background(item.tint.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    DocIcon(item.icon, item.tint, size = 14.dp, strokeWidth = 1.9f)
-                }
-                Spacer(Modifier.height(9.dp))
                 Text(
                     item.value,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.headlineLarge,
                     color = DocColors.Foreground,
                     maxLines = 1,
                 )
-                Text(
-                    item.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DocColors.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(5.dp)
+                            .clip(RoundedCornerShape(DocRadii.pill))
+                            .background(item.tint),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        item.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -443,39 +408,16 @@ fun PrimaryButton(
         tween(DocMotion.MEDIUM),
         label = "btn-bg",
     )
+    // A full pill separates an action from the 16dp cards it sits on, so the
+    // two shapes never read as the same object at a glance.
     val shape = RoundedCornerShape(DocRadii.pill)
     Row(
         modifier
             .heightIn(min = DocSizes.primaryButton)
-            .then(
-                if (enabled) {
-                    Modifier.shadow(
-                        elevation = 8.dp,
-                        shape = shape,
-                        clip = false,
-                        ambientColor = DocColors.Ink.copy(alpha = 0.18f),
-                        spotColor = DocColors.Ink.copy(alpha = 0.28f),
-                    )
-                } else {
-                    Modifier
-                },
-            )
             .clip(shape)
             .background(container)
-            // A 1-stop sheen: the top edge catches light, the fill stays honest.
-            .then(
-                if (enabled) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.12f), Color.Transparent),
-                        ),
-                    )
-                } else {
-                    Modifier
-                },
-            )
             .pressable(enabled = enabled, label = text, onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 13.dp),
+            .padding(horizontal = 24.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -523,12 +465,16 @@ fun IconAction(
     label: String,
     enabled: Boolean = true,
     tint: Color? = null,
+    container: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
         Modifier
             .size(TouchTarget)
             .clip(RoundedCornerShape(DocRadii.md))
+            .then(
+                if (container) Modifier.background(DocColors.Subtle.copy(alpha = 0.6f)) else Modifier,
+            )
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -705,9 +651,9 @@ fun SearchField(
         modifier
             .fillMaxWidth()
             .heightIn(min = 46.dp)
-            .clip(RoundedCornerShape(DocRadii.pill))
-            .background(DocColors.Subtle)
-            .border(1.dp, DocColors.Border, RoundedCornerShape(DocRadii.pill))
+            .clip(RoundedCornerShape(DocRadii.md))
+            .background(DocColors.Elevated)
+            .border(1.dp, DocColors.BorderStrong, RoundedCornerShape(DocRadii.md))
             .padding(start = DocSpacing.lg, end = DocSpacing.xxs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -861,7 +807,7 @@ fun Chip(
                 RoundedCornerShape(DocRadii.pill),
             )
             .pressable(label = text, onClick = onClick)
-            .padding(horizontal = DocSpacing.lg, vertical = DocSpacing.md),
+            .padding(horizontal = DocSpacing.lg, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

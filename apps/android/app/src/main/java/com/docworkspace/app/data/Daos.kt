@@ -44,6 +44,25 @@ interface CacheDao {
     @Query("UPDATE cache_entries SET pinned = :pinned, pinReason = :reason WHERE fileId = :fileId")
     suspend fun setPinned(fileId: String, pinned: Boolean, reason: String?)
 
+    /** The cached copy of one PC path, so a rename/move/delete through the PC can repoint or retire it. */
+    @Query("SELECT * FROM cache_entries WHERE rootId = :rootId AND relPath = :relPath")
+    suspend fun findByPath(rootId: String, relPath: String): CacheEntry?
+
+    /** A confirmed rename/move on the PC: the cached bytes move with the file id, only the path and name change. */
+    @Query("UPDATE cache_entries SET relPath = :relPath, name = :name WHERE rootId = :rootId AND relPath = :oldRelPath")
+    suspend fun updatePath(rootId: String, oldRelPath: String, relPath: String, name: String)
+
+    /** A folder rename/move also moves every cached file below it, so their paths never point at a folder that no longer exists. */
+    @Query("UPDATE cache_entries SET relPath = :newRelPath || substr(relPath, length(:oldRelPath) + 1) WHERE rootId = :rootId AND relPath LIKE :oldPrefix || '%'")
+    suspend fun updatePathsBelow(rootId: String, oldPrefix: String, oldRelPath: String, newRelPath: String)
+
+    /** A confirmed delete on the PC: keep the bytes, mark them hostDeleted so Home/recents stop offering them as live. */
+    @Query("UPDATE cache_entries SET hostDeleted = 1 WHERE rootId = :rootId AND relPath = :relPath")
+    suspend fun markHostDeleted(rootId: String, relPath: String)
+
+    @Query("UPDATE cache_entries SET hostDeleted = 1 WHERE rootId = :rootId AND relPath LIKE :prefix || '%'")
+    suspend fun markHostDeletedBelow(rootId: String, prefix: String)
+
     @Query("DELETE FROM cache_entries WHERE fileId = :fileId")
     suspend fun delete(fileId: String)
 }

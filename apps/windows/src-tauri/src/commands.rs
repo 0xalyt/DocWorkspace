@@ -27,6 +27,9 @@ pub fn host_info() -> serde_json::Value {
         "host_name": ident.host_name,
         "port": port,
         "url": if port == 0 { String::new() } else { identity::local_url(port) },
+        // Every interface the PC answers on, so a user on another network can
+        // copy the overlay address instead of guessing it.
+        "urls": identity::reachable_urls(port),
         "fingerprint": ident.fingerprint,
         "proto_version": crate::server::PROTO_VERSION,
         "sealed": ident.sealed,

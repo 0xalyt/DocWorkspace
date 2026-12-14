@@ -11,8 +11,12 @@ data class HealthDto(
     @SerializedName("host_name") val hostName: String = "",
     @SerializedName("fingerprint") val fingerprint: String = "",
     @SerializedName("port") val port: Int = 0,
+    /** Every address the PC answers on, LAN first. Stored as routes on the phone. */
+    @SerializedName("urls") private val urlsRaw: List<String>? = null,
     @SerializedName("proto_version") val protoVersion: String = "",
-)
+) {
+    val urls: List<String> get() = urlsRaw ?: emptyList()
+}
 
 data class PairRequest(
     @SerializedName("code") val code: String,

@@ -1307,6 +1307,22 @@ async fn host_protocol_end_to_end() {
     let deleted = index::delete_entry(&fileops_root.root_id, "Archive/summary.txt").unwrap();
     assert!(deleted.restorable, "a text file delete is restorable");
     assert!(!fileops_dir.join("Archive/summary.txt").exists());
+
+    // Priority 1: a deliberate delete leaves the folder listing at once.
+    // The phone reloads the folder after a confirmed delete and must not
+    // see the file again as "missing"; the row survives only for history.
+    let after_delete = index::list_dir(&fileops_root.root_id, "Archive").unwrap();
+    assert!(
+        after_delete.iter().all(|e| e.name != "summary.txt"),
+        "a deliberately deleted file must not reappear as missing"
+    );
+    let row: (i64, String) = db::db().conn().query_row(
+        "SELECT deleted, deleted_kind FROM files WHERE id = ?1",
+        [&report_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).expect("the row survives for version history");
+    assert_eq!(row.0, 1);
+    assert_eq!(row.1, "api", "the delete cause is recorded as deliberate");
     let version_path: String = db::db()
         .conn()
         .query_row(

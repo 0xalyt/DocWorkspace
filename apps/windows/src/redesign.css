@@ -1,0 +1,730 @@
+/* ============================================================
+   DocWorkspace redesign — December 2026
+   One identity on Windows and Android: warm paper, ink text,
+   ruled sections, one slate accent, amber only for attention.
+   Loaded last. No gradients, no decorative shadows, no cards
+   inside cards. Floating layers (dialogs, menus, toasts) keep
+   their shadow; everything on the page sits flat.
+   ============================================================ */
+
+:root {
+  --canvas: #f6f4ef;
+  --surface: #fffefa;
+  --surface-2: #efede6;
+  --surface-3: #e7e4da;
+  --rail: #fbfaf6;
+  --rail-active: #eceae2;
+  --raised: #ffffff;
+
+  --text: #17202e;
+  --text-2: #525b68;
+  --text-3: #767e89;
+
+  --line: #e3e0d6;
+  --line-2: #cfccc0;
+
+  --ink: #17202e;
+  --on-ink: #fffefa;
+  --ink-hover: #26313f;
+
+  --accent: #2f5d8a;
+  --accent-soft: #e9eff5;
+  --ring: 0 0 0 3px rgba(47, 93, 138, 0.22);
+
+  --shadow-1: none;
+  --shadow-2: 0 18px 48px -16px rgba(23, 32, 46, 0.28);
+  --elevation-1: none;
+  --elevation-2: 0 18px 48px -16px rgba(23, 32, 46, 0.28);
+  --panel-shadow: 0 24px 64px -20px rgba(23, 32, 46, 0.34);
+
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 12px;
+  --r-sm: 8px;
+  --r: 10px;
+  --r-lg: 12px;
+  --r-xl: 12px;
+}
+
+:root[data-theme='dark'] {
+  --canvas: #101216;
+  --surface: #171a1f;
+  --surface-2: #1d2127;
+  --surface-3: #0b0d10;
+  --rail: #13161b;
+  --rail-active: #232933;
+  --raised: #262b33;
+
+  --text: #eceff2;
+  --text-2: #a7aeba;
+  --text-3: #8b94a1;
+
+  --line: #262a31;
+  --line-2: #39404b;
+
+  --ink: #eceff2;
+  --on-ink: #11151b;
+  --ink-hover: #ffffff;
+
+  --accent: #8fb3d9;
+  --accent-soft: #1e2a38;
+  --ring: 0 0 0 3px rgba(143, 179, 217, 0.3);
+}
+
+/* The page is plain paper. The old off-canvas tints are gone. */
+body {
+  background-color: var(--canvas);
+  background-image: none;
+}
+
+/* ---------- shell ---------- */
+
+.rail {
+  padding: 18px 12px 12px;
+  background: var(--rail);
+}
+
+.rail-brand {
+  padding: 2px 8px 20px;
+  gap: 10px;
+}
+
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.brand-name {
+  font-size: 14px;
+}
+
+.brand-sub {
+  display: none;
+}
+
+.rail-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.rail-item[aria-current='page'] {
+  background: var(--rail-active);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+.rail-item[aria-current='page'] svg {
+  color: var(--text);
+}
+
+.rail-item .count {
+  background: var(--amber-soft);
+}
+
+/* The status control is one line of text on the rail colour, not a card. */
+.sync-status {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 12px 8px 2px;
+}
+
+.sync-status:hover {
+  background: transparent;
+  border-color: var(--line);
+}
+
+.sync-status .sync-label {
+  font-size: 12px;
+}
+
+.sync-status .sync-meta {
+  font-size: 11px;
+}
+
+/* ---------- page ---------- */
+
+.page {
+  max-width: 1120px;
+  padding: 34px 40px 64px;
+}
+
+.page-head {
+  align-items: flex-end;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  gap: 28px;
+}
+
+.page h1,
+h1 {
+  font-size: 26px;
+  letter-spacing: -0.028em;
+  font-weight: 640;
+}
+
+.subtitle {
+  margin-top: 5px;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.section-head {
+  align-items: flex-end;
+  margin-bottom: 10px;
+}
+
+.section-head h2 {
+  font-size: 15px;
+  letter-spacing: -0.012em;
+}
+
+/* ---------- surfaces: sections, not cards ---------- */
+
+.card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.card-pad {
+  padding: 0;
+}
+
+.flat-sections > .card + .card,
+.flat-sections > .card + .split,
+.flat-sections > .split + .card,
+.stack > .card + .card,
+.stack > .card + .split,
+.stack > .split + .card {
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
+  margin-top: 22px;
+}
+
+.stack {
+  gap: 0;
+}
+
+/* The editor keeps its paper sheet: it is the one surface that is a page. */
+.editor-wrap,
+.doc-page .card.editor-wrap {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+
+.details {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.files-panel {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.workspace > aside[aria-label='Shared locations'] {
+  border-right: 1px solid var(--line);
+}
+
+/* ---------- controls ---------- */
+
+.btn {
+  border-radius: 8px;
+  box-shadow: none;
+  font-weight: 560;
+}
+
+.btn-primary {
+  background-image: none;
+  box-shadow: none;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-image: none;
+  box-shadow: none;
+}
+
+.field {
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+}
+
+.field:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--text-3);
+}
+
+.field:focus,
+.field:focus-visible {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+}
+
+.badge {
+  border-radius: 999px;
+  font-weight: 560;
+}
+
+.access-chip,
+.chip {
+  border-radius: 999px;
+}
+
+/* ---------- overview ---------- */
+
+.page-home {
+  max-width: 1080px;
+}
+
+.status-strip {
+  border-top: 0;
+  padding: 0 0 14px;
+}
+
+.status-strip .status-dot {
+  box-shadow: none;
+}
+
+.attention ul {
+  border: 0;
+}
+
+.attention-row {
+  padding-left: 16px;
+}
+
+.wl-kind {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.page-footnote {
+  margin-top: 34px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  max-width: 72ch;
+}
+
+/* ---------- devices ---------- */
+
+.device-row {
+  padding: 16px 0;
+}
+
+.device-glyph {
+  background: var(--surface-2);
+  color: var(--text-2);
+  border-radius: 10px;
+}
+
+.device-glyph.is-revoked {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.device-facts {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.device-access {
+  margin-top: 6px;
+}
+
+.access-chip {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+
+.pair-hand {
+  background: var(--surface-2);
+  border-color: var(--line);
+  border-radius: 10px;
+}
+
+.qr-frame {
+  box-shadow: none;
+  border-radius: 10px;
+}
+
+/* ---------- activity ---------- */
+
+.tl-dot {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.tl-dot.warn {
+  border-color: transparent;
+}
+
+.tl-dot.accent {
+  border-color: transparent;
+}
+
+/* ---------- settings ---------- */
+
+.theme-choice {
+  border-radius: 10px;
+  box-shadow: none;
+  background: var(--surface);
+}
+
+.theme-choice[aria-checked='true'] {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.meter {
+  background: var(--surface-3);
+}
+
+.progress > span {
+  background: var(--accent);
+}
+
+/* ---------- dialogs and menus keep one soft shadow ---------- */
+
+.dialog,
+.context-menu {
+  box-shadow: var(--panel-shadow);
+}
+
+.dialog {
+  border-radius: 14px;
+}
+
+.toast {
+  border-radius: 10px;
+}
+
+.banner {
+  border-radius: 10px;
+}
+
+.empty-art {
+  box-shadow: none;
+  border-radius: 12px;
+}
+
+/* Small windows: padding steps down before type does. */
+@media (max-width: 900px) {
+  .page {
+    padding: 24px 20px 48px;
+  }
+
+  .page-head {
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+  }
+
+  h1 {
+    font-size: 23px;
+  }
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 18px 14px 40px;
+  }
+}
+
+@media (forced-colors: active) {
+  .card,
+  .editor-wrap {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* ============================================================
+   Second iteration — layout honesty at real window widths
+   Breakpoints below key on the viewport *minus* the 240px rail
+   and page padding, because that is what the content actually
+   gets: a 1334px window holds ~1010px of page. The old 1000–1080px
+   breakpoints let two-column splits and fixed action rows run
+   past the right edge before ever stacking.
+   ============================================================ */
+
+.page {
+  max-width: 1200px;
+  padding: 32px clamp(20px, 3vw, 40px) 64px;
+}
+
+/* Grid/flex children must be allowed to shrink below content size,
+   or long paths and mono strings push the column off the window. */
+.split > *,
+.section-head > *,
+.approved-row .item-main,
+.page-head > * {
+  min-width: 0;
+}
+
+.brand-name {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+/* Split sections (Activity review/in-flight, Settings space/security)
+   stack while the content column is under ~1100px. */
+@media (max-width: 1450px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Approved-content rows: actions move to their own line under the
+   name instead of being clipped at the right edge. */
+@media (max-width: 1450px) {
+  .approved-row {
+    flex-wrap: wrap;
+  }
+
+  .approved-actions {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 57px;
+  }
+}
+
+.approved-toolbar .search {
+  flex: 1 1 min(220px, 100%);
+  min-width: 0;
+}
+
+/* The input itself must fill the flexible label, or the fixed 176px field
+   starves the segmented control next to it until it runs off the page. */
+.approved-toolbar .search .field {
+  width: 100%;
+  min-width: 0;
+}
+
+.approved-toolbar .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.approved-toolbar .segmented button {
+  white-space: normal;
+}
+
+/* The "authorized on its own" note in the group head wraps under the title
+   instead of running off the right edge. */
+.approved-group-head {
+  flex-wrap: wrap;
+}
+
+.approved-group-head .small {
+  text-align: right;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+/* The filter row must never force the toolbar past its container: the
+   search field takes the slack and shrinks, the segmented control wraps
+   its own buttons onto a second line if the window is very narrow. */
+.approved-toolbar {
+  min-width: 0;
+}
+
+.approved-toolbar .segmented button {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* Below the wide layout the toolbar stacks: search takes its own row and
+   the filters sit beneath it. Shrinking flex items alone still left the
+   segmented control's last button past the right edge at 1334px, so the
+   rows stack instead of competing for the same line. */
+@media (max-width: 1450px) {
+  .approved-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .approved-toolbar .segmented {
+    align-self: flex-start;
+  }
+
+  .approved-group-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .approved-group-head .small {
+    flex: none;
+    text-align: left;
+  }
+}
+
+/* The roots rail earns its 232px only on wide content; below that the
+   same locations are the scrollable strip above the list (already in
+   Browse markup), so nothing becomes unreachable. */
+@media (max-width: 1280px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace > aside[aria-label='Shared locations'] {
+    display: none;
+  }
+
+  .root-strip {
+    display: flex;
+  }
+}
+
+/* ---------- Files: five honest columns, collapsing by container ---------- */
+
+.doc-row,
+.doc-head {
+  grid-template-columns: minmax(0, 1fr) 132px 68px 104px 100px;
+}
+
+.cell-type {
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+}
+
+/* The purpose line under the name only earns its place when the Type
+   column itself has been given up. */
+.row-purpose {
+  display: none;
+}
+
+.files-panel .file-bar {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.files-panel .search-field {
+  max-width: 100%;
+}
+
+.files-panel .search-field .field {
+  width: min(208px, 100%);
+}
+
+@container files (max-width: 820px) {
+  .doc-head,
+  .doc-row {
+    grid-template-columns: minmax(0, 1fr) 112px 64px 96px;
+  }
+
+  .doc-head > span:nth-child(4),
+  .doc-row > .cell:nth-child(4) {
+    display: none;
+  }
+}
+
+@container files (max-width: 620px) {
+  .doc-head,
+  .doc-row {
+    grid-template-columns: minmax(0, 1fr) 64px 92px;
+  }
+
+  .doc-head > span:nth-child(2),
+  .doc-row > .cell:nth-child(2),
+  .doc-head > span:nth-child(4),
+  .doc-row > .cell:nth-child(4) {
+    display: none;
+  }
+
+  .row-purpose {
+    display: block;
+  }
+}
+
+@container files (max-width: 440px) {
+  .doc-head,
+  .doc-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .doc-head > span:nth-child(5),
+  .doc-row > .cell-end {
+    display: none;
+  }
+}
+
+/* ============================================================
+   Identity pass — Home answers and the Editor sheet
+   ============================================================ */
+
+.status-strip {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.status-strip .status-facts {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.home-title {
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.wl-row .wl-name {
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.wl-row .wl-path {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.wl-row .wl-meta {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.doc-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.editor-wrap {
+  border-radius: 14px;
+}
+
+.editor-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.save-state {
+  border-radius: 999px;
+  font-weight: 560;
+}
+
+.editor-note {
+  font-size: 12px;
+}

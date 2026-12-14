@@ -45,6 +45,8 @@ private enum class OfflineGroup(val label: String, val hint: String) {
     PENDING("Waiting for your PC", "Saved on this phone. Sent when the PC is reachable."),
     OFFLINE("Ready offline", "Downloaded in full and protected from cleanup."),
     CACHED("Cached copies", "Opened recently. Can be removed when space is needed."),
+    /** The file is gone on the PC. Nothing is stuck; the copy here is just spare. */
+    REMOVED("Gone from the PC", "Deleted on Windows. This copy is removed when space is needed."),
 }
 
 /**
@@ -142,8 +144,9 @@ fun OfflineScreen(controller: AppController) {
     }
 
     fun groupOf(entry: CacheEntry): OfflineGroup = when (states[entry.fileId]) {
-        DocState.CONFLICT, DocState.ERROR, DocState.UNKNOWN_OUTCOME, DocState.DELETED ->
+        DocState.CONFLICT, DocState.ERROR, DocState.UNKNOWN_OUTCOME ->
             OfflineGroup.ATTENTION
+        DocState.DELETED -> OfflineGroup.REMOVED
         DocState.SAVED_LOCALLY, DocState.WAITING_TO_SYNC, DocState.SYNCING,
         DocState.HOST_COMMITTED_PENDING_RECONCILE -> OfflineGroup.PENDING
         else -> if (entry.pinned) OfflineGroup.OFFLINE else OfflineGroup.CACHED
@@ -153,6 +156,7 @@ fun OfflineScreen(controller: AppController) {
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
+            eyebrow = "On this phone",
             title = "Offline",
             subtitle = when {
                 loading -> "Reading this phone…"

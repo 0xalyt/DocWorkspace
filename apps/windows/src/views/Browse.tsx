@@ -1110,13 +1110,16 @@ export function Browse({
               <div className="doc-head" role="row">
                 <span role="columnheader">Name</span>
                 <span className="num" role="columnheader">
+                  Type
+                </span>
+                <span className="num" role="columnheader">
                   Size
                 </span>
                 <span className="num" role="columnheader">
                   Updated
                 </span>
                 <span className="num" role="columnheader">
-                  Type
+                  State
                 </span>
               </div>
               {visible.map((entry, index) => {
@@ -1169,8 +1172,15 @@ export function Browse({
                           </span>
                         ) : entry.kind === 'file' && !entry.file_id ? (
                           <span className="item-sub">Waiting for a scan</span>
-                        ) : null}
+                        ) : (
+                          <span className="item-sub row-purpose">
+                            {kindLabel(entry)} · {timeAgo(entry.mtime)}
+                          </span>
+                        )}
                       </span>
+                    </span>
+                    <span className="cell cell-type" role="cell">
+                      {entry.kind === 'folder' ? 'Folder' : kindLabel(entry)}
                     </span>
                     <span className="cell num" role="cell">
                       {entry.kind === 'file' ? formatBytes(entry.size) : '—'}

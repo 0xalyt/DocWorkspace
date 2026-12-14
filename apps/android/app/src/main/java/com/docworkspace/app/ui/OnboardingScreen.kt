@@ -322,7 +322,7 @@ private fun PairPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf("https://") }
+    var url by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var fingerprint by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -517,7 +517,8 @@ private fun PairPage(
                         value = url,
                         onValueChange = { url = it },
                         label = { Text("PC address") },
-                        placeholder = { Text("https://192.168.1.20:47821") },
+                        supportingText = { Text("Address and port from the PC. The https:// prefix is added for you; pasting a full address works too.") },
+                        placeholder = { Text("192.168.1.20:47821") },
                         singleLine = true,
                         enabled = !busy,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(

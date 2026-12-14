@@ -57,12 +57,17 @@ fun SettingsScreen(controller: AppController) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        ScreenHeader(title = "Settings", subtitle = host?.name ?: "Not paired")
+        ScreenHeader(
+            eyebrow = "DocWorkspace",
+            title = "Settings",
+            subtitle = host?.name ?: "Not paired",
+        )
 
         Column(
             Modifier.padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            SectionLabel("Sync", modifier = Modifier.padding(start = 10.dp, top = 2.dp, bottom = 0.dp))
             CardSurface(padding = 16) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -115,33 +120,42 @@ fun SettingsScreen(controller: AppController) {
             }
 
             if (host != null) {
+                SectionLabel("Your PC", modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 0.dp))
                 CardSurface(padding = 16) {
                     Column {
-                        Text(
-                            "Where your PC is",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = DocColors.Foreground,
-                        )
-                        Spacer(Modifier.height(5.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Address",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DocColors.Faint,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "Change",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = DocColors.Accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(DocRadii.sm))
+                                    .pressable(label = "Change address") {
+                                        addressDraft = host.baseUrl
+                                        showAddress = true
+                                    }
+                                    .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+                            )
+                        }
                         Text(
                             host.baseUrl,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                             color = DocColors.Foreground,
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            "At home this is the PC's address on your network. Away from home it has to be an " +
-                                "address that reaches the PC from anywhere — its name on a private network such " +
-                                "as Tailscale, or a forwarded port. Changing it does not re-pair, and a different " +
-                                "certificate is still refused.",
+                            "This is the PC's address on your network. Away from home, use an address " +
+                                "that reaches it from anywhere, such as a private network name. " +
+                                "A different certificate is still refused.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
-                        Spacer(Modifier.height(12.dp))
-                        QuietButton("Change address") {
-                            addressDraft = host.baseUrl
-                            showAddress = true
-                        }
                     }
                 }
             }
@@ -149,7 +163,15 @@ fun SettingsScreen(controller: AppController) {
             CardSurface(padding = 16) {
                 Column {
                     Text(
-                        "Waiting for Windows",
+                        // The title has to match the sentence under it: a card
+                        // called "Waiting for Windows" that then says everything
+                        // is in step reads like a bug.
+                        when {
+                            controller.syncPaused -> "Sync is paused"
+                            controller.pendingCount > 0 || controller.conflictCount > 0 ->
+                                "Waiting for Windows"
+                            else -> "In step with Windows"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = DocColors.Foreground,
                     )
@@ -217,6 +239,7 @@ fun SettingsScreen(controller: AppController) {
                 }
             }
 
+            SectionLabel("This phone", modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 0.dp))
             CardSurface(padding = 14, onClick = { controller.selectTab(Tab.STORAGE) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -387,12 +410,12 @@ fun SettingsScreen(controller: AppController) {
             CardSurface(padding = 16) {
                 Column {
                     Text(
-                        "This phone",
+                        "Device",
                         style = MaterialTheme.typography.titleMedium,
                         color = DocColors.Foreground,
                     )
                     Spacer(Modifier.height(6.dp))
-                    KeyValueRow("Device", android.os.Build.MODEL ?: "Android device")
+                    KeyValueRow("Model", android.os.Build.MODEL ?: "Android device")
                     KeyValueRow("Android", android.os.Build.VERSION.RELEASE ?: "—")
                     KeyValueRow("App", "1.0.0")
                 }
