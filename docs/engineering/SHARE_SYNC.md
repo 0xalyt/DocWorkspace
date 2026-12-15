@@ -38,8 +38,9 @@ person hunting for refresh. A paused job stays paused: intent is the user's.
 
 ## Durability and safety rules
 
-- Progress is a Room row, not memory. Killing the app parks a `RUNNING` pass as
-  `PAUSED`; nothing is lost and the next pass resumes from what is verified.
+- Progress is a Room row, not memory. Large-file chunks update byte progress as
+  they are confirmed. Killing the app parks a `RUNNING` pass as `PAUSED`;
+  nothing is lost and the next pass resumes from what is verified.
 - Bytes always go to `.<name>.part`, are verified, then promoted. A failed
   transfer never destroys the previous good copy.
 - A file with a local draft or an active outbox op is never replaced by a
@@ -51,8 +52,8 @@ person hunting for refresh. A paused job stays paused: intent is the user's.
   a thousand timeouts.
 - Files the PC no longer lists are marked `hostDeleted`, not deleted. The person
   keeps their copy and the screen stops claiming it is current.
-- Files over the 64 MiB transfer ceiling are skipped and counted, not silently
-  dropped.
+- Files over 64 MiB use the same ranged resumable download path; storage quota
+  or unreadability can still skip/pause work visibly.
 
 ## Pause, stop, forget
 

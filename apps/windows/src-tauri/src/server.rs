@@ -20,9 +20,9 @@ use tokio_rustls::TlsAcceptor;
 use crate::{db, identity, index, ops, util, versions};
 
 pub const PROTO_VERSION: &str = "1.0.0";
-/// The largest single document the host will hand to a phone. It matches the
-/// 64 MiB request ceiling and keeps one approved huge file from exhausting
-/// memory on either side. Files above it stay readable on the PC only.
+/// The largest document the host will hand to a phone in one whole response.
+/// Larger approved files must use authenticated byte ranges, which stream in
+/// bounded chunks instead of allocating the document in host or phone memory.
 pub const MAX_TRANSFER_BYTES: i64 = 64 * 1024 * 1024;
 const FIRST_PORT: u16 = 47821;
 const LAST_PORT: u16 = 47840;
@@ -162,6 +162,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/tree", get(tree))
         .route("/v1/files", get(all_files))
         .route("/v1/file/:file_id", get(file_meta))
+        .route("/v1/file/:file_id/download-info", get(download_info))
         .route("/v1/file/:file_id/content", get(file_content))
         .route("/v1/file/:file_id/versions", get(file_versions))
         .route("/v1/version/:version_id", get(version_content))
@@ -561,6 +562,99 @@ async fn file_meta(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> R
     }
 }
 
+fn parse_bytes_range(value: &str, disk_size: u64) -> Option<(u64, u64)> {
+    let spec = value.strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_text, end_text) = spec.split_once('-')?;
+    if start_text.is_empty() {
+        // Suffix ranges would make resume bookkeeping less explicit. Android
+        // always sends an absolute offset, so anything else is refused.
+        return None;
+    }
+    let start = start_text.parse::<u64>().ok()?;
+    if start >= disk_size {
+        return None;
+    }
+    let requested_end = if end_text.is_empty() {
+        disk_size - 1
+    } else {
+        end_text.parse::<u64>().ok()?
+    };
+    if requested_end < start {
+        return None;
+    }
+    let end = requested_end
+        .min(disk_size - 1)
+        .min(start + MAX_DOWNLOAD_CHUNK_BYTES - 1);
+    Some((start, end))
+}
+
+/// Hashing metadata for a resumable download. This is deliberately separate
+/// from ordinary metadata because it reads the file once; chunk requests after
+/// it stay streaming and never allocate the document in memory.
+async fn download_info(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if file.deleted {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "ok": false, "error": "DELETED_ON_HOST" })),
+        )
+            .into_response();
+    }
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    let Ok(path) = index::resolve_read_target(&file.root_id, &file.rel_path) else {
+        return ApiError::not_allowed("file is outside the approved share").into_response();
+    };
+    let hash_path = path.clone();
+    let hashed = tokio::task::spawn_blocking(move || util::sha256_and_blake3_file(&hash_path)).await;
+    let (sha256, blake3) = match hashed {
+        Ok(Ok(values)) => values,
+        _ => return ApiError::internal("read failed").into_response(),
+    };
+    if blake3 != file.content_hash {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": "EXTERNAL_MODIFIED",
+                "current_hash": blake3,
+                "indexed_hash": file.content_hash,
+            })),
+        )
+            .into_response();
+    }
+    let size = std::fs::metadata(&path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(file.size);
+    Json(json!({
+        "ok": true,
+        "file_id": file.id,
+        "rev": file.rev,
+        "size": size,
+        "content_hash": file.content_hash,
+        "sha256": sha256,
+    }))
+    .into_response()
+}
+
 async fn file_content(
     headers: HeaderMap,
     AxumPath(file_id): AxumPath<String>,
@@ -613,13 +707,71 @@ async fn file_content(
     let disk_size = std::fs::metadata(&path)
         .map(|m| m.len() as i64)
         .unwrap_or(file.size);
+
+    if let Some(range_value) = headers.get("range").and_then(|v| v.to_str().ok()) {
+        if disk_size <= 0 {
+            return (
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                Json(json!({ "ok": false, "error": "RANGE_NOT_SATISFIABLE" })),
+            )
+                .into_response();
+        }
+        let Some((start, end)) = parse_bytes_range(range_value, disk_size as u64) else {
+            return (
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                Json(json!({ "ok": false, "error": "RANGE_NOT_SATISFIABLE" })),
+            )
+                .into_response();
+        };
+        let len = end - start + 1;
+        let opened = async {
+            let mut input = tokio::fs::File::open(&path).await?;
+            use tokio::io::AsyncSeekExt;
+            input.seek(std::io::SeekFrom::Start(start)).await?;
+            Ok::<_, std::io::Error>(input)
+        }
+        .await;
+        let Ok(input) = opened else {
+            return ApiError::internal("read failed").into_response();
+        };
+        use tokio::io::AsyncReadExt;
+        let stream = tokio_util::io::ReaderStream::new(input.take(len));
+        let mut response = Response::new(axum::body::Body::from_stream(stream));
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+        let h = response.headers_mut();
+        h.insert("content-type", HeaderValue::from_static("application/octet-stream"));
+        h.insert("accept-ranges", HeaderValue::from_static("bytes"));
+        h.insert(
+            "content-range",
+            HeaderValue::from_str(&format!("bytes {start}-{end}/{disk_size}"))
+                .unwrap_or(HeaderValue::from_static("bytes */*")),
+        );
+        h.insert(
+            "content-length",
+            HeaderValue::from_str(&len.to_string()).unwrap_or(HeaderValue::from_static("0")),
+        );
+        h.insert(
+            "x-file-rev",
+            HeaderValue::from_str(&file.rev.to_string()).unwrap_or(HeaderValue::from_static("0")),
+        );
+        h.insert(
+            "x-content-hash",
+            HeaderValue::from_str(&file.content_hash).unwrap_or(HeaderValue::from_static("")),
+        );
+        h.insert(
+            "x-content-size",
+            HeaderValue::from_str(&disk_size.to_string()).unwrap_or(HeaderValue::from_static("0")),
+        );
+        return response;
+    }
+
     if file.size > MAX_TRANSFER_BYTES || disk_size > MAX_TRANSFER_BYTES {
         return (
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(json!({
                 "ok": false,
                 "error": "FILE_TOO_LARGE",
-                "detail": format!("files larger than {} MiB are not transferred to the phone", MAX_TRANSFER_BYTES / (1024 * 1024)),
+                "detail": format!("files larger than {} MiB must use a ranged resumable download", MAX_TRANSFER_BYTES / (1024 * 1024)),
                 "size": disk_size,
                 "limit": MAX_TRANSFER_BYTES,
             })),
@@ -799,6 +951,7 @@ async fn restore_version(
 // ---------------------------------------------------------------------------
 
 const MAX_UPLOAD_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+const MAX_DOWNLOAD_CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 
 static UPLOAD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 

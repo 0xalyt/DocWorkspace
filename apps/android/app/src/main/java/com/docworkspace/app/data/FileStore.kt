@@ -1,6 +1,8 @@
 package com.docworkspace.app.data
 
 import android.content.Context
+import com.docworkspace.app.core.DownloadProgressCodec
+import com.docworkspace.app.core.PartialDownloadName
 import java.io.File
 import java.io.FileOutputStream
 
@@ -41,6 +43,52 @@ class FileStore(context: Context) {
 
     /** Temporary sibling of a target file, so promotion is a same-disk rename. */
     fun tempFor(target: File): File = File(target.parentFile, ".${target.name}.part")
+
+    data class PartialDownload(
+        val file: File,
+        val progressFile: File,
+        val displayName: String,
+        /** Actual bytes the partial file occupies now, including any unconfirmed tail. */
+        val bytes: Long,
+        /** Bytes fsynced and recorded as safe to resume. */
+        val confirmedBytes: Long,
+        val totalBytes: Long,
+        val resumable: Boolean,
+        val lastModified: Long,
+    )
+
+    /**
+     * Interrupted large downloads are app-owned cache bytes, but they are not
+     * user documents. They are listed separately so storage pressure is never
+     * caused by invisible partial files.
+     */
+    fun partialDownloads(): List<PartialDownload> {
+        val out = mutableListOf<PartialDownload>()
+        listOf(cacheDir, offlineDir).forEach { dir ->
+            dir.listFiles()?.forEach eachFile@{ file ->
+                if (!file.isFile || !file.name.startsWith(".") || !file.name.endsWith(".part")) return@eachFile
+                val progressFile = File(file.parentFile, file.name + ".progress")
+                val progress = runCatching { DownloadProgressCodec.decode(progressFile.readText()) }.getOrNull()
+                val displayName = PartialDownloadName.displayName(file.name)
+                out += PartialDownload(
+                    file = file,
+                    progressFile = progressFile,
+                    displayName = displayName,
+                    bytes = file.length(),
+                    confirmedBytes = progress?.confirmedBytes ?: 0,
+                    totalBytes = progress?.size ?: 0,
+                    resumable = progress != null,
+                    lastModified = maxOf(file.lastModified(), progressFile.lastModified()),
+                )
+            }
+        }
+        return out.sortedByDescending { it.lastModified }
+    }
+
+    fun deletePartialDownload(partial: PartialDownload) {
+        partial.file.delete()
+        partial.progressFile.delete()
+    }
 
     /**
      * Promotes a fully verified temporary download into place. Same-directory
@@ -104,6 +152,34 @@ class FileStore(context: Context) {
 
     fun delete(target: File) {
         target.delete()
+    }
+
+
+    /** Confirmed resumable bytes keyed by the file id prefix embedded in staging names. */
+    fun confirmedPartialBytesByFileId(): Map<String, Long> {
+        val out = mutableMapOf<String, Long>()
+        listOf(cacheDir, offlineDir).forEach { dir ->
+            dir.listFiles()?.forEach eachFile@{ file ->
+                if (!file.isFile || !file.name.startsWith(".") || !file.name.endsWith(".part.progress")) return@eachFile
+                val raw = file.name.removePrefix(".").removeSuffix(".part.progress")
+                if (raw.length < 36) return@eachFile
+                val confirmed = runCatching { DownloadProgressCodec.decode(file.readText()) }
+                    .getOrNull()
+                    ?.confirmedBytes
+                    ?: return@eachFile
+                if (confirmed > 0) {
+                    val id = raw.substring(0, 36)
+                    out[id] = maxOf(out[id] ?: 0L, confirmed)
+                }
+            }
+        }
+        return out
+    }
+
+    /** Remove a download staging file and the resume metadata belonging to it. */
+    fun deleteTempAndProgress(temp: File) {
+        temp.delete()
+        File(temp.parentFile, temp.name + ".progress").delete()
     }
 
     /** Unpair removes every document copy, including "keep both" copies. */

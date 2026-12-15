@@ -88,6 +88,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower 0.4.13",
  "uuid",
  "walkdir",

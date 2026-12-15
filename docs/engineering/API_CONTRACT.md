@@ -24,7 +24,8 @@ not independently.
 | GET | `/v1/roots` | approved roots | **object** `{ "roots": [...] }`, never a bare array |
 | GET | `/v1/tree` | folder listing | same envelope style as `/v1/roots` |
 | GET | `/v1/file/:file_id` | document metadata | stable file identity, current revision |
-| GET | `/v1/file/:file_id/content` | document bytes | hash and size accompany the body |
+| GET | `/v1/file/:file_id/download-info` | large-download integrity metadata | streaming SHA-256/BLAKE3 proof, size and revision |
+| GET | `/v1/file/:file_id/content` | document bytes | hash and size accompany the body; absolute byte `Range` returns bounded streaming 206 chunks |
 | POST | `/v1/ops` | submit a write or a creation | `replace_content` carries `op_id` + `file_id` + `base_rev`; `create_file`/`create_folder` carry `root_id`, `dir_path`, `name` |
 | POST | `/v1/uploads` | start/resume a large binary create | same immutable `op_id`; returns host-confirmed `received` bytes |
 | PUT | `/v1/uploads/:op_id/chunk` | append one raw chunk | sequential `offset`, at most 8 MiB; duplicates never append twice |
@@ -71,6 +72,12 @@ not independently.
   `RESOURCE_UNAVAILABLE`). It never overwrites.
 - Reusing an op id with different content or destination is `OP_ID_REUSED`.
 - `/v1/ops/query` answers creations too, including `name` and `kind`.
+
+### Ranged large download
+
+- Whole document responses remain limited to 64 MiB. Above that, Android first calls `download-info`, which streams the file once on the PC and returns `size`, `rev`, indexed BLAKE3 and end-to-end SHA-256.
+- `GET /v1/file/:id/content` accepts one absolute range such as `Range: bytes=4194304-8388607`; suffix and multi-range forms are refused with `416`. A response is `206`, at most 8 MiB, streamed from disk with `Content-Range` and the same revision/size/hash headers.
+- Range chunks are not a snapshot across requests. Android therefore verifies the full SHA-256 after assembly; a file changed mid-download can fail honestly or restart, but mixed bytes must never be promoted.
 
 ### Resumable binary creation
 

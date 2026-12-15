@@ -10,6 +10,11 @@ import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.HostApi
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -65,9 +70,6 @@ class MirrorEngine(
         const val STATE_DONE = "DONE"
         const val STATE_CANCELLED = "CANCELLED"
 
-        /** Matches the host and the single-file download ceiling. */
-        private const val MAX_TRANSFER_BYTES = 64L * 1024 * 1024
-
         /** One pass never runs forever: the next sync continues where this one stopped. */
         const val KEEP_UP_BATCH = 25
 
@@ -117,6 +119,16 @@ class MirrorEngine(
         )
     }
 
+    private fun partialBytesByFile(plan: Plan, durablePartials: Map<String, Long>): Map<String, Long> =
+        plan.pending.mapNotNull { file ->
+            val id = file.fileId ?: return@mapNotNull null
+            val confirmed = durablePartials[id] ?: 0L
+            if (confirmed > 0) id to confirmed else null
+        }.toMap()
+
+    private fun initialPartialBytes(plan: Plan): Long =
+        partialBytesByFile(plan, files.confirmedPartialBytesByFileId()).values.sum()
+
     /** Writes the durable intent first, then starts the pass. */
     suspend fun start(rootId: String, rootName: String, dirPath: String, mode: String): Report =
         gate.withLock {
@@ -137,7 +149,7 @@ class MirrorEngine(
                 skipped = 0,
                 failed = 0,
                 bytesTotal = plan.totalBytes,
-                bytesDone = plan.totalBytes - plan.pendingBytes,
+                bytesDone = plan.totalBytes - plan.pendingBytes + initialPartialBytes(plan),
                 message = if (plan.truncated) "The PC listed the first 5,000 files only" else null,
                 updatedAt = System.currentTimeMillis(),
             )
@@ -150,7 +162,7 @@ class MirrorEngine(
         val job = db.mirrorDao().find(rootId)
             ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Nothing to resume")
         val client = api() ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Your PC is not reachable")
-        val resumed = job.copy(state = STATE_RUNNING, updatedAt = System.currentTimeMillis())
+        val resumed = job.copy(state = STATE_RUNNING, message = null, updatedAt = System.currentTimeMillis())
         db.mirrorDao().upsert(resumed)
         runLocked(resumed, Int.MAX_VALUE, client)
     }
@@ -171,7 +183,7 @@ class MirrorEngine(
             // A person who paused a share stays paused; only KEEP jobs that are
             // idle or already finished take part.
             if (job.state == STATE_PAUSED) continue
-            val running = job.copy(state = STATE_RUNNING, updatedAt = System.currentTimeMillis())
+            val running = job.copy(state = STATE_RUNNING, message = null, updatedAt = System.currentTimeMillis())
             db.mirrorDao().upsert(running)
             val report = try {
                 runLocked(running, batch, client)
@@ -220,6 +232,12 @@ class MirrorEngine(
         var skipped = 0
         var failed = 0
         var bytes = 0L
+        // Read durable partial state once when the pass starts. After that the
+        // active file reports absolute confirmed bytes through its callback;
+        // scanning every pending path after every file would be quadratic on
+        // large shares.
+        val durablePartials = files.confirmedPartialBytesByFileId()
+        val partialByFile = partialBytesByFile(plan, durablePartials).toMutableMap()
         var consecutiveFailures = 0
         // One walk for the budget, then increment as files land: calling
         // usedBytes() per file would walk the whole cache thousands of times.
@@ -234,10 +252,6 @@ class MirrorEngine(
             val id = file.fileId ?: continue
             val name = file.name.ifBlank { "document" }
 
-            if (file.size > MAX_TRANSFER_BYTES) {
-                skipped++
-                continue
-            }
             val check = StoragePolicy.canPrepare(file.size, used, quota, files.freeBytes())
             if (!check.allowed) {
                 pause(job, check.reason ?: "There is not enough room to keep this share")
@@ -246,10 +260,42 @@ class MirrorEngine(
 
             val target = files.cacheFile(id, name)
             val staging = files.tempFor(target)
+            val completedBeforeFile = plan.totalBytes - plan.pendingBytes + bytes
+            val otherPartialBytes = partialByFile.filterKeys { it != id }.values.sum()
+            val writtenInFile = AtomicLong(0)
             try {
-                val result = client.downloadTo(id, staging)
+                val result = coroutineScope {
+                    val reporter = launch {
+                        var lastReported = -1L
+                        while (isActive) {
+                            val written = writtenInFile.get()
+                            if (written > 0 && written != lastReported) {
+                                lastReported = written
+                                db.mirrorDao().find(job.rootId)?.let { row ->
+                                    if (row.state == STATE_RUNNING) {
+                                        db.mirrorDao().upsert(
+                                            row.copy(
+                                                bytesDone = (completedBeforeFile + otherPartialBytes + written).coerceAtMost(plan.totalBytes),
+                                                updatedAt = System.currentTimeMillis(),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                            delay(700)
+                        }
+                    }
+                    try {
+                        client.downloadTo(id, staging, expectedSize = file.size) { written, _ ->
+                            writtenInFile.set(written)
+                        }
+                    } finally {
+                        reporter.cancel()
+                    }
+                }
                 if (file.size > 0 && result.size != file.size) {
-                    files.delete(staging)
+                    files.deleteTempAndProgress(staging)
+                    partialByFile.remove(id)
                     skipped++
                     continue
                 }
@@ -286,11 +332,13 @@ class MirrorEngine(
                 db.cacheDao().upsert(entry)
                 downloaded++
                 bytes += result.size
+                partialByFile.remove(id)
                 used += result.size
                 consecutiveFailures = 0
             } catch (error: ApiException) {
-                files.delete(staging)
                 if (error.code == 404 || error.code == 410) {
+                    files.deleteTempAndProgress(staging)
+                    partialByFile.remove(id)
                     // The PC dropped this file after indexing it. Keep whatever
                     // bytes are here, but stop claiming they are current.
                     db.cacheDao().find(id)?.let {
@@ -298,15 +346,30 @@ class MirrorEngine(
                     }
                     skipped++
                 } else {
+                    if (file.size > HostApi.WHOLE_RESPONSE_MAX_BYTES && writtenInFile.get() > 0) {
+                        partialByFile[id] = writtenInFile.get()
+                    }
                     failed++
                     consecutiveFailures++
                 }
             } catch (error: IOException) {
-                files.delete(staging)
+                if (file.size <= HostApi.WHOLE_RESPONSE_MAX_BYTES) {
+                    files.deleteTempAndProgress(staging)
+                    partialByFile.remove(id)
+                } else if (writtenInFile.get() > 0) {
+                    partialByFile[id] = writtenInFile.get()
+                }
                 failed++
                 consecutiveFailures++
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                files.delete(staging)
+                // A process death may leave a fsynced partial large download;
+                // its progress file decides what can safely resume later.
+                if (file.size <= HostApi.WHOLE_RESPONSE_MAX_BYTES) {
+                    files.deleteTempAndProgress(staging)
+                    partialByFile.remove(id)
+                } else if (writtenInFile.get() > 0) {
+                    partialByFile[id] = writtenInFile.get()
+                }
                 throw cancelled
             }
             // Three failures in a row is a real connection problem, not one odd
@@ -315,7 +378,7 @@ class MirrorEngine(
                 pause(job, "The PC stopped responding. Retry when it is reachable.")
                 break
             }
-            persist(job, plan, downloaded, skipped, failed, bytes, pending.size)
+            persist(job, plan, downloaded, skipped, failed, bytes, partialByFile.values.sum(), pending.size)
         }
 
         // Files the PC no longer lists are marked, not deleted: the person can
@@ -325,8 +388,8 @@ class MirrorEngine(
         }
 
         val remaining = (plan.pending.size - downloaded - skipped - failed).coerceAtLeast(0)
-        val done = (plan.files.size - remaining).coerceAtLeast(0)
-        val bytesDone = (plan.totalBytes - plan.pendingBytes + bytes).coerceAtLeast(0)
+        val done = (plan.present + downloaded).coerceAtMost(plan.files.size)
+        val bytesDone = (plan.totalBytes - plan.pendingBytes + bytes + partialByFile.values.sum()).coerceAtLeast(0)
         val paused = db.mirrorDao().find(job.rootId)?.state == STATE_PAUSED
         if (paused) {
             return Report(downloaded, skipped, failed, bytes, STATE_PAUSED, db.mirrorDao().find(job.rootId)?.message)
@@ -359,19 +422,27 @@ class MirrorEngine(
         skipped: Int,
         failed: Int,
         bytes: Long,
+        partialBytes: Long,
         requested: Int,
     ) {
         val now = System.currentTimeMillis()
         val remaining = (requested - downloaded - skipped - failed).coerceAtLeast(0)
+        // Pause/Stop can be written while a large file is still moving. Progress
+        // must never resurrect the old RUNNING row over that user decision.
+        val current = db.mirrorDao().find(job.rootId) ?: job
         db.mirrorDao().upsert(
-            job.copy(
+            current.copy(
                 total = plan.files.size,
-                done = (plan.files.size - remaining).coerceAtLeast(0),
+                done = (plan.present + downloaded).coerceAtMost(plan.files.size),
                 skipped = skipped,
                 failed = failed,
                 bytesTotal = plan.totalBytes,
-                bytesDone = (plan.totalBytes - plan.pendingBytes + bytes).coerceAtLeast(0),
-                message = if (remaining > 0) "$remaining left in this pass" else null,
+                bytesDone = (plan.totalBytes - plan.pendingBytes + bytes + partialBytes).coerceAtLeast(0),
+                message = if (current.state == STATE_RUNNING) {
+                    if (remaining > 0) "$remaining left in this pass" else null
+                } else {
+                    current.message
+                },
                 updatedAt = now,
             ),
         )

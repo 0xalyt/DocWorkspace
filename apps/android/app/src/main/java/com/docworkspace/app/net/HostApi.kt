@@ -1,6 +1,8 @@
 package com.docworkspace.app.net
 
 import com.google.gson.Gson
+import com.docworkspace.app.core.DownloadProgressCodec
+import com.docworkspace.app.core.LargeDownloadProgress
 import okhttp3.ConnectionSpec
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -103,8 +105,8 @@ class HostApi(
     class DownloadResult(val size: Long, val rev: Long, val contentHash: String)
 
     companion object {
-        /** Keep one document from exhausting the phone; the host enforces this too. */
-        const val MAX_TRANSFER_BYTES: Long = 64L * 1024 * 1024
+        /** Above this size a document must use ranged, resumable download rather than one response. */
+        const val WHOLE_RESPONSE_MAX_BYTES: Long = 64L * 1024 * 1024
     }
 
     fun health(): HealthDto =
@@ -167,15 +169,43 @@ class HostApi(
     )
 
     /**
-     * Streams a document into [target] (a temporary file owned by the caller),
-     * hashing as it writes. Nothing is promoted into place here: the caller
-     * verifies and moves the file, so a failed download never destroys the
-     * previous verified copy.
+     * Streams a document into [target] (a temporary file owned by the caller).
+     * Small files keep the original one-response path. Large files use ranged
+     * chunks and the sibling progress file written by this method, so a process
+     * death can resume only bytes that were fsynced and confirmed locally.
+     * Nothing is promoted into place here: the caller verifies and moves the
+     * file, so a failed download never destroys the previous verified copy.
      */
     fun downloadTo(
         fileId: String,
         target: java.io.File,
+        expectedSize: Long = 0,
         onProgress: (written: Long, total: Long) -> Unit = { _, _ -> },
+    ): DownloadResult {
+        if (expectedSize <= WHOLE_RESPONSE_MAX_BYTES) {
+            try {
+                return downloadWholeTo(fileId, target, onProgress)
+            } catch (error: ApiException) {
+                if (error.code != 413) throw error
+                // A stale listing can hide the real size. The host's 413 is
+                // safe because it is produced before the large body is read.
+            }
+        }
+        return downloadLargeTo(fileId, target, onProgress)
+    }
+
+    fun downloadInfo(fileId: String): DownloadInfoDto = ApiJson.decode(
+        "/v1/file/$fileId/download-info",
+        get("/v1/file/$fileId/download-info"),
+        gson,
+        DownloadInfoDto::class.java,
+    )
+
+    /** The original whole-response path, kept for small files where one round trip is cheaper. */
+    private fun downloadWholeTo(
+        fileId: String,
+        target: java.io.File,
+        onProgress: (written: Long, total: Long) -> Unit,
     ): DownloadResult {
         val request = authorized("/v1/file/$fileId/content")
         client.newCall(request).execute().use { response ->
@@ -185,9 +215,9 @@ class HostApi(
             val body = response.body ?: throw IOException("The PC sent no content")
             val total = response.header("x-content-size")?.toLongOrNull()
                 ?: body.contentLength()
-            if (total > MAX_TRANSFER_BYTES) {
+            if (total > WHOLE_RESPONSE_MAX_BYTES) {
                 target.delete()
-                throw IOException("This document is larger than the 64 MiB transfer limit")
+                throw IOException("This document is larger than the 64 MiB single-response limit")
             }
             val declared = response.header("x-content-sha256")
             val digest = MessageDigest.getInstance("SHA-256")
@@ -202,8 +232,8 @@ class HostApi(
                         out.write(buffer, 0, read)
                         digest.update(buffer, 0, read)
                         written += read
-                        if (written > MAX_TRANSFER_BYTES) {
-                            throw IOException("The PC sent more than the 64 MiB transfer limit")
+                        if (written > WHOLE_RESPONSE_MAX_BYTES) {
+                            throw IOException("The PC sent more than the 64 MiB single-response limit")
                         }
                         onProgress(written, total)
                     }
@@ -230,6 +260,204 @@ class HostApi(
                 contentHash = response.header("x-content-hash").orEmpty(),
             )
         }
+    }
+
+    private fun progressFileFor(target: java.io.File): java.io.File =
+        java.io.File(target.parentFile, target.name + ".progress")
+
+    private fun readProgress(file: java.io.File): LargeDownloadProgress? =
+        runCatching { DownloadProgressCodec.decode(file.readText()) }.getOrNull()
+
+    private fun writeProgress(file: java.io.File, bytes: Long, info: DownloadInfoDto) {
+        val temp = java.io.File(file.parentFile, file.name + ".tmp")
+        val line = DownloadProgressCodec.encode(
+            LargeDownloadProgress(
+                confirmedBytes = bytes,
+                size = info.size,
+                rev = info.rev,
+                contentHash = info.contentHash,
+                sha256 = info.sha256,
+            ),
+        )
+        java.io.FileOutputStream(temp).use { out ->
+            out.write(line.toByteArray(Charsets.US_ASCII))
+            out.flush()
+            out.fd.sync()
+        }
+        try {
+            java.nio.file.Files.move(
+                temp.toPath(),
+                file.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: Exception) {
+            java.nio.file.Files.move(
+                temp.toPath(),
+                file.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
+    }
+
+    private fun sha256File(target: java.io.File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        target.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun truncateTo(target: java.io.File, bytes: Long) {
+        java.io.RandomAccessFile(target, "rw").use { file ->
+            file.setLength(bytes)
+            file.fd.sync()
+        }
+    }
+
+    /** Range-download one exactly bounded chunk and fsync it before progress is recorded. */
+    private fun downloadRangeChunk(fileId: String, target: java.io.File, offset: Long, length: Long) {
+        val endInclusive = offset + length - 1
+        val builder = Request.Builder()
+            .url("$base/v1/file/$fileId/content")
+            .get()
+            .header("Range", "bytes=$offset-$endInclusive")
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        client.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw ApiException(response.code, "ranged download failed", response.body?.string().orEmpty())
+            }
+            if (response.code != 206) {
+                throw IOException("The PC did not honour the byte range")
+            }
+            val body = response.body ?: throw IOException("The PC sent no chunk")
+            var written = 0L
+            java.io.FileOutputStream(target, true).use { out ->
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (written < length) {
+                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), length - written).toInt())
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        written += read
+                    }
+                }
+                out.flush()
+                out.fd.sync()
+            }
+            if (written != length) {
+                throw IOException("The transfer stopped inside a chunk ($written of $length bytes)")
+            }
+        }
+    }
+
+    /**
+     * Resumable large download. A length without a matching progress file is
+     * never trusted: a process can die inside a chunk. Extra bytes beyond the
+     * last confirmed progress are truncated away, exactly as on the host's
+     * upload path, before another byte is appended.
+     */
+    private fun downloadLargeTo(
+        fileId: String,
+        target: java.io.File,
+        onProgress: (written: Long, total: Long) -> Unit,
+    ): DownloadResult {
+        val progress = progressFileFor(target)
+        target.parentFile?.mkdirs()
+        val saved = readProgress(progress)
+        val cheapMeta = if (saved != null) runCatching { meta(fileId) }.getOrNull() else null
+        val info = if (
+            saved != null &&
+            cheapMeta != null &&
+            cheapMeta.size == saved.size &&
+            cheapMeta.rev == saved.rev &&
+            cheapMeta.contentHash == saved.contentHash &&
+            saved.sha256.length == 64
+        ) {
+            // The unchanged BLAKE3/revision identity proves these confirmed
+            // bytes still belong to the same content. Reusing the SHA-256
+            // avoids rereading a multi-gigabyte file on the PC for every resume.
+            DownloadInfoDto(
+                ok = true,
+                fileId = fileId,
+                rev = saved.rev,
+                size = saved.size,
+                contentHash = saved.contentHash,
+                sha256 = saved.sha256,
+            )
+        } else {
+            if (saved != null && cheapMeta != null) {
+                // The content identity changed. Old partial bytes cannot be a
+                // prefix of the new file merely because they share a file id.
+                target.delete()
+                progress.delete()
+            }
+            downloadInfo(fileId)
+        }
+        val total = info.size
+        if (!info.ok || total < 0 || info.sha256.length != 64) {
+            throw IOException("The PC could not prove the large file before download")
+        }
+
+        if (target.isFile && target.length() == total) {
+            if (sha256File(target).equals(info.sha256, ignoreCase = true)) {
+                progress.delete()
+                onProgress(total, total)
+                return DownloadResult(total, info.rev, info.contentHash)
+            }
+            target.delete()
+            progress.delete()
+        }
+
+        val currentProgress = readProgress(progress)
+        var confirmed = if (currentProgress?.contentHash == info.contentHash && currentProgress.sha256 == info.sha256) {
+            currentProgress.confirmedBytes
+        } else {
+            0L
+        }
+        if (target.isFile) {
+            val length = target.length()
+            when {
+                length > total || confirmed <= 0L -> {
+                    target.delete()
+                    progress.delete()
+                    confirmed = 0L
+                }
+                length > confirmed -> {
+                    truncateTo(target, confirmed)
+                }
+                length < confirmed -> {
+                    target.delete()
+                    progress.delete()
+                    confirmed = 0L
+                }
+            }
+        } else {
+            confirmed = 0L
+            progress.delete()
+        }
+
+        if (confirmed > 0) onProgress(confirmed, total)
+        val chunkBytes = 4L * 1024 * 1024
+        while (confirmed < total) {
+            val amount = minOf(chunkBytes, total - confirmed)
+            downloadRangeChunk(fileId, target, confirmed, amount)
+            confirmed += amount
+            writeProgress(progress, confirmed, info)
+            onProgress(confirmed, total)
+        }
+        if (!sha256File(target).equals(info.sha256, ignoreCase = true)) {
+            target.delete()
+            progress.delete()
+            throw IOException("downloaded content failed end-to-end integrity check")
+        }
+        progress.delete()
+        return DownloadResult(total, info.rev, info.contentHash)
     }
 
     fun pushOp(op: OpPushRequest): OpResult =

@@ -122,6 +122,17 @@ data class FileMetaDto(
     @SerializedName("access_mode") val accessMode: String = "EDIT",
 )
 
+data class DownloadInfoDto(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("content_hash") val contentHash: String = "",
+    @SerializedName("sha256") val sha256: String = "",
+    @SerializedName("error") val error: String? = null,
+    @SerializedName("detail") val detail: String? = null,
+)
+
 data class VersionDto(
     @SerializedName("version_id") val versionId: String = "",
     @SerializedName("rev") val rev: Long = 0,

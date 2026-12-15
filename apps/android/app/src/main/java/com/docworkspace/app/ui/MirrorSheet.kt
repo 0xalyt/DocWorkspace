@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.docworkspace.app.core.MirrorProgress
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.data.MirrorEntity
 import com.docworkspace.app.sync.MirrorEngine
@@ -331,7 +332,7 @@ private fun PlanFact(value: String, label: String) {
 
 @Composable
 private fun JobProgress(job: MirrorEntity) {
-    val fraction = if (job.total > 0) (job.done.toFloat() / job.total).coerceIn(0f, 1f) else 0f
+    val fraction = MirrorProgress.fraction(job.bytesDone, job.bytesTotal, job.done, job.total)
     val percent = (fraction * 100).toInt()
     val done = job.state != MirrorEngine.STATE_RUNNING && job.state != MirrorEngine.STATE_PAUSED
     Column(
@@ -370,15 +371,20 @@ private fun JobProgress(job: MirrorEntity) {
         ProgressTrack(fraction, active = job.state == MirrorEngine.STATE_RUNNING)
         Spacer(Modifier.height(8.dp))
         Text(
-            (job.message ?: "").ifBlank {
-                "${StoragePolicy.formatBytes(job.bytesDone)} of ${StoragePolicy.formatBytes(job.bytesTotal)}"
-            },
+            "${StoragePolicy.formatBytes(job.bytesDone)} of ${StoragePolicy.formatBytes(job.bytesTotal)}",
             style = MaterialTheme.typography.bodySmall,
             color = DocColors.Muted,
         )
+        if (!job.message.isNullOrBlank()) {
+            Text(
+                job.message.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Faint,
+            )
+        }
         if (job.skipped > 0) {
             Text(
-                "${job.skipped} skipped — usually files over the 64 MB limit",
+                "${job.skipped} skipped — unavailable or not safely readable",
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Faint,
             )
@@ -412,7 +418,7 @@ fun ProgressTrack(fraction: Float, active: Boolean) {
  */
 @Composable
 fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
-    val fraction = if (job.total > 0) (job.done.toFloat() / job.total).coerceIn(0f, 1f) else 0f
+    val fraction = MirrorProgress.fraction(job.bytesDone, job.bytesTotal, job.done, job.total)
     Row(
         Modifier
             .fillMaxWidth()

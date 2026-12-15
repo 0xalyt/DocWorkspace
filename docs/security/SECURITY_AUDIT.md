@@ -135,7 +135,7 @@ Fix:
 - Android `HostApi.downloadTo` enforces the same constant before and during the
   stream, deletes the `.part` file and reports a storage error.
 
-Residual: files above 64 MiB remain PC-only. There is no range/chunked transfer.
+Residual after the later ranged-transfer work: whole responses above 64 MiB are still refused, but ranged large downloads are supported with end-to-end integrity. Storage exhaustion is bounded by policy, not eliminated.
 
 ### S5 — identity corruption and rotation
 
@@ -250,8 +250,9 @@ These were reviewed and did not need a change:
 - **Local credential protection.** Windows private key is DPAPI-sealed; Android
   uses `EncryptedSharedPreferences` with `MasterKey` AES-256-GCM and
   AES-256-SIV key encryption. No secrets in Room or plain files.
-- **Transport limits.** 64 MiB body cap, 10-second TLS handshake timeout, 5 s
-  SQLite busy timeout, streamed download hashing.
+- **Transport limits.** 64 MiB whole-body cap, bounded streamed ranges for
+  large downloads, 10-second TLS handshake timeout, 5 s SQLite busy timeout,
+  streamed download hashing.
 - **No cloud surface.** No analytics, telemetry, crash uploader, relay or
   account service is present in the code or manifest.
 

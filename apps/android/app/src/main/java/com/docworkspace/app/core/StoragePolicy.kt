@@ -59,7 +59,15 @@ object StoragePolicy {
             value /= 1024
             unit++
         }
-        return if (value >= 10) "${value.toLong()} ${units[unit]}"
-        else String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
+        if (value < 10) return String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
+        // Above 10, whole units are calmer for exact values, but discarding a
+        // half megabyte/gigabyte can make two different byte counts look the
+        // same. Keep one honest decimal when it carries information.
+        val tenth = kotlin.math.round(value * 10) / 10
+        return if (tenth % 1.0 == 0.0) {
+            "${tenth.toLong()} ${units[unit]}"
+        } else {
+            String.format(java.util.Locale.US, "%.1f %s", tenth, units[unit])
+        }
     }
 }

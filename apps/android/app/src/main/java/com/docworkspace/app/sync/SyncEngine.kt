@@ -334,13 +334,14 @@ class SyncEngine(
             val target = files.fileFor(entry)
             val staging = files.tempFor(target)
             val download = try {
-                client.downloadTo(entry.fileId, staging)
+                client.downloadTo(entry.fileId, staging, expectedSize = meta.size)
             } catch (error: Exception) {
-                files.delete(staging)
+                val goneOnHost = error is ApiException && (error.code == 404 || error.code == 410)
+                if (goneOnHost || meta.size <= HostApi.WHOLE_RESPONSE_MAX_BYTES) files.deleteTempAndProgress(staging)
                 throw error
             }
             if (meta.size > 0 && download.size != meta.size) {
-                files.delete(staging)
+                files.deleteTempAndProgress(staging)
                 return Refresh.FAILED
             }
             files.promote(staging, target)
@@ -745,10 +746,10 @@ class SyncEngine(
         val download = try {
             client.downloadTo(conflict.fileId, staging)
         } catch (_: IOException) {
-            files.delete(staging)
+            files.deleteTempAndProgress(staging)
             return false
         } catch (_: ApiException) {
-            files.delete(staging)
+            files.deleteTempAndProgress(staging)
             return false
         }
         files.promote(staging, target)

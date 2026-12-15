@@ -285,9 +285,9 @@ version snapshot where size permits.
   until the create/organise phase introduces node ids.
 - **Retry exhaustion is per operation, not per file.** A user who ignores
   "Needs attention" keeps the bytes but stops automatic progress.
-- **No chunked transfer.** A file within the 64 MiB ceiling is read into memory
-  by the host and streamed to the phone; a file above it is refused with
-  `FILE_TOO_LARGE` on both sides.
+- **Large-file transfer is chunked but not yet a persistent user-visible job.**
+  Whole responses remain capped at 64 MiB; larger downloads use ranged chunks,
+  fsynced partial files and end-to-end SHA-256 before promotion.
 
 ## 11. Invariants that must survive the change
 

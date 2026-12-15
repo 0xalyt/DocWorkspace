@@ -45,6 +45,21 @@ async fn send(router: &axum::Router, request: Request<Body>) -> (StatusCode, ser
     (status, value)
 }
 
+
+async fn send_bytes(
+    router: &axum::Router,
+    request: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let response = router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024 * 1024)
+        .await
+        .unwrap()
+        .to_vec();
+    (status, headers, bytes)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn host_protocol_end_to_end() {
     // Isolated data dir: no user state is touched.
@@ -1280,6 +1295,115 @@ async fn host_protocol_end_to_end() {
         .read_dir()
         .map(|mut rows| rows.next().is_none())
         .unwrap_or(false));
+
+    // ---- Ranged large download: streamed chunks cross the old whole-body cap --
+    let large_path = root_dir.join("Phone uploads/large-download.bin");
+    let large_len = 70 * 1024 * 1024usize;
+    {
+        let mut out = std::fs::File::create(&large_path).unwrap();
+        use std::io::Write;
+        let mut block = vec![0u8; 1024 * 1024];
+        for (index, byte) in block.iter_mut().enumerate() {
+            *byte = ((index * 17 + 23) % 251) as u8;
+        }
+        let mut written = 0usize;
+        while written < large_len {
+            let amount = (large_len - written).min(block.len());
+            // Change one byte per block so every megabyte is distinguishable.
+            block[0] = (written / block.len()) as u8;
+            out.write_all(&block[..amount]).unwrap();
+            written += amount;
+        }
+        out.sync_all().unwrap();
+    }
+    index::scan_roots().unwrap();
+    let large_entry = index::list_dir(&root.root_id, "Phone uploads")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == "large-download.bin")
+        .unwrap();
+    let large_id = large_entry.file_id.clone().unwrap();
+    let expected_sha = util::sha256_file(&large_path).unwrap();
+
+    let (status, info) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/file/{large_id}/download-info"),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(info["size"], large_len as i64);
+    assert_eq!(info["sha256"], expected_sha);
+
+    // The old whole-file route still honestly refuses to allocate/send this as one body.
+    let (status, whole) = send(
+        &router,
+        request("GET", &format!("/v1/file/{large_id}/content"), Some(&token), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(whole["error"], "FILE_TOO_LARGE");
+
+    let range_request = |start: usize, end: usize| {
+        Request::builder()
+            .method("GET")
+            .uri(format!("/v1/file/{large_id}/content"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("range", format!("bytes={start}-{end}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let first_len = 4 * 1024 * 1024;
+    let (status, headers, first) = send_bytes(&router, range_request(0, first_len - 1)).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(first.len(), first_len);
+    assert_eq!(
+        headers["content-range"].to_str().unwrap(),
+        format!("bytes 0-{}/{large_len}", first_len - 1)
+    );
+    let disk_prefix = std::fs::read(&large_path).unwrap()[..first_len].to_vec();
+    assert_eq!(first, disk_prefix);
+
+    // Even a larger range is capped at a bounded chunk rather than becoming a
+    // memory-backed whole-file response.
+    let (status, headers, capped) = send_bytes(&router, range_request(first_len, first_len + 9 * 1024 * 1024 - 1)).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(capped.len(), 8 * 1024 * 1024);
+    assert_eq!(
+        headers["content-length"].to_str().unwrap(),
+        (8 * 1024 * 1024).to_string()
+    );
+
+    let final_start = large_len - 1024;
+    let (status, _, tail) = send_bytes(&router, range_request(final_start, large_len - 1)).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    let disk_tail = std::fs::read(&large_path).unwrap()[final_start..].to_vec();
+    assert_eq!(tail, disk_tail);
+
+    let (status, _, _) = send_bytes(&router, range_request(large_len, large_len + 10)).await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+
+    // Hash metadata notices a same-path external modification instead of
+    // letting chunks from two versions be stitched into a false file.
+    std::fs::write(&large_path, b"changed after indexing").unwrap();
+    let (status, changed) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/file/{large_id}/download-info"),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(changed["error"], "EXTERNAL_MODIFIED");
+    std::fs::remove_file(&large_path).unwrap();
+    index::scan_roots().unwrap();
 
     // Content that lies about its hash is refused.
     let (_, body) = send(

@@ -204,9 +204,10 @@ writes temp → promote → updates the cache entry.
 
 `MirrorEngine.plan` = `/v1/files` + local cache/draft/outbox sets → pending list
 by rev/hash/size/missing-bytes → `roomBytes` from quota and free disk.
-`start` writes the job row *then* runs. `runLocked` per file: 64 MiB ceiling →
-`StoragePolicy.canPrepare` → temp download → size check → promote → cache row
-(pinned) → progress persisted each file. Three consecutive failures pause.
+`start` writes the job row *then* runs. `runLocked` per file:
+`StoragePolicy.canPrepare` → whole download ≤64 MiB or ranged resumable download
+above it → size check → promote → cache row
+(pinned) → progress persisted per confirmed chunk/file. Three consecutive failures pause.
 `keepUp(25)` runs on every sync for `KEEP` jobs; `PAUSED` is respected,
 `CANCELLED` is excluded by `MirrorDao.keepers()`. Files the PC no longer lists
 are flagged `hostDeleted` — never deleted locally.
@@ -216,7 +217,7 @@ are flagged `hostDeleted` — never deleted locally.
 | Failure | Recovery | Where |
 |---|---|---|
 | Phone killed mid-push | `requeueStale()` returns `SYNCING` → `QUEUED`; same op id replays idempotently | `OutboxDao` |
-| Phone killed mid-download | `.part` temp deleted or overwritten next pass; cache row never claimed | `FileStore`/`MirrorEngine` |
+| Phone killed mid-download | small `.part` deleted/overwritten; large `.part` resumes only from fsynced progress and unconfirmed bytes are truncated | `FileStore`/`HostApi`/`MirrorEngine` |
 | Phone killed mid-mirror | `parkRunning()` marks `RUNNING` → `PAUSED` | `MirrorDao`, `MirrorEngine.recover` |
 | Phone loses the Room draft row but the journal file survived | `recoverOrphanDrafts()` rebuilds it | `Repository` |
 | Host dies mid-write | temp file unverified → discarded; ledger decides on restart | `ops.rs`, `recovery.rs` |
@@ -280,8 +281,9 @@ lockout, plaintext databases, no per-source rate limiting.
 3. **One metadata request per cached document** on pull. Fine for tens of
    documents, linear network cost for thousands — and the new whole-share
    mirror makes thousands reachable.
-4. **No chunked transfer.** A 64 MiB ceiling is a hard wall, not a policy; a
-   single large video in a kept share can never arrive.
+4. **Partial large downloads have no age-based cleanup.** Ranged transfer
+   works and Storage exposes/deletes interrupted partials, but stale partials
+   are not reclaimed automatically.
 5. **Mirror keys on `file_id`, not on path.** A rename on the PC makes the old
    row `hostDeleted` and the new file a fresh download: correct bytes, duplicate
    pinned copies, confusing Offline list.
