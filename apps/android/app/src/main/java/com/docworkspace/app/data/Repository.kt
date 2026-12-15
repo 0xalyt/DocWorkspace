@@ -1,8 +1,11 @@
 package com.docworkspace.app.data
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.docworkspace.app.core.DocSignals
 import com.docworkspace.app.core.HostAddress
+import com.docworkspace.app.core.ImportPlan
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.OutboxState
@@ -23,11 +26,14 @@ import com.docworkspace.app.net.VersionContentDto
 import com.docworkspace.app.net.VersionDto
 import com.docworkspace.app.sync.MirrorEngine
 import com.docworkspace.app.sync.SyncEngine
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -48,6 +54,9 @@ class Repository(
 
     /** Serialises journal writes with queueing so an autosave cannot slip between. */
     private val draftLock = Mutex()
+
+    /** Import copying and orphan cleanup must never see each other's half-written state. */
+    private val importLock = Mutex()
 
     /**
      * Writes are versioned at the moment a save is requested. A slow autosave
@@ -400,6 +409,7 @@ class Repository(
         val host = db.hostDao().first()
         if (host != null) {
             db.hostDao().clear()
+            db.shareDao().clear()
             secrets.clearToken(host.id)
         }
         db.cacheDao().all().forEach {
@@ -417,7 +427,43 @@ class Repository(
         files.clearAll()
     }
 
-    suspend fun roots(): Result<List<RootDto>> = routed("GET /v1/roots") { client -> client.roots() }
+    suspend fun roots(): Result<List<RootDto>> {
+        val result = routed("GET /v1/roots") { client -> client.roots() }
+        result.onSuccess { roots ->
+            val now = System.currentTimeMillis()
+            db.withTransaction {
+                db.shareDao().clear()
+                db.shareDao().upsertAll(
+                    roots.map {
+                        ShareEntity(
+                            rootId = it.rootId,
+                            name = it.name,
+                            kind = it.kind,
+                            accessMode = it.accessMode,
+                            paused = it.paused,
+                            missing = it.missing,
+                            updatedAt = now,
+                        )
+                    },
+                )
+            }
+        }
+        return result
+    }
+
+    /** Last share metadata the PC confirmed; used only to preserve offline intent. */
+    suspend fun cachedShares(): List<RootDto> = withContext(Dispatchers.IO) {
+        db.shareDao().all().map {
+            RootDto(
+                rootId = it.rootId,
+                name = it.name,
+                kind = it.kind,
+                accessMode = it.accessMode,
+                paused = it.paused,
+                missing = it.missing,
+            )
+        }
+    }
 
     suspend fun tree(rootId: String, dir: String): Result<List<EntryDto>> = withContext(Dispatchers.IO) {
         guarded("GET /v1/tree") {
@@ -935,6 +981,196 @@ class Repository(
         }
     }
 
+    data class ImportFailure(val name: String, val reason: String)
+    data class ImportReport(val queued: Int, val failed: List<ImportFailure>)
+
+    private class ImportTooLarge : IOException("import is larger than the single-upload limit")
+
+    private data class ImportSource(val uri: Uri, val name: String, val sizeBytes: Long?)
+
+    private fun importSource(uri: Uri): ImportSource {
+        var name: String? = null
+        var size: Long? = null
+        runCatching {
+            appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIndex >= 0 && !cursor.isNull(nameIndex)) name = cursor.getString(nameIndex)
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex)
+                }
+            }
+        }
+        val fallback = Uri.decode(uri.lastPathSegment.orEmpty()).substringAfterLast('/')
+        return ImportSource(uri, (name ?: fallback).ifBlank { "imported-file" }, size)
+    }
+
+    /**
+     * Copies a content URI before any queue row exists. The source document is
+     * allowed to disappear afterward; the outbox must never point back at it.
+     */
+    private fun copyImportPayload(uri: Uri, target: File): Long {
+        val input = appContext.contentResolver.openInputStream(uri)
+            ?: throw IOException("Android would not open the selected file")
+        val temp = files.tempFor(target)
+        temp.delete()
+        var total = 0L
+        try {
+            input.use { source ->
+                FileOutputStream(temp).use { out ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > ImportPlan.MAX_IMPORT_BYTES) throw ImportTooLarge()
+                        out.write(buffer, 0, read)
+                    }
+                    out.flush()
+                    out.fd.sync()
+                }
+            }
+            files.promote(temp, target)
+            return total
+        } catch (error: Throwable) {
+            temp.delete()
+            target.delete()
+            throw error
+        }
+    }
+
+    /**
+     * Removes payload bytes whose outbox row was never written because the
+     * process died between copy and queue. App startup calls this before any
+     * new import can begin; the import lock covers later calls.
+     */
+    suspend fun cleanupOrphanImportPayloads() = withContext(Dispatchers.IO) {
+        val referenced = db.outboxDao().all()
+            .map { it.payloadPath }
+            .filter { it.isNotBlank() }
+            .toSet()
+        files.payloadDir.listFiles()?.forEach { file ->
+            if (file.name.endsWith(".part") || file.absolutePath !in referenced) file.delete()
+        }
+    }
+
+    /**
+     * Copies then queues real phone files as binary-safe create operations.
+     * Copying happens before the row is written, so a process death can never
+     * leave a queued import whose only bytes lived in another app's document.
+     */
+    suspend fun queueImportFiles(
+        rootId: String,
+        dirPath: String,
+        uris: List<Uri>,
+    ): ImportReport = importLock.withLock {
+        cleanupOrphanImportPayloads()
+        withContext(Dispatchers.IO) {
+            val failures = mutableListOf<ImportFailure>()
+            val sources = uris.map(::importSource)
+            val duplicates = ImportPlan.duplicateNames(sources.map { it.name })
+            val activePending = db.outboxDao().creates()
+                .filter {
+                    it.rootId == rootId &&
+                        it.dirPath == dirPath.trim('/') &&
+                        it.kind == "create_file" &&
+                        it.state != "FAILED"
+                }
+                .map { it.fileName.lowercase() }
+                .toSet()
+            var queued = 0
+            var reservedBytes = 0L
+            val usedAtBatchStart = files.usedBytes()
+
+            for (source in sources) {
+                val key = source.name.lowercase()
+                when {
+                    key in duplicates -> failures += ImportFailure(
+                        source.name,
+                        "Another selected file has the same Windows name.",
+                    )
+                    key in activePending -> failures += ImportFailure(
+                        source.name,
+                        "A file with that name is already waiting to be created here.",
+                    )
+                    else -> {
+                        val problem = ImportPlan.problemFor(source.name, source.sizeBytes)
+                        if (problem != null) {
+                            failures += ImportFailure(source.name, problem)
+                            continue
+                        }
+                        val usedBefore = usedAtBatchStart + reservedBytes
+                        val declaredSize = source.sizeBytes
+                        if (declaredSize != null) {
+                            val storageCheck = StoragePolicy.canPrepare(
+                                declaredSize,
+                                usedBefore,
+                                secrets.storageQuotaBytes,
+                                files.freeBytes(),
+                            )
+                            if (!storageCheck.allowed) {
+                                failures += ImportFailure(
+                                    source.name,
+                                    storageCheck.reason ?: "Not enough space in your storage limit.",
+                                )
+                                continue
+                            }
+                        }
+                        val opId = UUID.randomUUID().toString()
+                        val target = files.payloadFile(opId)
+                        try {
+                            val copiedBytes = copyImportPayload(source.uri, target)
+                            val storageCheck = StoragePolicy.canPrepare(
+                                copiedBytes,
+                                usedBefore,
+                                secrets.storageQuotaBytes,
+                                // The copied payload is already on disk in temp form;
+                                // add it back to evaluate the space before the copy began.
+                                files.freeBytes() + copiedBytes,
+                            )
+                            if (!storageCheck.allowed) {
+                                throw IOException(storageCheck.reason ?: "Not enough space in your storage limit.")
+                            }
+                            db.outboxDao().upsert(
+                                OutboxEntity(
+                                    opId = opId,
+                                    fileId = UUID.randomUUID().toString(),
+                                    baseRev = 0,
+                                    content = "",
+                                    hostHash = null,
+                                    state = "QUEUED",
+                                    attempts = 0,
+                                    lastError = null,
+                                    createdAt = System.currentTimeMillis(),
+                                    kind = "create_file",
+                                    rootId = rootId,
+                                    dirPath = dirPath.trim('/'),
+                                    fileName = source.name,
+                                    payloadPath = target.absolutePath,
+                                    payloadBytes = copiedBytes,
+                                ),
+                            )
+                            queued++
+                            reservedBytes += copiedBytes
+                        } catch (_: ImportTooLarge) {
+                            failures += ImportFailure(
+                                source.name,
+                                "Larger than ${ImportPlan.MAX_IMPORT_LABEL}. Large-file import needs resumable upload, which is not built yet.",
+                            )
+                        } catch (error: Exception) {
+                            target.delete()
+                            failures += ImportFailure(
+                                source.name,
+                                error.message ?: "Android could not copy this file into DocWorkspace.",
+                            )
+                        }
+                    }
+                }
+            }
+            ImportReport(queued, failures)
+        }
+    }
+
     /**
      * Queues a new file for the PC and returns immediately. Nothing is sent
      * here: the row is durable first, so a process death or a lost network
@@ -1131,6 +1367,7 @@ class Repository(
         val op = db.outboxDao().find(opId) ?: return@withContext false
         if (op.state != "FAILED") return@withContext false
         db.outboxDao().delete(opId)
+        OutboxPayload.deleteFor(op)
         true
     }
 
@@ -1177,7 +1414,7 @@ class Repository(
             free = files.freeBytes(),
             cache = files.sizeOf(files.cacheDir),
             offline = files.sizeOf(files.offlineDir),
-            journal = files.sizeOf(files.journalDir),
+            journal = files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir),
             copies = files.localCopies(),
             entries = db.cacheDao().all(),
         )

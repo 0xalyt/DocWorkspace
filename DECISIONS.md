@@ -396,7 +396,31 @@ Automatic reconnection must not weaken pairing or let a copied multicast adverti
 
 ---
 
+## A-14 — Imported Phone Files Are Copied Before They Are Queued
+
+**Status:** IMPLEMENTED IN ANDROID FILE IMPORT WORK
+
+**Category:** Data protection/Sync
+
+### Decision
+- A file chosen for import is copied into app-owned payload storage and fsynced before its `create_file` outbox row is written.
+- The outbox row must never depend on the original content URI or source file remaining available.
+- Payload bytes are streamed, never decoded as text and never held as one full in-memory base64 string.
+- A missing or length-changed staged payload becomes a visible terminal failure; sync must not upload partial bytes as if they were the file.
+- Successful reconciliation, explicit discard, unpair cleanup and startup orphan cleanup must remove staged payload bytes.
+
+### Rationale
+The Android picker grants access to files owned by other applications, and that access can disappear. Data protection therefore starts before the first network request.
+
+### Trade-offs
+- Imports temporarily use additional phone storage before they reach the PC.
+- Single-request imports remain capped; large files need a chunked/resumable protocol rather than silent degradation.
+
+
+
+---
+
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule.

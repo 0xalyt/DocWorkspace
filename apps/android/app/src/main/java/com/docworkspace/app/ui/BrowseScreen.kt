@@ -3,6 +3,8 @@ package com.docworkspace.app.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -160,6 +162,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // New files/folders exist as durable outbox rows before the PC sees them.
     var pendingCreates by remember { mutableStateOf<List<OutboxEntity>>(emptyList()) }
     var showCreate by remember { mutableStateOf(false) }
+    var importBusy by remember { mutableStateOf("") }
     // Keeping the whole share on the phone: one durable job, shown as a strip
     // under the header so progress is visible without opening anything.
     var showShareSync by remember { mutableStateOf(false) }
@@ -212,6 +215,69 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     suspend fun loadPendingCreates() {
         pendingCreates = withContext(Dispatchers.IO) { repo.pendingCreates() }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val ownerId = rootId
+        if (ownerId == null) {
+            controller.setNotice(
+                "Nothing to import into",
+                "Choose a shared folder on your PC first.",
+                Tone.WARNING,
+            )
+            return@rememberLauncherForActivityResult
+        }
+        val ownerName = roots.firstOrNull { it.rootId == ownerId }?.name ?: "your PC"
+        val destination = path.joinToString("/")
+        importBusy = if (uris.size == 1) {
+            "Copying 1 file safely on this phone…"
+        } else {
+            "Copying ${uris.size} files safely on this phone…"
+        }
+        scope.launch {
+            val report = withContext(Dispatchers.IO) {
+                repo.queueImportFiles(ownerId, destination, uris)
+            }
+            importBusy = ""
+            loadPendingCreates()
+            val failureText = if (report.failed.isEmpty()) {
+                ""
+            } else {
+                report.failed.take(3).joinToString("\n") { "• ${it.name}: ${it.reason}" } +
+                    if (report.failed.size > 3) "\n• ${report.failed.size - 3} more" else ""
+            }
+            val title = when {
+                report.queued > 0 && report.failed.isNotEmpty() -> "Some files are waiting for Windows"
+                report.queued > 0 -> if (report.queued == 1) "File saved on this phone" else "Files saved on this phone"
+                else -> "Nothing was imported"
+            }
+            val body = buildString {
+                if (report.queued > 0) {
+                    append(
+                        if (report.queued == 1) {
+                            "1 file was copied byte-for-byte and queued for $ownerName"
+                        } else {
+                            "${report.queued} files were copied byte-for-byte and queued for $ownerName"
+                        },
+                    )
+                    if (destination.isNotBlank()) append(" / $destination")
+                    append(". Nothing is claimed as created until the PC confirms.")
+                }
+                if (failureText.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\nNot queued:\n")
+                    append(failureText)
+                }
+            }
+            controller.setNotice(
+                title,
+                body,
+                if (report.failed.isNotEmpty()) Tone.WARNING else Tone.INFO,
+            )
+            if (report.queued > 0) controller.syncNow(announce = false)
+        }
     }
 
     fun loadDir(id: String, dir: String, showLoading: Boolean = true): kotlinx.coroutines.Job {
@@ -292,6 +358,14 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     }
 
     LaunchedEffect(Unit) {
+        // Share metadata is a last-known snapshot, not authorization. Seeding
+        // it before the network answer lets offline creation keep the same
+        // destination and edit restrictions after a cold start.
+        val remembered = withContext(Dispatchers.IO) { repo.cachedShares() }
+        if (roots.isEmpty() && remembered.isNotEmpty()) {
+            roots = remembered
+            if (rootId == null) rootId = remembered.firstOrNull()?.rootId
+        }
         loadAll()
         loadPendingCreates()
     }
@@ -834,7 +908,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     )
                     IconAction(
                         icon = DocIconKind.Plus,
-                        label = "Create a file or folder on the PC",
+                        label = "Create or import on the PC",
                         // A share can be a single file. The PC refuses every create
                         // there and the phone used to queue the op anyway, so the
                         // sheet promised something the host would always reject.
@@ -854,6 +928,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         val keeping = shareJob
         if (keeping != null && keeping.state != MirrorEngine.STATE_CANCELLED) {
             MirrorStrip(job = keeping, onOpen = { showShareSync = true })
+        }
+        if (importBusy.isNotEmpty()) {
+            ProgressLine(importBusy, null, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         }
 
         if (currentRoot?.isFile == true && path.isEmpty()) {
@@ -1008,7 +1085,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             failure != null -> DisconnectedContent(
                 failure = failure,
                 offline = offline,
+                pendingCreates = pendingCreates,
+                rootName = currentRoot?.name ?: "your PC",
                 onRetry = { loadAll() },
+                onRetryCreate = { controller.retrySync() },
+                onDiscardCreate = { op ->
+                    scope.launch {
+                        val removed = withContext(Dispatchers.IO) { repo.discardCreate(op.opId) }
+                        if (removed) loadPendingCreates()
+                    }
+                },
                 onOpenCached = ::openCached,
                 onSettings = { controller.selectTab(Tab.SETTINGS) },
             )
@@ -1415,6 +1501,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         controller.syncNow(announce = false)
                     }
                 }
+            },
+            onImport = {
+                showCreate = false
+                importLauncher.launch(arrayOf("*/*"))
             },
         )
     }
@@ -2218,6 +2308,7 @@ private fun BrowseRow(
                     color = if (entry.missing) DocColors.Danger else DocColors.Faint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 if (state != null && state != DocState.REMOTE && state != DocState.OFFLINE_PREPARED) {
                     Spacer(Modifier.width(8.dp))
@@ -2278,7 +2369,11 @@ private fun BrowseRow(
 private fun DisconnectedContent(
     failure: HostFailure,
     offline: List<CacheEntry>,
+    pendingCreates: List<OutboxEntity>,
+    rootName: String,
     onRetry: () -> Unit,
+    onRetryCreate: () -> Unit,
+    onDiscardCreate: (OutboxEntity) -> Unit,
     onOpenCached: (CacheEntry) -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -2347,6 +2442,48 @@ private fun DisconnectedContent(
                         color = DocColors.Faint,
                     )
                 }
+            }
+        }
+
+        if (pendingCreates.isNotEmpty()) {
+            item(key = "pending-offline-header") {
+                Column(Modifier.padding(top = 20.dp, bottom = 6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Being created",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DocColors.Muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "${pendingCreates.size} waiting",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DocColors.Faint,
+                        )
+                    }
+                    Text(
+                        "Saved on this phone first. The PC has not confirmed them yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Faint,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+            items(pendingCreates, key = { "offline-pending-${it.opId}" }) { op ->
+                PendingCreateRow(
+                    op = op,
+                    destination = listOfNotNull(
+                        rootName,
+                        op.dirPath.ifBlank { null },
+                        op.fileName,
+                    ).joinToString(" / "),
+                    onRetry = onRetryCreate,
+                    onDiscard = { onDiscardCreate(op) },
+                )
+                DividerLine(insetStart = 44)
             }
         }
 

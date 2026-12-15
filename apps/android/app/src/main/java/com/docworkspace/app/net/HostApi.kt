@@ -5,14 +5,53 @@ import okhttp3.ConnectionSpec
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.TlsVersion
+import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
+
+internal fun base64EncodedLength(bytes: Long): Long =
+    (bytes / 3) * 4 + if (bytes % 3 == 0L) 0 else 4
+
+/**
+ * Writes a file as one continuous JSON-safe base64 string. Chunks encode only
+ * whole three-byte groups until the final bytes, so no padding appears in the
+ * middle and memory use stays small even for a multi-megabyte import.
+ */
+internal fun writeFileAsBase64(payload: File, sink: okio.BufferedSink) {
+    val buffer = ByteArray(48 * 1024)
+    var leftover = ByteArray(0)
+    payload.inputStream().use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            val combined = ByteArray(leftover.size + read)
+            System.arraycopy(leftover, 0, combined, 0, leftover.size)
+            System.arraycopy(buffer, 0, combined, leftover.size, read)
+            val whole = combined.size / 3 * 3
+            if (whole > 0) {
+                sink.writeUtf8(
+                    android.util.Base64.encodeToString(
+                        combined,
+                        0,
+                        whole,
+                        android.util.Base64.NO_WRAP,
+                    ),
+                )
+            }
+            leftover = combined.copyOfRange(whole, combined.size)
+        }
+    }
+    if (leftover.isNotEmpty()) {
+        sink.writeUtf8(android.util.Base64.encodeToString(leftover, android.util.Base64.NO_WRAP))
+    }
+}
 
 /**
  * Minimal HTTPS client: TLS 1.3/1.2, pinned to one certificate, Bearer token
@@ -196,6 +235,51 @@ class HostApi(
     fun pushOp(op: OpPushRequest): OpResult =
         ApiJson.decode("/v1/ops", post("/v1/ops", gson.toJson(op)), gson, OpResult::class.java)
 
+    /**
+     * Binary-safe create without holding the file or its base64 form in memory.
+     * The JSON metadata is tiny; `content_b64` is streamed in small chunks as
+     * the final field. The host contract is unchanged.
+     */
+    fun pushBinaryCreateOp(op: OpPushRequest, payload: File): OpResult {
+        require(op.kind == "create_file") { "streaming upload is only for file creation" }
+        require(payload.isFile) { "payload file does not exist" }
+        val fields = mutableListOf<Pair<String, Any?>>(
+            "op_id" to op.opId,
+            "file_id" to op.fileId,
+            "base_rev" to op.baseRev,
+            "kind" to op.kind,
+            "content_hash" to op.contentHash,
+            "root_id" to op.rootId,
+            "dir_path" to op.dirPath,
+            "name" to op.name,
+        )
+        val metadata = fields.filter { it.second != null }.joinToString(",") { (name, value) ->
+            val encoded = when (value) {
+                is String -> gson.toJson(value)
+                else -> value.toString()
+            }
+            "\"" + name + "\":" + encoded
+        }
+        val prefix = "{" + metadata + ",\"content_b64\":\""
+        val suffix = "\"}"
+        val body = object : RequestBody() {
+            override fun contentType() = "application/json; charset=utf-8".toMediaType()
+
+            override fun contentLength(): Long {
+                val bytes = payload.length()
+                val encoded = base64EncodedLength(bytes)
+                return prefix.toByteArray(Charsets.UTF_8).size + encoded + suffix.toByteArray(Charsets.UTF_8).size
+            }
+
+            override fun writeTo(sink: okio.BufferedSink) {
+                sink.writeUtf8(prefix)
+                writeFileAsBase64(payload, sink)
+                sink.writeUtf8(suffix)
+            }
+        }
+        return ApiJson.decode("/v1/ops", post("/v1/ops", body), gson, OpResult::class.java)
+    }
+
     fun queryOp(opId: String): OpResult = ApiJson.decode(
         "/v1/ops/query",
         post("/v1/ops/query", gson.toJson(mapOf("op_id" to opId))),
@@ -223,10 +307,13 @@ class HostApi(
         }
     }
 
-    private fun post(path: String, json: String): String {
+    private fun post(path: String, json: String): String =
+        post(path, json.toRequestBody("application/json; charset=utf-8".toMediaType()))
+
+    private fun post(path: String, requestBody: RequestBody): String {
         val builder = Request.Builder()
             .url(base + path)
-            .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .post(requestBody)
         if (token != null) builder.header("Authorization", "Bearer $token")
         client.newCall(builder.build()).execute().use { response ->
             val body = response.body?.string().orEmpty()

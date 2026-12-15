@@ -19,6 +19,18 @@ interface HostDao {
 }
 
 @Dao
+interface ShareDao {
+    @Query("SELECT * FROM shares ORDER BY name COLLATE NOCASE")
+    suspend fun all(): List<ShareEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(shares: List<ShareEntity>)
+
+    @Query("DELETE FROM shares")
+    suspend fun clear()
+}
+
+@Dao
 interface CacheDao {
     @Query("SELECT * FROM cache_entries WHERE fileId = :fileId")
     suspend fun find(fileId: String): CacheEntry?

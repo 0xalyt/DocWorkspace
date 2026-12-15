@@ -10,13 +10,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [
         HostEntity::class,
+        ShareEntity::class,
         CacheEntry::class,
         DraftEntity::class,
         OutboxEntity::class,
         ConflictEntity::class,
         MirrorEntity::class,
     ],
-    version = 6,
+    version = 8,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -24,6 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun hostDao(): HostDao
+    abstract fun shareDao(): ShareDao
     abstract fun cacheDao(): CacheDao
     abstract fun draftDao(): DraftDao
     abstract fun outboxDao(): OutboxDao
@@ -102,6 +104,42 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Binary imports keep their bytes in a durable file and only a
+                // reference here. Existing text edits keep the empty defaults.
+                db.execSQL("ALTER TABLE outbox ADD COLUMN payloadPath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE outbox ADD COLUMN payloadBytes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Last-known share metadata. It is a convenience cache, never
+                // authorization: the PC still checks every operation.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS shares (" +
+                        "rootId TEXT NOT NULL PRIMARY KEY, " +
+                        "name TEXT NOT NULL, " +
+                        "kind TEXT NOT NULL, " +
+                        "accessMode TEXT NOT NULL, " +
+                        "paused INTEGER NOT NULL, " +
+                        "missing INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL)",
+                )
+            }
+        }
+
+        internal val MIGRATIONS = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8,
+        )
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -111,7 +149,7 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "docworkspace.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(*MIGRATIONS)
                 .build()
                 .also { instance = it }
         }

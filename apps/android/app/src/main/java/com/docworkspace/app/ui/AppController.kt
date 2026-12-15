@@ -112,7 +112,10 @@ class AppController(
         scope.launch {
             // Rebuild drafts whose journal file survived a crash that killed the
             // process before the Room row was written.
-            withContext(Dispatchers.IO) { repo.recoverOrphanDrafts() }
+            withContext(Dispatchers.IO) {
+                repo.recoverOrphanDrafts()
+                repo.cleanupOrphanImportPayloads()
+            }
             refreshHost()
         }
         SyncWorker.schedulePeriodic(context)
