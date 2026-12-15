@@ -9,6 +9,7 @@ import com.docworkspace.app.core.OnboardingStep
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.core.HostAddress
+import com.docworkspace.app.core.ProbeSchedule
 import com.docworkspace.app.data.ConnectionProbe
 import com.docworkspace.app.data.Repository
 import com.docworkspace.app.net.FailureKind
@@ -77,6 +78,9 @@ class AppController(
     var connectionFailure by mutableStateOf<HostFailure?>(null)
         private set
     private var connectionProbeGeneration = 0
+
+    @Volatile
+    private var foreground = false
     val connected: Boolean get() = connection == Connection.ONLINE
     var introDone by mutableStateOf(prefs.getBoolean("intro_done", false))
         private set
@@ -118,7 +122,25 @@ class AppController(
             }
             refreshHost()
         }
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(
+                    ProbeSchedule.foregroundDelayMs(
+                        online = connection == Connection.ONLINE,
+                        pendingCount = pendingCount,
+                    ),
+                )
+                if (foreground && host != null && connection != Connection.CHECKING && ProbeSchedule.shouldProbe(syncing)) {
+                    checkConnection()
+                }
+            }
+        }
         SyncWorker.schedulePeriodic(context)
+    }
+
+    /** Probing is a foreground cadence; background recovery belongs to WorkManager. */
+    fun setForeground(value: Boolean) {
+        foreground = value
     }
 
     fun setSyncPause(paused: Boolean) {
@@ -239,6 +261,7 @@ class AppController(
             if (generation != connectionProbeGeneration) return@launch
             when (probe) {
                 is ConnectionProbe.Online -> {
+                    val recovered = connection != Connection.ONLINE
                     connection = Connection.ONLINE
                     activeRoute = probe.route
                     activeRouteKind = HostAddress.routeKind(probe.route)
@@ -246,6 +269,13 @@ class AppController(
                     // Routes can be promoted by the probe; surface the learned
                     // primary in Settings without waiting for the next launch.
                     host = repo.host()
+                    // A host process restart is invisible to Android's network
+                    // callbacks. Once the authenticated probe proves the PC is
+                    // genuinely back, queued work should continue rather than
+                    // wait for a periodic worker or a manual Sync now tap.
+                    if (recovered && pendingCount > 0 && !syncPaused) {
+                        syncNow(announce = false, force = true)
+                    }
                 }
                 is ConnectionProbe.Refused -> {
                     activeRoute = probe.route
@@ -464,6 +494,12 @@ class AppController(
     }
 
     fun afterConflictChange() {
+        scope.launch { refreshCounts() }
+    }
+
+
+    /** Local durable work can be cancelled inside a screen; the shell badge is part of the same fact. */
+    fun refreshWorkspaceCounts() {
         scope.launch { refreshCounts() }
     }
 

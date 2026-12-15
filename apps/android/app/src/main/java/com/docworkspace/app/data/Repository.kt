@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -984,9 +985,9 @@ class Repository(
     data class ImportFailure(val name: String, val reason: String)
     data class ImportReport(val queued: Int, val failed: List<ImportFailure>)
 
-    private class ImportTooLarge : IOException("import is larger than the single-upload limit")
-
     private data class ImportSource(val uri: Uri, val name: String, val sizeBytes: Long?)
+
+    private data class CopiedImport(val bytes: Long, val sha256: String)
 
     private fun importSource(uri: Uri): ImportSource {
         var name: String? = null
@@ -1009,12 +1010,13 @@ class Repository(
      * Copies a content URI before any queue row exists. The source document is
      * allowed to disappear afterward; the outbox must never point back at it.
      */
-    private fun copyImportPayload(uri: Uri, target: File): Long {
+    private fun copyImportPayload(uri: Uri, target: File): CopiedImport {
         val input = appContext.contentResolver.openInputStream(uri)
             ?: throw IOException("Android would not open the selected file")
         val temp = files.tempFor(target)
         temp.delete()
         var total = 0L
+        val digest = MessageDigest.getInstance("SHA-256")
         try {
             input.use { source ->
                 FileOutputStream(temp).use { out ->
@@ -1023,7 +1025,7 @@ class Repository(
                         val read = source.read(buffer)
                         if (read < 0) break
                         total += read
-                        if (total > ImportPlan.MAX_IMPORT_BYTES) throw ImportTooLarge()
+                        digest.update(buffer, 0, read)
                         out.write(buffer, 0, read)
                     }
                     out.flush()
@@ -1031,7 +1033,8 @@ class Repository(
                 }
             }
             files.promote(temp, target)
-            return total
+            val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            return CopiedImport(total, sha256)
         } catch (error: Throwable) {
             temp.delete()
             target.delete()
@@ -1119,7 +1122,8 @@ class Repository(
                         val opId = UUID.randomUUID().toString()
                         val target = files.payloadFile(opId)
                         try {
-                            val copiedBytes = copyImportPayload(source.uri, target)
+                            val copied = copyImportPayload(source.uri, target)
+                            val copiedBytes = copied.bytes
                             val storageCheck = StoragePolicy.canPrepare(
                                 copiedBytes,
                                 usedBefore,
@@ -1148,15 +1152,11 @@ class Repository(
                                     fileName = source.name,
                                     payloadPath = target.absolutePath,
                                     payloadBytes = copiedBytes,
+                                    payloadSha256 = copied.sha256,
                                 ),
                             )
                             queued++
                             reservedBytes += copiedBytes
-                        } catch (_: ImportTooLarge) {
-                            failures += ImportFailure(
-                                source.name,
-                                "Larger than ${ImportPlan.MAX_IMPORT_LABEL}. Large-file import needs resumable upload, which is not built yet.",
-                            )
                         } catch (error: Exception) {
                             target.delete()
                             failures += ImportFailure(
@@ -1359,13 +1359,21 @@ class Repository(
     suspend fun pendingCreates(): List<OutboxEntity> = db.outboxDao().creates()
 
     /**
-     * Discards a create the PC refused. Only a terminal FAILED row may be
-     * removed: an UNKNOWN row might already have produced the file, and hiding
-     * it would leave a file on the PC nobody can account for.
+     * Discards a create that has not become uncertain. FAILED is terminal;
+     * QUEUED is not currently being sent, so cancellation is a real choice.
+     * UNKNOWN/SYNCING/ACKNOWLEDGED rows stay visible because the PC may already
+     * have completed them. A partial resumable upload is cancelled on the PC
+     * best-effort; even if that cleanup cannot be reached, the staged bytes are
+     * inert host-owned temp data and never become the user's file.
      */
     suspend fun discardCreate(opId: String): Boolean = withContext(Dispatchers.IO) {
         val op = db.outboxDao().find(opId) ?: return@withContext false
-        if (op.state != "FAILED") return@withContext false
+        if (op.state != "FAILED" && op.state != "QUEUED") return@withContext false
+        if (op.kind == "create_file" && op.payloadPath.isNotBlank()) {
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(1_500) { api()?.cancelUpload(opId) }
+            }
+        }
         db.outboxDao().delete(opId)
         OutboxPayload.deleteFor(op)
         true

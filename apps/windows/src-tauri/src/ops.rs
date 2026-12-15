@@ -1017,6 +1017,20 @@ pub struct CreateOp {
     pub name: String,
     pub content: Vec<u8>,
     pub content_hash: String,
+    /// Large imports already have fsynced bytes in host-owned staging. The
+    /// create pipeline links/copies them into the destination without loading
+    /// the file into memory; small JSON creates keep using `content`.
+    pub content_file: Option<PathBuf>,
+}
+
+impl CreateOp {
+    fn payload_len(&self) -> i64 {
+        self.content_file
+            .as_ref()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len() as i64)
+            .unwrap_or(self.content.len() as i64)
+    }
 }
 
 struct ExistingCreate {
@@ -1189,7 +1203,7 @@ pub fn create(op: CreateOp) -> Result<serde_json::Value> {
             "COMMITTED" => {
                 let size = index::file_row(&e.file_id)
                     .map(|f| f.size)
-                    .unwrap_or(op.content.len() as i64);
+                    .unwrap_or(op.payload_len());
                 return Ok(create_applied(
                     &op.op_id,
                     &e.file_id,
@@ -1366,12 +1380,43 @@ pub fn create(op: CreateOp) -> Result<serde_json::Value> {
 
     let temp_path = dir.join(format!(".dw-{}.tmp", op.op_id));
     let written = (|| -> std::io::Result<()> {
-        let mut temp = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)?;
-        temp.write_all(&op.content)?;
-        temp.sync_all()?;
+        // A temp named by this op id can only be evidence of an earlier attempt
+        // of the same operation. Reuse it when it verifies; remove it when it
+        // does not, rather than turning a crash into a permanent create_new
+        // collision.
+        if temp_path.exists() {
+            if util::blake3_file(&temp_path).ok().as_deref() == Some(op.content_hash.as_str()) {
+                return Ok(());
+            }
+            std::fs::remove_file(&temp_path)?;
+        }
+        if let Some(source) = &op.content_file {
+            if !source.is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "staged upload bytes are missing",
+                ));
+            }
+            // A hard link avoids a second full copy when the upload staging and
+            // share are on the same volume. Cross-volume filesystems fall back
+            // to streaming; neither path loads the payload into memory.
+            if std::fs::hard_link(source, &temp_path).is_err() {
+                let mut input = std::fs::File::open(source)?;
+                let mut temp = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temp_path)?;
+                std::io::copy(&mut input, &mut temp)?;
+                temp.sync_all()?;
+            }
+        } else {
+            let mut temp = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)?;
+            temp.write_all(&op.content)?;
+            temp.sync_all()?;
+        }
         Ok(())
     })();
     if let Err(e) = written {
@@ -1471,7 +1516,7 @@ fn commit_file(
 ) -> Result<serde_json::Value> {
     let size = std::fs::metadata(target)
         .map(|m| m.len() as i64)
-        .unwrap_or(op.content.len() as i64);
+        .unwrap_or(op.payload_len());
     let file_id = index::register_new_file(&op.root_id, rel_path, size, &op.content_hash)?;
     let rev: i64 = conn
         .query_row("SELECT rev FROM files WHERE id = ?1", [&file_id], |r| {

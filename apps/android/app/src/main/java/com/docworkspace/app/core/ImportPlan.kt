@@ -1,20 +1,16 @@
 package com.docworkspace.app.core
 
 /**
- * Limits and validation for importing phone files into a PC folder. The first
- * implementation uses the existing single-request create operation, so the cap
- * is lower than the host's raw 64 MiB transfer ceiling: base64 and JSON travel
- * inside that same request-body limit.
+ * Validation for importing phone files into a PC folder. Binary size is not a
+ * name-validation concern: large files use the resumable upload protocol, and
+ * storage policy decides whether this phone can stage them.
  */
 object ImportPlan {
-    const val MAX_IMPORT_BYTES: Long = 40L * 1024L * 1024L
-    const val MAX_IMPORT_LABEL: String = "40 MB"
+    /** Small imports can still use the legacy single-request create path. */
+    const val SINGLE_REQUEST_MAX_BYTES: Long = 40L * 1024L * 1024L
 
-    fun problemFor(name: String, sizeBytes: Long?): String? {
+    fun problemFor(name: String, @Suppress("UNUSED_PARAMETER") sizeBytes: Long?): String? {
         NewItemName.problem(name, false)?.let { return it }
-        if ((sizeBytes ?: 0L) > MAX_IMPORT_BYTES) {
-            return "Larger than $MAX_IMPORT_LABEL. Large-file import needs resumable upload, which is not built yet."
-        }
         return null
     }
 

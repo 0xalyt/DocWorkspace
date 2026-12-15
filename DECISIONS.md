@@ -414,7 +414,30 @@ The Android picker grants access to files owned by other applications, and that 
 
 ### Trade-offs
 - Imports temporarily use additional phone storage before they reach the PC.
-- Single-request imports remain capped; large files need a chunked/resumable protocol rather than silent degradation.
+- Small imports can still use the single-request path; larger imports use the chunked/resumable protocol in A-15 rather than silent degradation.
+
+
+---
+
+## A-15 — Large Imports Resume From Host-Confirmed Bytes
+
+**Status:** IMPLEMENTED IN RESUMABLE IMPORT WORK
+
+**Category:** Sync/Data protection
+
+### Decision
+- Imports up to 40 MiB may continue through the single `POST /v1/ops` create request. Larger binary imports use immutable chunked uploads: `POST /v1/uploads`, sequential `PUT /v1/uploads/:op_id/chunk?offset=…`, and `POST /v1/uploads/:op_id/complete`.
+- The upload id is the same durable operation id as the eventual create. Repeating initiation with different metadata is `OP_ID_REUSED`; repeating it with identical metadata returns the host-confirmed byte count.
+- The host writes chunks only at the confirmed end of host-owned staging, fsyncs before recording `received`, and truncates unconfirmed extra bytes before another append. A lost chunk response can therefore be retried without duplication.
+- Android stores the copied payload's SHA-256 and last confirmed byte count in the outbox. Completion verifies that end-to-end SHA-256 before the host derives BLAKE3 and folds the bytes into the existing idempotent create-operation ledger.
+- Cancellation is allowed only before completion starts. Once completion is in progress or finished, the operation ledger is the source of truth and must not be hidden.
+
+### Rationale
+A large video, archive or document must not depend on one enormous request remaining flawless. Resume state has to be measured by what the PC confirmed, not by what the phone remembers sending.
+
+### Trade-offs
+- Very large imports temporarily use storage on both devices while queued or uploading.
+- The host reads the staged file for end-to-end SHA-256 and BLAKE3 verification before installing it; correctness is deliberately chosen over minimum disk traffic.
 
 
 
@@ -423,4 +446,4 @@ The Android picker grants access to files owned by other applications, and that 
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule.

@@ -1,9 +1,10 @@
 use anyhow::{Context, Result};
 use axum::{
+    body::Bytes,
     extract::{DefaultBodyLimit, Path as AxumPath, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use base64::Engine as _;
@@ -165,6 +166,10 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/file/:file_id/versions", get(file_versions))
         .route("/v1/version/:version_id", get(version_content))
         .route("/v1/version/:version_id/restore", post(restore_version))
+        .route("/v1/uploads", post(initiate_upload))
+        .route("/v1/uploads/:op_id", delete(cancel_upload))
+        .route("/v1/uploads/:op_id/chunk", put(upload_chunk))
+        .route("/v1/uploads/:op_id/complete", post(complete_upload))
         .route("/v1/ops", post(push_op))
         .route("/v1/ops/query", post(query_op))
         .route("/v1/conflicts", get(conflicts))
@@ -788,6 +793,557 @@ async fn restore_version(
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Resumable binary uploads
+// ---------------------------------------------------------------------------
+
+const MAX_UPLOAD_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+
+static UPLOAD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn upload_lock() -> &'static Mutex<()> {
+    UPLOAD_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[derive(Clone)]
+struct UploadRow {
+    device_id: String,
+    root_id: String,
+    dir_path: String,
+    name: String,
+    size: i64,
+    sha256: String,
+    blake3: String,
+    received: i64,
+    path: String,
+    state: String,
+}
+
+fn upload_row(conn: &rusqlite::Connection, op_id: &str) -> rusqlite::Result<Option<UploadRow>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT device_id, root_id, dir_path, name, size, sha256, blake3, received, path, state
+         FROM uploads WHERE op_id = ?1",
+        [op_id],
+        |row| {
+            Ok(UploadRow {
+                device_id: row.get(0)?,
+                root_id: row.get(1)?,
+                dir_path: row.get(2)?,
+                name: row.get(3)?,
+                size: row.get(4)?,
+                sha256: row.get(5)?,
+                blake3: row.get(6)?,
+                received: row.get(7)?,
+                path: row.get(8)?,
+                state: row.get(9)?,
+            })
+        },
+    )
+    .optional()
+}
+
+fn upload_state_json(op_id: &str, row: &UploadRow) -> serde_json::Value {
+    json!({
+        "ok": true,
+        "op_id": op_id,
+        "state": row.state,
+        "received": row.received,
+        "size": row.size,
+    })
+}
+
+fn valid_upload_op_id(op_id: &str) -> bool {
+    (8..=80).contains(&op_id.len())
+        && op_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn normalize_upload_dir(dir: &str) -> String {
+    dir.replace('\\', "/").trim_matches('/').to_string()
+}
+
+fn upload_write_access_rejection(root_id: &str, device_id: &str, op_id: &str) -> Option<Response> {
+    if !index::device_can_access(root_id, device_id) {
+        return Some(
+            Json(json!({
+                "status": "REJECTED", "op_id": op_id,
+                "error": "RESOURCE_UNAVAILABLE",
+                "detail": "this resource is paused or not granted to this device",
+            }))
+            .into_response(),
+        );
+    }
+    if !index::root_edit_allowed(root_id) {
+        return Some(
+            Json(json!({
+                "status": "REJECTED", "op_id": op_id,
+                "error": "READ_ONLY", "detail": "this resource is shared as View only",
+            }))
+            .into_response(),
+        );
+    }
+    if index::root_is_file(root_id) {
+        return Some(
+            Json(json!({
+                "status": "REJECTED", "op_id": op_id,
+                "error": "NOT_A_FOLDER", "detail": "this share is a single file",
+            }))
+            .into_response(),
+        );
+    }
+    None
+}
+
+#[derive(Deserialize)]
+struct UploadInitBody {
+    op_id: String,
+    root_id: String,
+    #[serde(default)]
+    dir_path: String,
+    name: String,
+    size: i64,
+    sha256: String,
+}
+
+async fn initiate_upload(headers: HeaderMap, Json(body): Json<UploadInitBody>) -> Response {
+    let device_id = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !valid_upload_op_id(&body.op_id)
+        || body.size < 0
+        || body.sha256.len() != 64
+        || !body.sha256.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Json(json!({
+            "status": "REJECTED", "op_id": body.op_id,
+            "error": "INVALID_PAYLOAD",
+            "detail": "upload id, size and sha256 are required",
+        }))
+        .into_response();
+    }
+    if let Some(response) = upload_write_access_rejection(&body.root_id, &device_id, &body.op_id) {
+        return response;
+    }
+    if let Some(detail) = ops::validate_new_name(&body.name) {
+        return Json(json!({
+            "status": "REJECTED", "op_id": body.op_id,
+            "error": "INVALID_NAME", "detail": detail,
+        }))
+        .into_response();
+    }
+    let dir_path = normalize_upload_dir(&body.dir_path);
+    if crate::paths::validate_rel(&dir_path).is_err() {
+        return Json(json!({
+            "status": "REJECTED", "op_id": body.op_id,
+            "error": "PATH_NOT_ALLOWED",
+            "detail": "the destination folder must be inside the approved share",
+        }))
+        .into_response();
+    }
+
+    let _guard = upload_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let conn = db::db().conn();
+    if let Ok(Some(existing)) = upload_row(&conn, &body.op_id) {
+        let same = existing.device_id == device_id
+            && existing.root_id == body.root_id
+            && existing.dir_path == dir_path
+            && existing.name == body.name
+            && existing.size == body.size
+            && existing.sha256.eq_ignore_ascii_case(&body.sha256);
+        if !same {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "OP_ID_REUSED",
+                "detail": "this upload id was already used for different content or destination",
+            }))
+            .into_response();
+        }
+        // Bytes that were fsynced but whose database acknowledgement did not
+        // survive are not authoritative. Truncate them so the next append can
+        // never duplicate a chunk.
+        let path = std::path::PathBuf::from(&existing.path);
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let len = meta.len() as i64;
+            if len > existing.received {
+                let _ = std::fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|file| file.set_len(existing.received as u64));
+            }
+        }
+        return Json(upload_state_json(&body.op_id, &existing)).into_response();
+    }
+
+    let path = db::uploads_dir().join(format!("{}.bin", body.op_id));
+    let created = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path);
+    if let Err(error) = created {
+        return ApiError::internal(format!("the PC could not prepare upload storage: {error}"))
+            .into_response();
+    }
+    let now = db::now_ms();
+    let inserted = conn.execute(
+        "INSERT INTO uploads (op_id, device_id, root_id, dir_path, name, size, sha256, blake3,
+                              received, path, state, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', 0, ?8, 'ACTIVE', ?9, ?9)",
+        rusqlite::params![
+            body.op_id,
+            device_id,
+            body.root_id,
+            dir_path,
+            body.name,
+            body.size,
+            body.sha256.to_lowercase(),
+            path.to_string_lossy(),
+            now
+        ],
+    );
+    match inserted {
+        Ok(_) => Json(json!({
+            "ok": true,
+            "op_id": body.op_id,
+            "state": "ACTIVE",
+            "received": 0,
+            "size": body.size,
+        }))
+        .into_response(),
+        Err(error) => {
+            let _ = std::fs::remove_file(&path);
+            ApiError::internal(format!("the PC could not record the upload: {error}")).into_response()
+        }
+    }
+}
+
+async fn upload_chunk(
+    headers: HeaderMap,
+    AxumPath(op_id): AxumPath<String>,
+    Query(query): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    let device_id = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if body.len() > MAX_UPLOAD_CHUNK_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({
+                "ok": false,
+                "error": "CHUNK_TOO_LARGE",
+                "detail": "one upload chunk may be at most 8 MiB",
+            })),
+        )
+            .into_response();
+    }
+    let Some(offset) = query.get("offset").and_then(|v| v.parse::<i64>().ok()) else {
+        return Json(json!({
+            "ok": false, "error": "INVALID_PAYLOAD", "detail": "offset is required",
+        }))
+        .into_response();
+    };
+    if offset < 0 {
+        return Json(json!({
+            "ok": false, "error": "OFFSET_MISMATCH", "detail": "offset cannot be negative",
+        }))
+        .into_response();
+    }
+
+    let _guard = upload_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let conn = db::db().conn();
+    let row = match upload_row(&conn, &op_id) {
+        Ok(Some(row)) => row,
+        _ => {
+            return Json(json!({
+                "ok": false, "error": "UNKNOWN_UPLOAD", "detail": "the PC has no upload with that id",
+            }))
+            .into_response()
+        }
+    };
+    if row.device_id != device_id {
+        return Json(json!({
+            "ok": false, "error": "OP_ID_REUSED", "detail": "this upload belongs to another device",
+        }))
+        .into_response();
+    }
+    if row.state != "ACTIVE" {
+        return Json(upload_state_json(&op_id, &row)).into_response();
+    }
+    if let Some(response) = upload_write_access_rejection(&row.root_id, &device_id, &op_id) {
+        return response;
+    }
+    let end = offset.saturating_add(body.len() as i64);
+    if end > row.size {
+        return Json(json!({
+            "ok": false,
+            "error": "PAYLOAD_TOO_LONG",
+            "detail": "the chunk would exceed the declared upload size",
+            "received": row.received,
+            "size": row.size,
+        }))
+        .into_response();
+    }
+
+    let path = std::path::PathBuf::from(&row.path);
+    let actual_len = std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
+    if actual_len > row.received {
+        // The bytes reached disk but the SQLite acknowledgement did not. They
+        // were never confirmed to the phone, so they are truncated before any
+        // new append; confirmed bytes are never removed.
+        if let Err(error) = std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| file.set_len(row.received as u64))
+        {
+            return ApiError::internal(format!("the PC could not repair upload staging: {error}"))
+                .into_response();
+        }
+    } else if actual_len < row.received {
+        return ApiError::internal("the PC's staged upload is shorter than its recorded progress")
+            .into_response();
+    }
+
+    if end <= row.received {
+        // A retry of bytes the host already acknowledged. Do not append them twice.
+        return Json(upload_state_json(&op_id, &row)).into_response();
+    }
+    if offset != row.received {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": "OFFSET_MISMATCH",
+                "detail": "the next chunk must continue from the PC's confirmed byte count",
+                "received": row.received,
+                "size": row.size,
+            })),
+        )
+            .into_response();
+    }
+
+    let write_result = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| {
+            use std::io::Write;
+            file.write_all(&body)?;
+            file.sync_data()
+        });
+    if let Err(error) = write_result {
+        return ApiError::internal(format!("the PC could not save an upload chunk: {error}"))
+            .into_response();
+    }
+    if let Err(error) = conn.execute(
+        "UPDATE uploads SET received = ?1, updated_at = ?2 WHERE op_id = ?3",
+        rusqlite::params![end, db::now_ms(), op_id],
+    ) {
+        return ApiError::internal(format!("the PC could not confirm an upload chunk: {error}"))
+            .into_response();
+    }
+    let updated = UploadRow {
+        received: end,
+        ..row
+    };
+    Json(upload_state_json(&op_id, &updated)).into_response()
+}
+
+/// Explicitly abandon bytes that have not yet become a file. Completion in
+/// progress is never cancelled: at that point the operation ledger may already
+/// be the only proof of a create, and hiding it would risk unaccounted data.
+async fn cancel_upload(
+    headers: HeaderMap,
+    AxumPath(op_id): AxumPath<String>,
+) -> Response {
+    let device_id = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let _guard = upload_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let conn = db::db().conn();
+    let row = match upload_row(&conn, &op_id) {
+        Ok(Some(row)) => row,
+        _ => return Json(json!({ "ok": true, "cancelled": true })).into_response(),
+    };
+    if row.device_id != device_id {
+        return Json(json!({
+            "ok": false, "error": "OP_ID_REUSED", "detail": "this upload belongs to another device",
+        }))
+        .into_response();
+    }
+    if row.state != "ACTIVE" && row.state != "REJECTED" {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": "UPLOAD_NOT_CANCELLABLE",
+                "detail": "this upload is already completing or completed",
+            })),
+        )
+            .into_response();
+    }
+    let _ = std::fs::remove_file(&row.path);
+    if let Err(error) = conn.execute("DELETE FROM uploads WHERE op_id = ?1", [&op_id]) {
+        return ApiError::internal(format!("the PC could not cancel the upload: {error}")).into_response();
+    }
+    Json(json!({ "ok": true, "cancelled": true })).into_response()
+}
+
+async fn complete_upload(
+    headers: HeaderMap,
+    AxumPath(op_id): AxumPath<String>,
+) -> Response {
+    let device_id = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let _guard = upload_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let conn = db::db().conn();
+    let row = match upload_row(&conn, &op_id) {
+        Ok(Some(row)) => row,
+        _ => {
+            return Json(json!({
+                "status": "REJECTED", "op_id": op_id,
+                "error": "UNKNOWN_UPLOAD", "detail": "the PC has no upload with that id",
+            }))
+            .into_response()
+        }
+    };
+    if row.device_id != device_id {
+        return Json(json!({
+            "status": "REJECTED", "op_id": op_id,
+            "error": "OP_ID_REUSED", "detail": "this upload belongs to another device",
+        }))
+        .into_response();
+    }
+    if let Some(response) = upload_write_access_rejection(&row.root_id, &device_id, &op_id) {
+        return response;
+    }
+    if row.state != "ACTIVE" && row.state != "COMPLETING" && row.state != "COMPLETED" {
+        return Json(json!({
+            "status": "REJECTED", "op_id": op_id,
+            "error": "UPLOAD_REJECTED", "detail": "this upload was already refused",
+        }))
+        .into_response();
+    }
+    if row.received != row.size {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": "UPLOAD_INCOMPLETE",
+                "detail": "the PC has not received every byte yet",
+                "received": row.received,
+                "size": row.size,
+            })),
+        )
+            .into_response();
+    }
+    // Completion is marked only after the create op is applied, but the client
+    // can still lose the response. On retry the staged bytes may already be
+    // gone; the durable op ledger, not the staging file, is the proof now.
+    if row.state == "COMPLETED" {
+        drop(conn);
+        return match ops::query(&op_id) {
+            Ok(value) => Json(value).into_response(),
+            Err(error) => {
+                eprintln!("[server] completed upload query failed: {error:#}");
+                ApiError::internal("the PC could not read that upload's operation").into_response()
+            }
+        };
+    }
+
+    let path = std::path::PathBuf::from(&row.path);
+    let actual_len = std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(-1);
+    if actual_len != row.size {
+        return ApiError::internal("the PC's staged upload length does not match its record")
+            .into_response();
+    }
+    let sha = match util::sha256_file(&path) {
+        Ok(value) => value,
+        Err(error) => {
+            return ApiError::internal(format!("the PC could not verify the upload: {error}"))
+                .into_response()
+        }
+    };
+    if !sha.eq_ignore_ascii_case(&row.sha256) {
+        let _ = conn.execute(
+            "UPDATE uploads SET state = 'REJECTED', updated_at = ?1 WHERE op_id = ?2",
+            rusqlite::params![db::now_ms(), op_id],
+        );
+        let _ = std::fs::remove_file(&path);
+        return Json(json!({
+            "status": "REJECTED", "op_id": op_id,
+            "error": "HASH_MISMATCH",
+            "detail": "the received file did not match the phone's integrity hash",
+        }))
+        .into_response();
+    }
+    let blake = if row.blake3.is_empty() {
+        match util::blake3_file(&path) {
+            Ok(value) => value,
+            Err(error) => {
+                return ApiError::internal(format!("the PC could not hash the upload: {error}"))
+                    .into_response()
+            }
+        }
+    } else {
+        row.blake3.clone()
+    };
+    if let Err(error) = conn.execute(
+        "UPDATE uploads SET state = 'COMPLETING', blake3 = ?1, updated_at = ?2 WHERE op_id = ?3",
+        rusqlite::params![blake, db::now_ms(), op_id],
+    ) {
+        return ApiError::internal(format!("the PC could not record upload completion: {error}"))
+            .into_response();
+    }
+
+    // `ops::create` owns its own database locking. Holding this guard across
+    // the call would turn completion into a self-deadlock.
+    drop(conn);
+    let created = match ops::create(ops::CreateOp {
+        op_id: op_id.clone(),
+        device_id: device_id.clone(),
+        kind: "create_file".into(),
+        root_id: row.root_id.clone(),
+        dir_path: row.dir_path.clone(),
+        name: row.name.clone(),
+        content: Vec::new(),
+        content_hash: blake,
+        content_file: Some(path.clone()),
+    }) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("[server] completing upload failed: {error:#}");
+            return ApiError::internal("the PC could not create the uploaded file").into_response();
+        }
+    };
+    let conn = db::db().conn();
+    let status = created
+        .get("status")
+        .or_else(|| created.get("result"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if status == "APPLIED" {
+        let _ = conn.execute(
+            "UPDATE uploads SET state = 'COMPLETED', updated_at = ?1 WHERE op_id = ?2",
+            rusqlite::params![db::now_ms(), op_id],
+        );
+        let _ = std::fs::remove_file(&path);
+    } else if matches!(status, "REJECTED" | "CONFLICT" | "UNKNOWN_RECOVERY") {
+        let _ = conn.execute(
+            "UPDATE uploads SET state = 'REJECTED', updated_at = ?1 WHERE op_id = ?2",
+            rusqlite::params![db::now_ms(), op_id],
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+    Json(created).into_response()
+}
+
 #[derive(Deserialize)]
 struct OpPushBody {
     op_id: String,
@@ -937,6 +1493,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
             name: body.name.unwrap_or_default(),
             content,
             content_hash: computed_hash,
+            content_file: None,
         }) {
             Ok(value) => Json(value).into_response(),
             Err(e) => {

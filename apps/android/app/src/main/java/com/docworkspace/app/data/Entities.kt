@@ -99,6 +99,10 @@ data class OutboxEntity(
     val payloadPath: String = "",
     /** Bytes expected at [payloadPath]; protects a truncated copied payload. */
     val payloadBytes: Long = 0,
+    /** Lowercase SHA-256 of the copied payload, checked by the PC after the last chunk. */
+    val payloadSha256: String = "",
+    /** Bytes the PC has confirmed for a resumable upload. Never a claim about completion. */
+    val payloadSentBytes: Long = 0,
 )
 
 /**

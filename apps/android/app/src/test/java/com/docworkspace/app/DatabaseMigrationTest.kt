@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DatabaseMigrationTest {
     @Test
-    fun migration6To8KeepsQueuedWorkAndAddsPayloadAndShareTables() {
+    fun migration6To9KeepsQueuedWorkAndAddsPayloadShareAndResumeFields() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(TEST_DB)
         val callback = object : SupportSQLiteOpenHelper.Callback(6) {
@@ -53,16 +53,18 @@ class DatabaseMigrationTest {
         )
 
         com.docworkspace.app.data.AppDatabase.MIGRATIONS
-            .filter { it.startVersion >= 6 && it.endVersion <= 8 }
+            .filter { it.startVersion >= 6 && it.endVersion <= 9 }
             .sortedBy { it.startVersion }
             .forEach { it.migrate(raw) }
 
-        raw.query("SELECT content, state, payloadPath, payloadBytes FROM outbox WHERE opId = 'op-1'").use { cursor ->
+        raw.query("SELECT content, state, payloadPath, payloadBytes, payloadSha256, payloadSentBytes FROM outbox WHERE opId = 'op-1'").use { cursor ->
             assertEquals(true, cursor.moveToFirst())
             assertEquals("important draft", cursor.getString(0))
             assertEquals("QUEUED", cursor.getString(1))
             assertEquals("", cursor.getString(2))
             assertEquals(0L, cursor.getLong(3))
+            assertEquals("", cursor.getString(4))
+            assertEquals(0L, cursor.getLong(5))
         }
         raw.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shares'").use { cursor ->
             assertEquals(true, cursor.moveToFirst())

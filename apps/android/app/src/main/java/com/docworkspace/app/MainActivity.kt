@@ -21,8 +21,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        appController().setForeground(true)
         appController().checkConnection()
         appController().refreshHost()
+    }
+
+    override fun onPause() {
+        shared?.setForeground(false)
+        super.onPause()
     }
 
     /**

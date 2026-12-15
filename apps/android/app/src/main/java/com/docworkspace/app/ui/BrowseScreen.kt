@@ -370,6 +370,15 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         loadPendingCreates()
     }
 
+    // Large imports report durable byte progress in Room. While a sync is
+    // running, poll that progress without touching the transfer itself.
+    LaunchedEffect(controller.syncing, rootId) {
+        while (controller.syncing) {
+            kotlinx.coroutines.delay(700)
+            loadPendingCreates()
+        }
+    }
+
     // A completed sync can bring new PC revisions, so refresh quietly.
     LaunchedEffect(controller.lastSyncedAt) {
         if (controller.lastSyncedAt != null) {
@@ -1092,7 +1101,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 onDiscardCreate = { op ->
                     scope.launch {
                         val removed = withContext(Dispatchers.IO) { repo.discardCreate(op.opId) }
-                        if (removed) loadPendingCreates()
+                        if (removed) {
+                            loadPendingCreates()
+                            controller.refreshWorkspaceCounts()
+                        }
                     }
                 },
                 onOpenCached = ::openCached,
@@ -1179,7 +1191,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             onDiscard = {
                                 scope.launch {
                                     val removed = withContext(Dispatchers.IO) { repo.discardCreate(op.opId) }
-                                    if (removed) loadPendingCreates()
+                                    if (removed) {
+                                        loadPendingCreates()
+                                        controller.refreshWorkspaceCounts()
+                                    }
                                 }
                             },
                         )

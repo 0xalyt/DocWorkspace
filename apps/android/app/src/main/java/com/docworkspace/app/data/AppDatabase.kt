@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConflictEntity::class,
         MirrorEntity::class,
     ],
-    version = 8,
+    version = 9,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -130,6 +130,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Resumable binary import needs an end-to-end payload hash and
+                // durable byte progress. Existing queued text/small-binary rows
+                // keep empty/zero values and continue on the old single-request path.
+                db.execSQL("ALTER TABLE outbox ADD COLUMN payloadSha256 TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE outbox ADD COLUMN payloadSentBytes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         internal val MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -138,6 +148,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_5_6,
             MIGRATION_6_7,
             MIGRATION_7_8,
+            MIGRATION_8_9,
         )
 
         @Volatile

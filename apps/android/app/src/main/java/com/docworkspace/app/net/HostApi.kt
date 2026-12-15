@@ -280,6 +280,77 @@ class HostApi(
         return ApiJson.decode("/v1/ops", post("/v1/ops", body), gson, OpResult::class.java)
     }
 
+    /** Starts or resumes one immutable binary create upload. */
+    fun initiateUpload(request: UploadInitiateRequest): UploadStateDto = ApiJson.decode(
+        "/v1/uploads",
+        post("/v1/uploads", gson.toJson(request)),
+        gson,
+        UploadStateDto::class.java,
+    )
+
+    /**
+     * Streams exactly [length] payload bytes starting at [offset]. Unlike the
+     * legacy JSON path there is no base64 expansion and no whole-file string in
+     * memory; OkHttp pulls from the file as the TLS socket accepts bytes.
+     */
+    fun uploadChunk(opId: String, payload: File, offset: Long, length: Long): UploadStateDto {
+        val body = object : RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+
+            override fun contentLength(): Long = length
+
+            override fun writeTo(sink: okio.BufferedSink) {
+                payload.inputStream().use { input ->
+                    var remainingSkip = offset
+                    while (remainingSkip > 0) {
+                        val skipped = input.skip(remainingSkip)
+                        if (skipped <= 0) throw IOException("could not seek inside the saved payload")
+                        remainingSkip -= skipped
+                    }
+                    val buffer = ByteArray(128 * 1024)
+                    var remaining = length
+                    while (remaining > 0) {
+                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                        if (read < 0) throw IOException("the saved payload ended before the promised byte count")
+                        sink.write(buffer, 0, read)
+                        remaining -= read
+                    }
+                }
+            }
+        }
+        val builder = Request.Builder()
+            .url("$base/v1/uploads/$opId/chunk?offset=$offset")
+            .put(body)
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        client.newCall(builder.build()).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw ApiException(response.code, "PUT /v1/uploads/$opId/chunk failed", text)
+            }
+            return ApiJson.decode("/v1/uploads/$opId/chunk", text, gson, UploadStateDto::class.java)
+        }
+    }
+
+    /** Best-effort cleanup for bytes staged by an upload the user cancelled before completion. */
+    fun cancelUpload(opId: String) {
+        val builder = Request.Builder()
+            .url("$base/v1/uploads/$opId")
+            .delete()
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        client.newCall(builder.build()).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, "DELETE /v1/uploads/$opId failed", text)
+        }
+    }
+
+    /** Asks the PC to verify the staged bytes and fold them into the durable create op. */
+    fun completeUpload(opId: String): OpResult = ApiJson.decode(
+        "/v1/uploads/$opId/complete",
+        post("/v1/uploads/$opId/complete", "{}"),
+        gson,
+        OpResult::class.java,
+    )
+
     fun queryOp(opId: String): OpResult = ApiJson.decode(
         "/v1/ops/query",
         post("/v1/ops/query", gson.toJson(mapOf("op_id" to opId))),
