@@ -14,6 +14,8 @@ From **Browse → +** (enabled only for a share in *View and edit* mode):
 - give a text-like file its **starting text** (plain text, Markdown, JSON, XML,
   CSV, or no extension);
 - create a **folder** in the current folder;
+- import one or more real files already on the phone — documents, images,
+  archives or other binary formats — up to 40 MiB per file in this version;
 - do all of this while the PC is unreachable. The item is saved on the phone
   first and shown under **Being created** with its real stage;
 - retry a failed creation, or discard it once the PC has refused it.
@@ -91,6 +93,24 @@ Letters keep their case; no extension is added or rewritten by the PC.
 - The outbox row is written **before** any network attempt, with `kind`,
   `root_id`, `dir_path` and `file_name` (Room v4). A process death or reboot
   keeps the pending creation intact.
+- Imported binary files are copied first into app-owned payload storage and
+  fsynced. Only then is the create row written (Room v7). Deleting the source
+  document, losing its content URI or rebooting the phone cannot strand the
+  queued bytes in another app's storage. Orphaned payload bytes from a crash
+  in the narrow copy-before-row gap are collected before another import.
+- The payload path stores an expected byte count. A missing or changed backing
+  file becomes a visible terminal failure instead of being uploaded as corrupt
+  content or retried forever as a network problem.
+- Binary creation uploads stream base64 in small chunks inside the unchanged
+  `POST /v1/ops` contract. Neither the raw file nor its full base64 form is
+  held in Android memory. After the PC applies the op, the payload is streamed
+  once more into the verified cache row and the staging copy is deleted.
+- The phone keeps a last-known snapshot of share metadata (Room v8): id, name,
+  folder/file kind, access mode, paused and missing state. It is never
+  authorization — the PC still enforces every operation — but after a cold
+  start offline, creation/import can keep its correct destination and preserve
+  the last confirmed view-only or single-file restriction instead of either
+  blocking all offline work or guessing.
 - Rows are sent in `created_at` order, so a folder queued before a file inside
   it is created first.
 - The local placeholder id used while queued is **never** shown as a host id.
@@ -107,7 +127,8 @@ Letters keep their case; no extension is added or rewritten by the PC.
 
 | Area | Limit |
 | --- | --- |
-| Content | Initial content is UTF-8 text. Binary formats are created as **empty** files with the chosen extension; the phone cannot synthesize a valid PDF/DOCX, and there is no binary payload queue yet. |
+| Content | New blank/text files still use UTF-8 starting text. Imported files are binary-safe up to 40 MiB each. Larger files need a resumable/chunked upload protocol, which is deliberately not built yet. |
+| Import collisions | A name already on the PC is never overwritten; the host rejects the create and the row becomes **Not created**. There is not yet a rename-in-place recovery action in the pending row. |
 | Folders | The destination folder must exist on the PC when the op runs. Creating `A/B` in one action is not offered; create `A`, open it, create `B`. |
 | Rename / move / delete | Not implemented yet. They need a path-based op with a stale-path guard and a UI for choosing a new name/folder; see `FEATURE_COMPLETENESS_MATRIX.md`. |
 | Editing before first sync | The sheet captures starting text, but the item is not opened in the editor until the PC has created it. |
@@ -125,6 +146,9 @@ Letters keep their case; no extension is added or rewritten by the PC.
   id.
 - `NewItemNameTest`: extension composition (`.pdf`, `txt`, `archive.tar` +
   `gz`, custom, none) and Windows-illegal/reserved names.
-- Not verified: the Compose sheet was compiled and unit-tested where logic is
-  pure, but never rendered on a device; no process-kill test of a queued
-  creation.
+- Android unit tests now include the v6→v7 payload migration, import naming
+  and cap rules, duplicate detection, exact binary payload validation, and
+  streamed base64 chunking.
+- Runtime verification status is reported with the release evidence for each
+  build; do not infer physical-device or cross-network coverage from this
+  document.

@@ -32,7 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.docworkspace.app.core.ImportPlan
 import com.docworkspace.app.core.NewItemName
+import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.data.OutboxEntity
 
 /**
@@ -83,6 +85,13 @@ fun PendingCreateRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (op.payloadBytes > 0) {
+                Text(
+                    StoragePolicy.formatBytes(op.payloadBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Faint,
+                )
+            }
             Text(
                 when (op.state) {
                     "QUEUED" -> "Waiting for the PC"
@@ -117,9 +126,10 @@ fun PendingCreateRow(
 }
 
 /**
- * Name + extension + optional starting text. The destination is always the
- * folder currently open, stated in words so the user can see where it lands.
- * Extensions are free text: .pdf, .txt, .md or anything else.
+ * Name + extension + optional starting text, or a real file imported from the
+ * phone. The destination is always the folder currently open, stated in words
+ * so the user can see where it lands. Imports are copied byte-for-byte before
+ * they are queued; nothing points back at another app's document.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,8 +138,9 @@ fun CreateSheet(
     folderPath: String,
     onDismiss: () -> Unit,
     onCreate: (isFolder: Boolean, fullName: String, content: String) -> Unit,
+    onImport: () -> Unit,
 ) {
-    var folder by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf("file") }
     var baseName by remember { mutableStateOf("") }
     var extension by remember { mutableStateOf("") }
     var customExtension by remember { mutableStateOf("") }
@@ -138,8 +149,10 @@ fun CreateSheet(
     val presets = listOf("", ".txt", ".md", ".pdf", ".json", ".csv")
     val normalizedExtension = NewItemName.extension(extension, customExtension)
     val fullName = NewItemName.compose(baseName, extension, customExtension)
-    val nameProblem = if (baseName.isBlank()) null else NewItemName.problem(fullName, folder)
-    val canCreate = baseName.isNotBlank() && nameProblem == null
+    val folder = mode == "folder"
+    val importing = mode == "import"
+    val nameProblem = if (baseName.isBlank() || importing) null else NewItemName.problem(fullName, folder)
+    val canCreate = importing || (baseName.isNotBlank() && nameProblem == null)
     val textLike = normalizedExtension.lowercase() in
         setOf("", ".txt", ".md", ".markdown", ".json", ".xml", ".csv", ".log")
 
@@ -173,20 +186,26 @@ fun CreateSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip(
                     text = "File",
-                    active = !folder,
+                    active = mode == "file",
                     icon = DocIconKind.Document,
-                    onClick = { folder = false },
+                    onClick = { mode = "file" },
                 )
                 Chip(
                     text = "Folder",
                     active = folder,
                     icon = DocIconKind.Folder,
-                    onClick = { folder = true },
+                    onClick = { mode = "folder" },
+                )
+                Chip(
+                    text = "Import",
+                    active = importing,
+                    icon = DocIconKind.Cloud,
+                    onClick = { mode = "import" },
                 )
             }
             Spacer(Modifier.height(14.dp))
 
-            OutlinedTextField(
+            if (!importing) OutlinedTextField(
                 value = baseName,
                 onValueChange = { baseName = it },
                 label = { Text(if (folder) "Folder name" else "File name") },
@@ -195,7 +214,7 @@ fun CreateSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (!folder) {
+            if (!importing && !folder) {
                 Spacer(Modifier.height(12.dp))
                 SectionLabel("Extension")
                 LazyRow(
@@ -230,24 +249,40 @@ fun CreateSheet(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            Text(
-                if (folder) "Folder: $baseName" else "Will be created as \"$fullName\"",
-                style = MaterialTheme.typography.labelLarge,
-                color = DocColors.Foreground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (nameProblem != null) {
+            if (importing) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    nameProblem,
+                    "Choose files from this phone. Each is copied into DocWorkspace first, so the import still survives " +
+                        "if the original disappears. Up to ${ImportPlan.MAX_IMPORT_LABEL} per file in this version.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = DocColors.Danger,
+                    color = DocColors.Muted,
                 )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Nothing is claimed as created until Windows confirms it.",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DocColors.Foreground,
+                )
+            } else {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (folder) "Folder: $baseName" else "Will be created as \"$fullName\"",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DocColors.Foreground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (nameProblem != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        nameProblem,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Danger,
+                    )
+                }
             }
 
-            if (!folder && textLike) {
+            if (!importing && !folder && textLike) {
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = content,
@@ -268,11 +303,19 @@ fun CreateSheet(
                 QuietButton("Cancel", onClick = onDismiss)
                 Spacer(Modifier.weight(1f))
                 PrimaryButton(
-                    text = if (folder) "Create folder" else "Create file",
+                    text = when {
+                        importing -> "Choose files"
+                        folder -> "Create folder"
+                        else -> "Create file"
+                    },
                     enabled = canCreate,
                     icon = DocIconKind.Plus,
                     onClick = {
-                        if (folder) onCreate(true, baseName.trim(), "") else onCreate(false, fullName, content)
+                        when {
+                            importing -> onImport()
+                            folder -> onCreate(true, baseName.trim(), "")
+                            else -> onCreate(false, fullName, content)
+                        }
                     },
                 )
             }

@@ -11,6 +11,7 @@ import com.docworkspace.app.data.DraftEntity
 import com.docworkspace.app.data.FileStore
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.data.OutboxEntity
+import com.docworkspace.app.data.OutboxPayload
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.OpPushRequest
@@ -161,22 +162,44 @@ class SyncEngine(
                 lastAttemptAt = now,
             )
             db.outboxDao().update(op)
-            val result: OpResult = try {
-                client.pushOp(
-                    OpPushRequest(
-                        opId = op.opId,
-                        fileId = op.fileId,
-                        baseRev = op.baseRev,
-                        kind = op.kind,
-                        contentB64 = android.util.Base64.encodeToString(
-                            op.content.toByteArray(Charsets.UTF_8),
-                            android.util.Base64.NO_WRAP,
-                        ),
-                        rootId = op.rootId.ifBlank { null },
-                        dirPath = op.dirPath,
-                        name = op.fileName.ifBlank { null },
-                    ),
+            val binaryPayload = op.payloadPath.isNotBlank()
+            val payload = try {
+                if (binaryPayload) {
+                    OutboxPayload.backingFileFor(op)
+                    null
+                } else {
+                    OutboxPayload.bytesFor(op)
+                }
+            } catch (error: IllegalStateException) {
+                // A missing/changed local payload is not a network wait. Retry
+                // cannot recreate the user's bytes, so this must become visible
+                // and terminal rather than looping quietly forever.
+                db.outboxDao().update(
+                    op.copy(state = "FAILED", lastError = error.message ?: "the saved bytes are unavailable"),
                 )
+                failed++
+                continue
+            }
+            val request = OpPushRequest(
+                opId = op.opId,
+                fileId = op.fileId,
+                baseRev = op.baseRev,
+                kind = op.kind,
+                contentB64 = if (binaryPayload) {
+                    ""
+                } else {
+                    android.util.Base64.encodeToString(payload ?: ByteArray(0), android.util.Base64.NO_WRAP)
+                },
+                rootId = op.rootId.ifBlank { null },
+                dirPath = op.dirPath,
+                name = op.fileName.ifBlank { null },
+            )
+            val result: OpResult = try {
+                if (binaryPayload) {
+                    client.pushBinaryCreateOp(request, java.io.File(op.payloadPath))
+                } else {
+                    client.pushOp(request)
+                }
             } catch (error: ApiException) {
                 val queried = queryOutcome(client, op.opId)
                 if (queried != null) {
@@ -434,7 +457,7 @@ class SyncEngine(
 
     private suspend fun reconcile(op: OutboxEntity, newRev: Long, hash: String, hostHash: String?) {
         val entry = db.cacheDao().find(op.fileId)
-        val bytes = op.content.toByteArray(Charsets.UTF_8)
+        val bytes = OutboxPayload.bytesFor(op)
         val target = entry?.let { files.fileFor(it) } ?: files.cacheFile(op.fileId, displayNameFor(op.fileId))
         files.writeSynced(target, bytes)
         val base = entry ?: CacheEntry(
@@ -504,11 +527,18 @@ class SyncEngine(
         }
         val fileId = result.fileId?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("the PC created the file but returned no id")
-        val bytes = op.content.toByteArray(Charsets.UTF_8)
         val name = result.name?.takeIf { it.isNotBlank() } ?: op.fileName
         val relPath = if (op.dirPath.isBlank()) name else "${op.dirPath}/$name"
         val target = files.cacheFile(fileId, name)
-        files.writeSynced(target, bytes)
+        val size = if (op.payloadPath.isNotBlank()) {
+            val source = OutboxPayload.backingFileFor(op)
+            files.copySynced(source, target)
+            source.length()
+        } else {
+            val bytes = op.content.toByteArray(Charsets.UTF_8)
+            files.writeSynced(target, bytes)
+            bytes.size.toLong()
+        }
         val existing = db.cacheDao().find(fileId)
         val now = System.currentTimeMillis()
         val entry = (existing ?: CacheEntry(
@@ -517,7 +547,7 @@ class SyncEngine(
             rootId = op.rootId,
             relPath = relPath,
             name = name,
-            size = bytes.size.toLong(),
+            size = size,
             rev = result.newRev,
             contentHash = result.contentHash.orEmpty(),
             localPath = target.absolutePath,
@@ -526,7 +556,7 @@ class SyncEngine(
             pinned = false,
             pinReason = null,
         )).copy(
-            size = bytes.size.toLong(),
+            size = size,
             rev = if (result.newRev > 0) result.newRev else 1,
             contentHash = result.contentHash.orEmpty(),
             localPath = target.absolutePath,
@@ -539,6 +569,9 @@ class SyncEngine(
         )
         db.cacheDao().upsert(entry)
         db.outboxDao().delete(op.opId)
+        // The verified cache row now owns the bytes; the import staging copy
+        // must not count as a second copy in storage forever.
+        OutboxPayload.deleteFor(op)
     }
 
     private suspend fun displayNameFor(fileId: String): String =

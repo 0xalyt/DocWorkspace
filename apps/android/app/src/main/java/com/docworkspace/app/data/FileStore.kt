@@ -15,9 +15,10 @@ class FileStore(context: Context) {
     val offlineDir: File = File(root, "offline")
     val journalDir: File = File(root, "journal")
     val copiesDir: File = File(root, "local-copies")
+    val payloadDir: File = File(root, "payloads")
 
     init {
-        listOf(root, cacheDir, offlineDir, journalDir, copiesDir).forEach { it.mkdirs() }
+        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir).forEach { it.mkdirs() }
     }
 
     fun fileName(fileId: String, displayName: String): String =
@@ -32,6 +33,9 @@ class FileStore(context: Context) {
     fun offlineFile(fileId: String, name: String): File = File(offlineDir, fileName(fileId, name))
 
     fun journalFile(fileId: String): File = File(journalDir, "$fileId.md")
+
+    /** Durable bytes for a queued binary import, named by op id rather than file name. */
+    fun payloadFile(opId: String): File = File(payloadDir, "$opId.bin")
 
     fun copyFile(name: String): File = File(copiesDir, sanitize(name))
 
@@ -61,6 +65,18 @@ class FileStore(context: Context) {
         }
     }
 
+    /** Durable streaming copy for binary payloads; avoids loading large imports. */
+    fun copySynced(source: File, target: File) {
+        target.parentFile?.mkdirs()
+        source.inputStream().use { input ->
+            FileOutputStream(target).use { out ->
+                input.copyTo(out, bufferSize = 128 * 1024)
+                out.flush()
+                out.fd.sync()
+            }
+        }
+    }
+
     /** Durable write: fsync before returning, so a crash cannot lose the draft. */
     fun writeSynced(target: File, bytes: ByteArray) {
         target.parentFile?.mkdirs()
@@ -83,7 +99,8 @@ class FileStore(context: Context) {
 
     fun freeBytes(): Long = root.usableSpace
 
-    fun usedBytes(): Long = sizeOf(cacheDir) + sizeOf(offlineDir) + sizeOf(copiesDir) + sizeOf(journalDir)
+    fun usedBytes(): Long =
+        sizeOf(cacheDir) + sizeOf(offlineDir) + sizeOf(copiesDir) + sizeOf(journalDir) + sizeOf(payloadDir)
 
     fun delete(target: File) {
         target.delete()
@@ -92,7 +109,7 @@ class FileStore(context: Context) {
     /** Unpair removes every document copy, including "keep both" copies. */
     fun clearAll() {
         root.deleteRecursively()
-        listOf(root, cacheDir, offlineDir, journalDir, copiesDir).forEach { it.mkdirs() }
+        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir).forEach { it.mkdirs() }
     }
 
     fun localCopies(): List<File> =

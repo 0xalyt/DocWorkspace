@@ -20,6 +20,25 @@ data class HostEntity(
     val pairedAt: Long,
 )
 
+
+/**
+ * Last root metadata the PC confirmed. This is not authorization — the host
+ * still enforces access — but it lets offline creation keep its destination
+ * and honestly preserve view-only/single-file restrictions after a cold start.
+ */
+@Entity(tableName = "shares")
+data class ShareEntity(
+    @PrimaryKey val rootId: String,
+    val name: String,
+    /** folder or file, exactly as the host reported it. */
+    val kind: String,
+    /** EDIT or VIEW, exactly as the host reported it. */
+    val accessMode: String,
+    val paused: Boolean,
+    val missing: Boolean,
+    val updatedAt: Long,
+)
+
 @Entity(tableName = "cache_entries")
 data class CacheEntry(
     @PrimaryKey val fileId: String,
@@ -72,6 +91,14 @@ data class OutboxEntity(
     val rootId: String = "",
     val dirPath: String = "",
     val fileName: String = "",
+    /**
+     * Binary import payload backing file. Empty means [content] is the UTF-8
+     * payload; a path means the bytes must be read exactly as they were copied
+     * from the phone. The database row is intent, not a giant blob.
+     */
+    val payloadPath: String = "",
+    /** Bytes expected at [payloadPath]; protects a truncated copied payload. */
+    val payloadBytes: Long = 0,
 )
 
 /**
