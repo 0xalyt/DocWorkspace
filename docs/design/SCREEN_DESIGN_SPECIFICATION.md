@@ -43,8 +43,12 @@ Order is frequency-descending and matches `Ctrl+1…5` exactly, so the shortcut 
 | Home (workspace summary, offline copies, recent) | bottom bar 1 | rail 1 |
 | Files (browse, search) | bottom bar 2 | rail 2 |
 | Offline (what works without the PC) | bottom bar 3 | rail 3 |
-| Settings | bottom bar 4 | rail 4 |
-| Editor, Conflicts, Storage, Pairing, Create, Mirror | pushed screen or sheet | same, as a sheet where width allows |
+| Review (conflicts needing a decision) | bottom bar 4 | rail 4 |
+| Settings | bottom bar 5 | rail 5 |
+| Editor, Storage, Pairing, Create, Mirror | pushed screen or sheet | same, as a sheet where width allows |
+
+
+**Why Review is a peer on Android although it is not one on Windows:** Windows already has Activity as the record of unresolved work. Android has no separate Activity destination, and a conflict is the place data loss is prevented; hiding it behind Settings would make the safety workflow depend on remembering where to look.
 
 Implemented as an adaptive shell in `ui/App.kt` (`NavigationRail` above the width breakpoint), with screens in `ui/`: `HomeScreen`, `BrowseScreen`, `EditorScreen`, `OfflineScreen`, `StorageScreen`, `SettingsScreen`, `ConflictsScreen`, `OnboardingScreen`, plus `CreateSheet` and `MirrorSheet`.
 

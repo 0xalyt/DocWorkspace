@@ -105,7 +105,7 @@ fun ConflictsScreen(controller: AppController) {
                         }
 
                         "host" -> if (repo.keepHost(conflict)) {
-                            "The PC version is now on this phone. Your edit was discarded."
+                            "The PC version is now on this phone. Your edit remains as a separate conflict file on the PC."
                         } else {
                             error("Could not download the PC version. Stay connected to your PC and try again.")
                         }
@@ -206,9 +206,9 @@ fun ConflictsScreen(controller: AppController) {
                 "Your version becomes the document on the PC, replacing its current copy. " +
                     "The older PC revision remains in the PC's version history."
             } else {
-                "Your edit on this phone is discarded. The PC version becomes the copy on this phone."
+                "The PC version becomes the document on this phone. Your edit is not merged into it, but remains as a separate conflict file on the PC."
             },
-            confirmLabel = if (useMine) "Use my version" else "Discard my edit",
+            confirmLabel = if (useMine) "Use my version" else "Use the PC version",
             destructive = true,
             onConfirm = { resolve(conflict, choosing.second) },
             onDismiss = { confirmAction = null },
@@ -319,7 +319,7 @@ private fun ConflictCard(
                 Spacer(Modifier.height(7.dp))
                 ChoiceRow(
                     title = "Use the PC version",
-                    detail = "Your edit is discarded and the PC copy comes to this phone.",
+                    detail = "The PC copy comes to this phone. Your edit remains as a separate conflict file on the PC.",
                     primary = false,
                     onClick = { onResolve("host") },
                 )

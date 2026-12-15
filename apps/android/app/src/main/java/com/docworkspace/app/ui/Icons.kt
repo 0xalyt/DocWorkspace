@@ -180,24 +180,31 @@ fun DocIcon(
             }
 
             DocIconKind.Settings -> {
-                drawCircle(tint, radius = 3.4f * s, center = Offset(12f * s, 12f * s), style = stroke)
-                drawCircle(tint, radius = 1.1f * s, center = Offset(12f * s, 12f * s))
-                repeat(8) { index ->
-                    val angle = Math.toRadians((index * 45).toDouble())
-                    val inner = 6.6f
-                    val outer = 9.4f
+                // Sliders, not a sun-like gear: the destination is for adjusting
+                // this phone's connection, sync and storage behaviour.
+                val rows = listOf(7f to 9f, 12f to 15.4f, 17f to 7.2f)
+                rows.forEach { (y, knobX) ->
+                    // Break the rail around the knob instead of painting over
+                    // it with whatever background this icon happens to sit on.
                     drawLine(
                         color = tint,
-                        start = Offset(
-                            (12 + inner * Math.cos(angle)).toFloat() * s,
-                            (12 + inner * Math.sin(angle)).toFloat() * s,
-                        ),
-                        end = Offset(
-                            (12 + outer * Math.cos(angle)).toFloat() * s,
-                            (12 + outer * Math.sin(angle)).toFloat() * s,
-                        ),
+                        start = Offset(4.6f * s, y * s),
+                        end = Offset((knobX - 2.8f) * s, y * s),
                         strokeWidth = stroke.width,
                         cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = tint,
+                        start = Offset((knobX + 2.8f) * s, y * s),
+                        end = Offset(19.4f * s, y * s),
+                        strokeWidth = stroke.width,
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(
+                        color = tint,
+                        radius = 2.15f * s,
+                        center = Offset(knobX * s, y * s),
+                        style = stroke,
                     )
                 }
             }

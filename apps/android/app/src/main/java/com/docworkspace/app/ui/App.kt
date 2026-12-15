@@ -266,6 +266,15 @@ private fun ShellContent(controller: AppController) {
     }
 }
 
+private fun tabAccessibilityLabel(tab: Tab, badge: Int): String {
+    if (badge <= 0) return tab.label
+    return when (tab) {
+        Tab.OFFLINE -> "${tab.label}, $badge not yet confirmed"
+        Tab.CONFLICTS -> "${tab.label}, $badge to review"
+        else -> "${tab.label}, $badge"
+    }
+}
+
 @Composable
 private fun NavigationRail(controller: AppController) {
     Row {
@@ -317,7 +326,7 @@ private fun RailTabItem(tab: Tab, active: Boolean, badge: Int, onClick: () -> Un
         tween(DocMotion.MEDIUM, easing = DocMotion.EASE),
         label = "rail-tint",
     )
-    val label = if (badge > 0) "${tab.label}, $badge waiting" else tab.label
+    val label = tabAccessibilityLabel(tab, badge)
     Column(
         modifier = Modifier
             .padding(horizontal = 8.dp, vertical = 2.dp)
@@ -454,7 +463,7 @@ private fun TabItem(
         tween(DocMotion.MEDIUM, easing = DocMotion.EASE),
         label = "tab-tint",
     )
-    val label = if (badge > 0) "${tab.label}, $badge waiting" else tab.label
+    val label = tabAccessibilityLabel(tab, badge)
     // The indicator wraps the icon only. A tinted block behind the label too
     // made the bar read as five buttons rather than one navigation surface.
     Column(
