@@ -689,6 +689,12 @@ class SyncEngine(
                 acknowledged = true,
             ),
         )
+        // The user has chosen the PC copy. If the fsynced journal survives
+        // while only the Room row is deleted, startup recovery will faithfully
+        // rebuild the rejected edit as a new draft. Both representations of the
+        // losing main-document edit must retire together; the separate host
+        // conflict file is the retained copy.
+        files.delete(files.journalFile(conflict.fileId))
         db.draftDao().delete(conflict.fileId)
         db.outboxDao().activeFor(conflict.fileId)?.let { db.outboxDao().delete(it.opId) }
         retireResolvedConflictOps(conflict.fileId)

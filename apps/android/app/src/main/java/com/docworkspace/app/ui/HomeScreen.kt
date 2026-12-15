@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.HomeAction
+import com.docworkspace.app.core.HomeRootResolver
+import com.docworkspace.app.core.HomeRootsState
 import com.docworkspace.app.core.HomeSignals
 import com.docworkspace.app.core.HomeSummary
 import com.docworkspace.app.core.HomeStatus
@@ -53,13 +55,16 @@ import java.util.Locale
 /**
  * The first screen on every launch after pairing. It answers four questions in
  * order: is my PC here, is anything waiting, what was I working on, and where do
- * I go next. Everything shown is derived from the cache, outbox and conflicts.
+ * I go next. Four recents are enough to continue; more would push the workspace
+ * itself below the fold on a phone. Everything shown is derived from the cache,
+ * outbox and conflicts.
  */
 @Composable
 fun HomeScreen(controller: AppController) {
     val repo = controller.repo
     val scope = rememberCoroutineScope()
     var roots by remember { mutableStateOf<List<RootDto>>(emptyList()) }
+    var rootsState by remember { mutableStateOf(HomeRootsState.UNAVAILABLE) }
     var recents by remember { mutableStateOf<List<CacheEntry>>(emptyList()) }
     var recentStates by remember { mutableStateOf<Map<String, DocState>>(emptyMap()) }
     var pinnedCount by remember { mutableStateOf(0) }
@@ -67,20 +72,33 @@ fun HomeScreen(controller: AppController) {
     var loadError by remember { mutableStateOf<String?>(null) }
 
     suspend fun reload() {
+        // Read the last confirmed snapshot before asking the PC. If the PC is
+        // unreachable, Home can still tell the truth: these folders existed,
+        // but this list is not live. A failure must never be rendered as
+        // "nothing is shared yet".
+        val cachedShares = withContext(Dispatchers.IO) { repo.cachedShares() }
         val loadedRoots = withContext(Dispatchers.IO) { repo.roots() }
-        if (loadedRoots.isFailure) {
-            loadError = "Could not read the folder list. Your saved work is untouched."
-            loading = false
-            return
-        }
-        val entries = withContext(Dispatchers.IO) { repo.recentDocuments(6) }
+        val rootResolution = HomeRootResolver.resolve(
+            live = loadedRoots.getOrNull(),
+            cached = cachedShares,
+        )
+        val entries = withContext(Dispatchers.IO) { repo.recentDocuments(4) }
         val states = withContext(Dispatchers.IO) { repo.statesFor(entries.map { it.fileId }) }
         val pinned = withContext(Dispatchers.IO) { repo.pinnedCount() }
-        roots = loadedRoots.getOrDefault(emptyList())
+        roots = rootResolution.roots
+        rootsState = rootResolution.state
         recents = entries
         recentStates = states
         pinnedCount = pinned
-        loadError = null
+        loadError = if (loadedRoots.isFailure) {
+            // A data call can discover a dead route before the periodic probe
+            // does. Ask the controller for a real probe instead of leaving the
+            // header frozen at the last successful connection state.
+            controller.reverifyConnectionAfterDataFailure()
+            "Could not read the live folder list. Your saved work is untouched."
+        } else {
+            null
+        }
         loading = false
     }
 
@@ -166,7 +184,7 @@ fun HomeScreen(controller: AppController) {
             Modifier.padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            StatusCard(
+            HomeStatusLine(
                 controller = controller,
                 status = status,
                 syncing = controller.syncing,
@@ -204,7 +222,7 @@ fun HomeScreen(controller: AppController) {
                 )
             }
 
-            if (loadError != null) {
+            if (loadError != null && controller.connected) {
                 Banner(
                     title = "Could not refresh Home",
                     body = loadError!!,
@@ -252,7 +270,7 @@ fun HomeScreen(controller: AppController) {
                 }
             }
 
-            if (!loading && roots.isEmpty()) {
+            if (!loading && rootsState == HomeRootsState.LIVE && roots.isEmpty()) {
                 SetupFolderCard(
                     onRefresh = {
                         scope.launch {
@@ -326,24 +344,15 @@ fun HomeScreen(controller: AppController) {
                 )
             }
 
-            if (pinnedCount > 0) {
-                NavigationRow(
-                    icon = DocIconKind.Cloud,
-                    title = if (pinnedCount == 1) "One document ready offline"
-                    else "$pinnedCount documents ready offline",
-                    body = "Available without your PC.",
-                    onClick = { controller.selectTab(Tab.OFFLINE) },
-                )
-            }
-
-            if (roots.isNotEmpty()) {
-                val documents = roots.sumOf { it.fileCount }
-                NavigationRow(
-                    icon = DocIconKind.Folder,
-                    title = "Your workspace",
-                    body = "${roots.size} shared ${if (roots.size == 1) "folder" else "folders"} · " +
-                        "$documents ${if (documents == 1L) "document" else "documents"}",
-                    onClick = { controller.selectTab(Tab.BROWSE) },
+            if (!loading) {
+                SectionLabel("Workspace")
+                WorkspaceAccessPanel(
+                    roots = roots,
+                    rootsState = rootsState,
+                    pinnedCount = pinnedCount,
+                    pendingCount = controller.pendingCount,
+                    onOpenFiles = { controller.selectTab(Tab.BROWSE) },
+                    onOpenOffline = { controller.selectTab(Tab.OFFLINE) },
                 )
             }
 
@@ -370,7 +379,7 @@ fun HomeScreen(controller: AppController) {
 }
 
 @Composable
-private fun StatusCard(
+private fun HomeStatusLine(
     controller: AppController,
     status: HomeStatus,
     syncing: Boolean,
@@ -383,63 +392,63 @@ private fun StatusCard(
         Tone.INFO -> DocColors.Accent
         Tone.MUTED -> DocColors.Faint
     }
-    CardSurface(elevated = true, padding = 18, glow = dot) {
-        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(dot)
-                Spacer(Modifier.width(9.dp))
-                Text(
-                    status.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = DocColors.Foreground,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(6.dp))
+    // The most important state on Home is a line of fact, not a card asking to
+    // be noticed. Space, the serif page title and one action carry hierarchy;
+    // a box around the status would make every state feel equally urgent.
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(dot)
+            Spacer(Modifier.width(9.dp))
             Text(
-                status.body,
-                style = MaterialTheme.typography.bodySmall,
-                color = DocColors.Muted,
+                status.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = DocColors.Foreground,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val primaryLabel = when (status.action) {
-                    HomeAction.REVIEW -> "Review"
-                    HomeAction.SETTINGS -> "Sync details"
-                    HomeAction.SYNC -> if (syncing) "Syncing…" else "Sync now"
-                    HomeAction.RECONNECT -> "Try again"
-                    null -> null
-                }
-                // The state is the headline. The action is a pill that hugs its
-                // words, so the card never becomes a black bar with a sentence
-                // above it.
-                if (primaryLabel != null) {
-                    PrimaryButton(
-                        text = primaryLabel,
-                        enabled = !(status.action == HomeAction.SYNC && syncing),
-                        onClick = {
-                            when (status.action) {
-                                HomeAction.REVIEW -> onNavigate(Tab.CONFLICTS)
-                                HomeAction.SETTINGS -> onNavigate(Tab.SETTINGS)
-                                HomeAction.SYNC -> controller.syncNow()
-                                HomeAction.RECONNECT -> controller.checkConnection()
-                                null -> onNavigate(Tab.BROWSE)
-                            }
-                        },
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "Open Files",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = DocColors.Accent,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(DocRadii.sm))
-                        .pressable(label = "Open Files") { onNavigate(Tab.BROWSE) }
-                        .padding(start = 8.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            status.body,
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Muted,
+            modifier = Modifier.padding(start = 17.dp),
+        )
+        val primaryLabel = when (status.action) {
+            HomeAction.REVIEW -> "Review"
+            HomeAction.SETTINGS -> "Sync details"
+            HomeAction.SYNC -> if (syncing) "Syncing…" else "Sync now"
+            HomeAction.RECONNECT -> "Try again"
+            null -> null
+        }
+        if (primaryLabel != null) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.padding(start = 17.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrimaryButton(
+                    text = primaryLabel,
+                    enabled = !(status.action == HomeAction.SYNC && syncing),
+                    onClick = {
+                        when (status.action) {
+                            HomeAction.REVIEW -> onNavigate(Tab.CONFLICTS)
+                            HomeAction.SETTINGS -> onNavigate(Tab.SETTINGS)
+                            HomeAction.SYNC -> controller.syncNow()
+                            HomeAction.RECONNECT -> controller.checkConnection()
+                            null -> onNavigate(Tab.BROWSE)
+                        }
+                    },
                 )
+                Spacer(Modifier.weight(1f))
             }
         }
+        Spacer(Modifier.height(12.dp))
+        DividerLine()
     }
 }
 
@@ -473,7 +482,7 @@ private fun SetupFolderCard(onRefresh: () -> Unit, onOpenFiles: () -> Unit) {
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryButton("I've shared a folder", modifier = Modifier.weight(1f), onClick = onRefresh)
+                PrimaryButton("Check again", onClick = onRefresh)
                 QuietButton("Open Files", onClick = onOpenFiles)
             }
         }
@@ -537,36 +546,100 @@ private fun RecentRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        if (state != null) StatusPill(state)
+        // “Saved to Windows” on every recent row is reassurance repeated
+        // without changing a decision, not information. Home already says when everything is in
+        // step; a row earns a pill when its state differs from that calm case.
+        if (state != null && state != DocState.RECONCILED_WITH_HOST) StatusPill(state)
+    }
+}
+
+private fun countLabel(count: Long, singular: String, plural: String = singular + "s"): String =
+    if (count == 1L) "1 $singular" else "$count $plural"
+
+@Composable
+private fun WorkspaceAccessPanel(
+    roots: List<RootDto>,
+    rootsState: HomeRootsState,
+    pinnedCount: Int,
+    pendingCount: Int,
+    onOpenFiles: () -> Unit,
+    onOpenOffline: () -> Unit,
+) {
+    val sharedLabel = countLabel(roots.size.toLong(), "shared folder")
+    val documents = roots.sumOf { it.fileCount }
+    val filesBody = when {
+        rootsState == HomeRootsState.UNAVAILABLE ->
+            "The live folder list is unavailable. Cached copies still open here."
+        roots.isEmpty() -> "No shared folders confirmed yet."
+        rootsState == HomeRootsState.CACHED ->
+            "$sharedLabel · last confirmed on this phone"
+        else -> "$sharedLabel · ${countLabel(documents, "document")}"
+    }
+    val offlineFacts = mutableListOf<String>()
+    if (pinnedCount > 0) offlineFacts += countLabel(pinnedCount.toLong(), "ready offline")
+    if (pendingCount > 0) offlineFacts += "$pendingCount not yet confirmed"
+    val offlineBody = if (offlineFacts.isEmpty()) {
+        "Nothing saved for offline use yet."
+    } else {
+        offlineFacts.joinToString(" · ")
+    }
+
+    CardSurface(padding = 0) {
+        Column {
+            WorkspaceRow(
+                icon = DocIconKind.Folder,
+                title = "Files",
+                body = filesBody,
+                onClick = onOpenFiles,
+            )
+            DividerLine(insetStart = 58)
+            WorkspaceRow(
+                icon = DocIconKind.Cloud,
+                title = "Offline copies",
+                body = offlineBody,
+                onClick = onOpenOffline,
+            )
+        }
     }
 }
 
 @Composable
-private fun NavigationRow(
+private fun WorkspaceRow(
     icon: DocIconKind,
     title: String,
     body: String,
     onClick: () -> Unit,
 ) {
-    CardSurface(padding = 14, onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(DocColors.Subtle),
-                contentAlignment = Alignment.Center,
-            ) {
-                DocIcon(icon, DocColors.Muted, size = 16.dp)
-            }
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = DocColors.Foreground)
-                Spacer(Modifier.height(1.dp))
-                Text(body, style = MaterialTheme.typography.labelSmall, color = DocColors.Muted)
-            }
-            DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "Open $title" }
+            .pressable(label = "Open $title", onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(DocColors.Subtle),
+            contentAlignment = Alignment.Center,
+        ) {
+            DocIcon(icon, DocColors.Muted, size = 16.dp)
         }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = DocColors.Foreground)
+            Spacer(Modifier.height(1.dp))
+            Text(
+                body,
+                style = MaterialTheme.typography.labelSmall,
+                color = DocColors.Muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
     }
 }
 

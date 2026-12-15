@@ -25,7 +25,7 @@ enum class Tab(val label: String, val icon: DocIconKind, val visible: Boolean = 
     HOME("Home", DocIconKind.Home),
     BROWSE("Files", DocIconKind.Folder),
     OFFLINE("Offline", DocIconKind.Cloud),
-    CONFLICTS("Resolve", DocIconKind.Alert),
+    CONFLICTS("Review", DocIconKind.Alert),
     SETTINGS("Settings", DocIconKind.Settings),
     /** Reached from Settings, not a peer destination in the bars. */
     STORAGE("Storage", DocIconKind.Storage, visible = false),
@@ -265,6 +265,17 @@ class AppController(
                 }
             }
         }
+    }
+
+    /**
+     * A screen's authenticated data call can discover a dead route before the
+     * next scheduled probe. The last success is no longer a fact, so move out
+     * of ONLINE immediately and then verify the real state.
+     */
+    fun reverifyConnectionAfterDataFailure() {
+        if (host == null || connection != Connection.ONLINE) return
+        connection = Connection.CHECKING
+        checkConnection()
     }
 
     /** A network transition can invalidate every saved route; probe now, not later. */

@@ -24,6 +24,11 @@ class NavigationTest {
     }
 
     @Test
+    fun reviewIsAPeerBecauseAndroidHasNoSeparateActivityScreen() {
+        assertTrue(Tab.CONFLICTS.visible)
+    }
+
+    @Test
     fun everyVisibleDestinationHasAReadableLabel() {
         Tab.values().filter { it.visible }.forEach { tab ->
             assertTrue(tab.label.isNotBlank())
