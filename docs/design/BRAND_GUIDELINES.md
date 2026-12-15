@@ -94,7 +94,7 @@ Never: rotate the whole mark, add a second accent colour, put the mark on a phot
 
 ## 3. Wordmark
 
-**Type:** Segoe UI Variable Display Semibold on Windows, Roboto Medium on Android, with a system fallback stack. No custom lettering — a licence-free geometric sans, set tightly.
+**Type:** Newsreader Medium for the wordmark/display voice and Figtree for interface text, bundled in both apps under the SIL Open Font License. No custom lettering and no network font service.
 
 | Property | Value |
 |---|---|
@@ -107,7 +107,7 @@ Never: rotate the whole mark, add a second accent colour, put the mark on a phot
 
 **Tagline** (only where a second line is affordable, never in the app rail): *Your workspace, on your network.* Sentence case, `--text-2`, 0.86 × wordmark size, no tracking change.
 
-The in-app rail already implements the lockup: 32 px mark, 11 px gap, `brand-name` at 14.5 px / −0.02em, and a `brand-sub` line carrying the machine role ("Windows host"). The sub-line is product information, not branding — it is allowed to change per state.
+The in-app rail implements the lockup: the small mark, a calm gap, and `brand-name` at 16 px in Newsreader. A machine-role sub-line may appear only when it carries state the person needs; it is product information, not branding.
 
 ---
 
@@ -117,13 +117,13 @@ The identity uses **one** accent surface (ink) and **one** signal colour (amber)
 
 | Role | Light | Dark | Meaning |
 |---|---|---|---|
-| Plate / ink | `#0C1633` | `#EAF0FA` (as ink-on-dark) | the product's own voice, primary buttons |
-| Amber | `#B06A12` (`#FFB65A` in the mark) | `#F0B871` | attention, the fold, the one thing to look at |
-| Canvas | `#F5F6F8` | `#0A0F1B` | the page |
-| Surface | `#FFFFFF` | `#131B2B` | a raised thing |
-| Text | `#0B1220` | `#EDF1F7` | reading |
-| Muted | `#56606F` | `#A3AEC0` | metadata |
-| Danger | `#C0362B` | `#F4948C` | destructive, errors |
+| Plate / ink | `#17202E` | `#ECEFF2` (as ink-on-dark) | the product's own voice, primary buttons |
+| Amber | `#975707` (`#FFB65A` in the mark) | `#F2BC77` | attention, the fold, the one thing to look at |
+| Canvas | `#F6F4EF` | `#101216` | the page |
+| Surface | `#FFFEFA` | `#171A1F` | a raised thing |
+| Text | `#17202E` | `#ECEFF2` | reading |
+| Muted | `#525B68` | `#A7AEBA` | metadata |
+| Danger | `#C0362B` | `#F6968D` | destructive, errors |
 
 Amber is **never** used for decoration, hover, focus or "brand moments". If amber appears, something needs a human. Full values and contrast proofs: `DESIGN_SYSTEM.md` §2.
 
@@ -131,10 +131,10 @@ Amber is **never** used for decoration, hover, focus or "brand moments". If ambe
 
 ## 5. Typography
 
-One family, two optical sizes, six weights or fewer. The UI is set at 13 px base because the product is dense with file names, sizes and times; a 16 px base at this density produces a page that scrolls for no reason.
+Two bundled families with limited weights. The UI is set at about 13 px because the product is dense with file names, sizes and times; a 16 px base at this density produces a page that scrolls for no reason.
 
-- Display: `--font-display` (Segoe UI Variable Display) for page titles only.
-- Text: `--font-ui` for everything else.
+- Display: `--font-display` (Newsreader) for screen titles, the wordmark, document titles and editorial reading surfaces.
+- Text: `--font-ui` (Figtree) for navigation, tables, controls and dense metadata.
 - Numerals: `font-variant-numeric: tabular-nums` wherever numbers stack in a column (sizes, times, counts). A proportional 1 next to a tabular 0 makes a list look broken.
 - Monospace: `--font-mono` for addresses, fingerprints and identifiers only.
 

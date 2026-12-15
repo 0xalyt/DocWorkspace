@@ -27,22 +27,22 @@ Every colour token names a **job**. A rule that says "use `--amber` for the fold
 
 | Token | Light | Dark | Job |
 |---|---|---|---|
-| `--canvas` | `#F5F6F8` | `#0A0F1B` | the page behind everything |
-| `--surface` | `#FFFFFF` | `#131B2B` | a raised region: rail, dialog, table |
-| `--surface-2` | `#F0F2F6` | `#1A2334` | inset area, row hover |
-| `--surface-3` | `#E9ECF1` | `#070C15` | pressed, sunken |
-| `--raised` | `#FFFFFF` | `#283349` | a control that must lift off its surface |
-| `--line` | `#E3E6EC` | `#232E42` | hairline separator |
-| `--line-2` | `#CFD5DE` | `#33405A` | boundary that must be seen (field edge) |
-| `--text` | `#0E1626` | `#EDF1F7` | reading |
-| `--text-2` | `#5A6473` | `#A3AEC0` | metadata, secondary |
-| `--text-3` | `#8A93A1` | `#77849A` | placeholder, disabled, eyebrow |
-| `--ink` | `#111C33` | `#EAF0FA` | primary action, the product's voice |
-| `--accent` | `#1D3F8F` | `#9DB7FF` | focus ring, links, selection |
-| `--amber` | `#B4690E` | `#F0B871` | attention — only attention |
-| `--danger` | `#BE2F26` | `#F4948C` | destructive, error |
-| `--success` | `#0B6B4C` | — | "Ready" |
-| `--warning` | `#9A5B08` | — | a state that needs a person but is not destructive |
+| `--canvas` | `#F6F4EF` | `#101216` | the page behind everything |
+| `--surface` | `#FFFEFA` | `#171A1F` | a raised region: rail, dialog, table |
+| `--surface-2` | `#EFEDE6` | `#1D2127` | inset area, row hover |
+| `--surface-3` | `#E7E4DA` | `#0B0D10` | pressed, sunken |
+| `--raised` | `#FFFFFF` | `#262B33` | a control that must lift off its surface |
+| `--line` | `#E3E0D6` | `#262A31` | hairline separator |
+| `--line-2` | `#CFCCC0` | `#39404B` | boundary that must be seen (field edge) |
+| `--text` | `#17202E` | `#ECEFF2` | reading |
+| `--text-2` | `#525B68` | `#A7AEBA` | metadata, secondary |
+| `--text-3` | `#666F7A` | `#8B94A1` | placeholder, disabled, eyebrow |
+| `--ink` | `#17202E` | `#ECEFF2` | primary action, the product's voice |
+| `--accent` | `#2F5D8A` | `#8FB3D9` | focus ring, links, selection |
+| `--amber` | `#975707` | `#F2BC77` | attention — only attention |
+| `--danger` | `#C0362B` | `#F6968D` | destructive, error |
+| `--success` | `#0C6B4C` | `#82DFB7` | "Ready" |
+| `--warning` | `#9A5B08` | `#F0C684` | a state that needs a person but is not destructive |
 
 ### 2.2 Rules
 
@@ -68,12 +68,12 @@ These are design targets stated as values. The rendered Overview and Files were 
 ### 3.1 Families
 
 ```
---font-ui:       'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif
---font-display:  'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif
+--font-ui:       'Figtree', 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif
+--font-display:  'Newsreader', Georgia, 'Times New Roman', serif
 --font-mono:     'Cascadia Mono', 'SFMono-Regular', Consolas, monospace
 ```
 
-Android uses `Roboto` / `Roboto Flex` for text and display, and the same mono stack. No web font is loaded on either platform: a 100 ms flash of a different typeface in a document tool is worse than a system face.
+Android and Windows both bundle Newsreader for document/display moments and Figtree for the working interface. They are local application assets under the SIL Open Font License, never network font requests: a document tool must not wait on a font service or leak even that small piece of usage metadata.
 
 ### 3.2 Scale
 
@@ -231,7 +231,7 @@ Nothing overshoots on Windows. Android may use MD3 spring (medium stiffness) for
 | Canvas | `#F5F6F8` | `#F7F8FA` | 2-step drift; invisible alone, visible side by side in a screenshot |
 | Ink | `#111C33` | `#0C1424` | 3-step drift |
 | Accent | `#1D3F8F` | `#1E44A8` | different hue family |
-| Amber | `#B4690E` | `#B06A12` | acceptable now, unacceptable after a repaint |
+| Amber | `#B4690E` | `#975707` | acceptable now, unacceptable after a repaint |
 
 The two palettes were authored separately and agree in *intent* but not in *value*. The plan is a single `docs/design/tokens.json` compiled to `design-system.css` custom properties and to `Theme.kt` — **specified, not implemented**. Until then, `Theme.kt` is the Android truth and this file is the Windows truth, and any change must be made in both by hand.
 

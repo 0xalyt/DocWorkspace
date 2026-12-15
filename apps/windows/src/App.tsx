@@ -67,6 +67,7 @@ export default function App() {
      paused toast can restart it at the time actually left to read. */
   const [toastLife, setToastLife] = useState({ run: 0, ms: 5000 });
   const editorRef = useRef<EditorHandle>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const docDirtyRef = useRef(false);
   docDirtyRef.current = docDirty;
 
@@ -191,6 +192,13 @@ export default function App() {
     const label = doc ? doc.name : (TABS.find((t) => t.id === tab)?.label ?? 'DocWorkspace');
     document.title = `${label} · DocWorkspace`;
   }, [tab, doc]);
+
+  // Sections are independent destinations. Carrying the previous section's
+  // scroll position into the next one can hide its title and make the rail feel
+  // as if navigation did nothing; each destination starts at its own top.
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [tab, doc?.file_id]);
 
   const closeDoc = useCallback(() => {
     setDoc(null);
@@ -403,7 +411,7 @@ export default function App() {
         </div>
       </nav>
 
-      <main data-dir={navDir}>
+      <main ref={mainRef} data-dir={navDir}>
         <Suspense fallback={<div className="view-loading" role="status">Loading…</div>}>
         {showDoc ? (
           <Editor

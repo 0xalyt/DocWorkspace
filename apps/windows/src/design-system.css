@@ -1,3 +1,49 @@
+/* The same two typefaces ship in the Android app. Bundling them keeps the
+   Windows host on the same document-like voice without a network font request:
+   Newsreader carries screen titles, Figtree carries the working interface. */
+@font-face {
+  font-family: 'Figtree';
+  src: url('./assets/fonts/figtree_latin_400_normal.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Figtree';
+  src: url('./assets/fonts/figtree_latin_500_normal.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Figtree';
+  src: url('./assets/fonts/figtree_latin_600_normal.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Figtree';
+  src: url('./assets/fonts/figtree_latin_700_normal.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Newsreader';
+  src: url('./assets/fonts/newsreader_latin_500_normal.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Newsreader';
+  src: url('./assets/fonts/newsreader_latin_600_normal.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+
 /* ============================================================
    DocWorkspace — design system layer (Phase 6)
    Loaded after index.css: the single place where the scale is
@@ -27,9 +73,9 @@
   --space-28: 56px;
 
   /* ---- type scale ---- */
-  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, Inter,
+  --font-ui: 'Figtree', 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, Inter,
     system-ui, sans-serif;
-  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
   --font-mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
   --text-2xs: 11px;
   --text-xs: 11.5px;
@@ -162,9 +208,12 @@ body {
   line-height: var(--leading-normal);
 }
 
-h1,
-h2 {
+h1 {
   font-family: var(--font-display);
+}
+
+h2 {
+  font-family: var(--font-ui);
 }
 
 h1 {
@@ -185,6 +234,16 @@ h3 {
   font-size: var(--text-md);
   line-height: var(--leading-snug);
   font-weight: var(--weight-semibold);
+}
+
+
+/* Editorial roles mirror Android's display type: screen titles, document names
+   in the editor sheet, dialog/sheet titles and the wordmark. Utility section
+   headings remain Figtree so dense workspace chrome stays crisp. */
+.dialog h2,
+.doc-title,
+.brand-name {
+  font-family: var(--font-display);
 }
 
 .subtitle {
