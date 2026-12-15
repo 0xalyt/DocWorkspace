@@ -1102,6 +1102,185 @@ async fn host_protocol_end_to_end() {
     assert_eq!(query_created["file_id"], created_id);
     assert_eq!(query_created["name"], "Report 2026.11.pdf");
 
+    // ---- Resumable binary upload: duplicate chunks never duplicate bytes --
+    let upload_bytes: Vec<u8> = (0..10 * 1024 * 1024)
+        .map(|index| ((index * 31 + 17) % 251) as u8)
+        .collect();
+    let upload_sha = util::sha256_hex(&upload_bytes);
+    let init = json!({
+        "op_id": "op-upload-1",
+        "root_id": root.root_id.clone(),
+        "dir_path": "Phone uploads",
+        "name": "Large video.bin",
+        "size": upload_bytes.len(),
+        "sha256": upload_sha,
+    });
+    let (status, upload_started) = send(
+        &router,
+        request("POST", "/v1/uploads", Some(&token), Some(init.clone())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(upload_started["received"], 0);
+
+    let binary_request = |offset: usize, bytes: &[u8]| {
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/v1/uploads/op-upload-1/chunk?offset={offset}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(bytes.to_vec()))
+            .unwrap()
+    };
+    let four = 4 * 1024 * 1024;
+    let (_, first_chunk) = send(&router, binary_request(0, &upload_bytes[..four])).await;
+    assert_eq!(first_chunk["received"], four as i64);
+    // A retry of an acknowledged chunk is acknowledged again but not appended.
+    let (_, first_duplicate) = send(&router, binary_request(0, &upload_bytes[..four])).await;
+    assert_eq!(first_duplicate["received"], four as i64);
+    let overlap = &upload_bytes[four - 64..four + 64];
+    let (mismatch_status, mismatch) = send(&router, binary_request(four - 64, overlap)).await;
+    assert_eq!(mismatch_status, StatusCode::CONFLICT);
+    assert_eq!(mismatch["error"], "OFFSET_MISMATCH");
+    assert_eq!(mismatch["received"], four as i64);
+    let (_, second_chunk) = send(&router, binary_request(four, &upload_bytes[four..four * 2])).await;
+    assert_eq!(second_chunk["received"], (four * 2) as i64);
+
+    // Re-initiating the same immutable operation is the resume probe.
+    let (_, resumed) = send(
+        &router,
+        request("POST", "/v1/uploads", Some(&token), Some(init.clone())),
+    )
+    .await;
+    assert_eq!(resumed["received"], (four * 2) as i64);
+
+    let (_, final_chunk) = send(&router, binary_request(four * 2, &upload_bytes[four * 2..])).await;
+    assert_eq!(final_chunk["received"], upload_bytes.len() as i64);
+    let (_, upload_created) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/uploads/op-upload-1/complete",
+            Some(&token),
+            Some(json!({})),
+        ),
+    )
+    .await;
+    assert_eq!(upload_created["status"], "APPLIED", "upload complete: {upload_created}");
+    let upload_target = root_dir.join("Phone uploads/Large video.bin");
+    assert_eq!(std::fs::read(&upload_target).unwrap(), upload_bytes);
+    assert_eq!(upload_created["size"], upload_bytes.len() as i64);
+
+    // Completion is idempotent even though host-owned staging was removed:
+    // the operation ledger is now the proof.
+    let (_, upload_created_again) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/uploads/op-upload-1/complete",
+            Some(&token),
+            Some(json!({})),
+        ),
+    )
+    .await;
+    assert_eq!(upload_created_again["status"], "APPLIED", "replay: {upload_created_again}");
+    assert_eq!(upload_created_again["file_id"], upload_created["file_id"]);
+
+    let mut different_size = init;
+    different_size["size"] = json!(upload_bytes.len() + 1);
+    let (_, reused) = send(
+        &router,
+        request("POST", "/v1/uploads", Some(&token), Some(different_size)),
+    )
+    .await;
+    assert_eq!(reused["error"], "OP_ID_REUSED");
+
+    // End-to-end integrity is the phone's SHA-256, not trust in transport.
+    let corrupt_bytes = b"not the bytes the phone hashed".to_vec();
+    let corrupt_sha = util::sha256_hex(b"the bytes the phone meant to send");
+    let (_, corrupt_init) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/uploads",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-upload-corrupt",
+                "root_id": root.root_id.clone(),
+                "dir_path": "Phone uploads",
+                "name": "corrupt.bin",
+                "size": corrupt_bytes.len(),
+                "sha256": corrupt_sha,
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(corrupt_init["ok"], true);
+    let corrupt_request = Request::builder()
+        .method("PUT")
+        .uri("/v1/uploads/op-upload-corrupt/chunk?offset=0")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(corrupt_bytes.clone()))
+        .unwrap();
+    let (_, corrupt_chunk) = send(&router, corrupt_request).await;
+    assert_eq!(corrupt_chunk["received"], corrupt_bytes.len() as i64);
+    let (_, corrupt_complete) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/uploads/op-upload-corrupt/complete",
+            Some(&token),
+            Some(json!({})),
+        ),
+    )
+    .await;
+    assert_eq!(corrupt_complete["status"], "REJECTED");
+    assert_eq!(corrupt_complete["error"], "HASH_MISMATCH");
+    assert!(!root_dir.join("Phone uploads/corrupt.bin").exists());
+
+    // A partial upload the user cancels leaves neither a file nor host staging.
+    let cancel_bytes = b"partial upload".to_vec();
+    let (_, _) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/uploads",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-upload-cancel",
+                "root_id": root.root_id.clone(),
+                "dir_path": "Phone uploads",
+                "name": "cancelled.bin",
+                "size": cancel_bytes.len() * 2,
+                "sha256": util::sha256_hex(&cancel_bytes),
+            })),
+        ),
+    )
+    .await;
+    let cancel_chunk = Request::builder()
+        .method("PUT")
+        .uri("/v1/uploads/op-upload-cancel/chunk?offset=0")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(cancel_bytes))
+        .unwrap();
+    let (_, cancelled_progress) = send(&router, cancel_chunk).await;
+    assert!(cancelled_progress["received"].as_i64().unwrap() > 0);
+    let cancel_request = Request::builder()
+        .method("DELETE")
+        .uri("/v1/uploads/op-upload-cancel")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let (_, cancelled) = send(&router, cancel_request).await;
+    assert_eq!(cancelled["ok"], true);
+    assert!(!root_dir.join("Phone uploads/cancelled.bin").exists());
+    assert!(db::uploads_dir()
+        .read_dir()
+        .map(|mut rows| rows.next().is_none())
+        .unwrap_or(false));
+
     // Content that lies about its hash is refused.
     let (_, body) = send(
         &router,

@@ -15,9 +15,8 @@ class ImportPlanTest {
     }
 
     @Test
-    fun rejectsFilesAboveTheSingleRequestImportCap() {
-        assertNotNull(ImportPlan.problemFor("video.mov", ImportPlan.MAX_IMPORT_BYTES + 1))
-        assertNull(ImportPlan.problemFor("video.mov", ImportPlan.MAX_IMPORT_BYTES))
+    fun binarySizeIsNotANameValidationFailure() {
+        assertNull(ImportPlan.problemFor("video.mov", ImportPlan.SINGLE_REQUEST_MAX_BYTES + 1))
     }
 
     @Test

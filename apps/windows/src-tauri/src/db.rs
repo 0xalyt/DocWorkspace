@@ -58,6 +58,28 @@ CREATE TABLE IF NOT EXISTS ops (
 );
 CREATE INDEX IF NOT EXISTS idx_ops_state ON ops(state);
 
+-- Resumable binary creation. The upload row is the durable intent while bytes
+-- are still arriving; when complete it is folded into the normal ops ledger,
+-- whose op_id is the same primary key. `received` is updated only after the
+-- payload file has been fsynced, and extra unrecorded bytes are truncated
+-- before another append so a crash cannot duplicate a chunk.
+CREATE TABLE IF NOT EXISTS uploads (
+    op_id         TEXT PRIMARY KEY,
+    device_id     TEXT NOT NULL,
+    root_id       TEXT NOT NULL,
+    dir_path      TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    size          INTEGER NOT NULL,
+    sha256        TEXT NOT NULL,
+    blake3        TEXT NOT NULL DEFAULT '',
+    received      INTEGER NOT NULL DEFAULT 0,
+    path          TEXT NOT NULL,
+    state         TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_uploads_state ON uploads(state);
+
 CREATE TABLE IF NOT EXISTS devices (
     device_id     TEXT PRIMARY KEY,
     name          TEXT NOT NULL,
@@ -333,6 +355,12 @@ pub fn data_dir() -> PathBuf {
 
 pub fn db_path() -> PathBuf {
     data_dir().join("docworkspace.db")
+}
+
+pub fn uploads_dir() -> PathBuf {
+    let dir = data_dir().join("uploads");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
 pub fn backups_dir() -> PathBuf {

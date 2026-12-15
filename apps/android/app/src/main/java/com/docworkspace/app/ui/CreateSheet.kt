@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.docworkspace.app.core.ImportPlan
 import com.docworkspace.app.core.NewItemName
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.data.OutboxEntity
@@ -86,16 +85,22 @@ fun PendingCreateRow(
                 overflow = TextOverflow.Ellipsis,
             )
             if (op.payloadBytes > 0) {
+                val sizeText = StoragePolicy.formatBytes(op.payloadBytes)
+                val progressText = if (op.payloadSentBytes > 0 && op.payloadSentBytes < op.payloadBytes) {
+                    "$sizeText · ${StoragePolicy.formatBytes(op.payloadSentBytes)} confirmed by the PC"
+                } else {
+                    sizeText
+                }
                 Text(
-                    StoragePolicy.formatBytes(op.payloadBytes),
+                    progressText,
                     style = MaterialTheme.typography.labelSmall,
                     color = DocColors.Faint,
                 )
             }
             Text(
                 when (op.state) {
-                    "QUEUED" -> "Waiting for the PC"
-                    "SYNCING" -> "Creating on the PC…"
+                    "QUEUED" -> if (op.payloadSentBytes > 0) "Paused — resumes from confirmed bytes" else "Waiting for the PC"
+                    "SYNCING" -> if (op.payloadSentBytes > 0) "Uploading to the PC…" else "Creating on the PC…"
                     "ACKNOWLEDGED" -> "Confirmed — finishing here"
                     "UNKNOWN" -> "Checking the result with the PC"
                     "FAILED" -> "Not created"
@@ -114,11 +119,11 @@ fun PendingCreateRow(
                 )
             }
         }
-        if (op.state == "FAILED") {
-            QuietButton("Retry", onClick = onRetry)
+        if (op.state == "FAILED") QuietButton("Retry", onClick = onRetry)
+        if (op.state == "FAILED" || op.state == "QUEUED") {
             IconAction(
                 icon = DocIconKind.Close,
-                label = "Discard this failed creation",
+                label = if (op.state == "QUEUED") "Cancel this creation" else "Discard this failed creation",
                 onClick = onDiscard,
             )
         }
@@ -253,7 +258,7 @@ fun CreateSheet(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Choose files from this phone. Each is copied into DocWorkspace first, so the import still survives " +
-                        "if the original disappears. Up to ${ImportPlan.MAX_IMPORT_LABEL} per file in this version.",
+                        "if the original disappears. Large files resume from the bytes your PC has confirmed.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Muted,
                 )

@@ -1,6 +1,7 @@
 package com.docworkspace.app.sync
 
 import com.docworkspace.app.core.ConflictNaming
+import com.docworkspace.app.core.ImportPlan
 import com.docworkspace.app.core.Delivery
 import com.docworkspace.app.core.SyncOutcome
 import com.docworkspace.app.core.SyncRetry
@@ -16,6 +17,9 @@ import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.OpResult
+import com.docworkspace.app.net.UploadInitiateRequest
+import com.docworkspace.app.net.UploadStateDto
+import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
@@ -175,7 +179,7 @@ class SyncEngine(
                 // cannot recreate the user's bytes, so this must become visible
                 // and terminal rather than looping quietly forever.
                 db.outboxDao().update(
-                    op.copy(state = "FAILED", lastError = error.message ?: "the saved bytes are unavailable"),
+                    latestOutbox(op).copy(state = "FAILED", lastError = error.message ?: "the saved bytes are unavailable"),
                 )
                 failed++
                 continue
@@ -196,14 +200,14 @@ class SyncEngine(
             )
             val result: OpResult = try {
                 if (binaryPayload) {
-                    client.pushBinaryCreateOp(request, java.io.File(op.payloadPath))
+                    pushBinaryCreate(client, request, op)
                 } else {
                     client.pushOp(request)
                 }
             } catch (error: ApiException) {
                 val queried = queryOutcome(client, op.opId)
                 if (queried != null) {
-                    when (handleResult(op, queried)) {
+                    when (handleResult(latestOutbox(op), queried)) {
                         Handling.APPLIED -> applied++
                         Handling.CONFLICT -> conflicts++
                         Handling.FAILED -> failed++
@@ -213,10 +217,10 @@ class SyncEngine(
                     continue
                 }
                 if (error.code in 400..499) {
-                    db.outboxDao().update(op.copy(state = "FAILED", lastError = error.message))
+                    db.outboxDao().update(latestOutbox(op).copy(state = "FAILED", lastError = error.message))
                     failed++
                 } else {
-                    db.outboxDao().update(op.copy(state = "UNKNOWN", lastError = error.message))
+                    db.outboxDao().update(latestOutbox(op).copy(state = "UNKNOWN", lastError = error.message))
                     unknown++
                 }
                 continue
@@ -229,7 +233,7 @@ class SyncEngine(
                             // Bounded: stop burning battery and tell the person
                             // instead of hiding a permanently broken setup.
                             db.outboxDao().update(
-                                op.copy(
+                                latestOutbox(op).copy(
                                     state = "FAILED",
                                     lastError = "automatic retries stopped after ${op.attempts} attempts; tap Retry",
                                 ),
@@ -237,7 +241,7 @@ class SyncEngine(
                             failed++
                         } else {
                             db.outboxDao().update(
-                                op.copy(
+                                latestOutbox(op).copy(
                                     state = "QUEUED",
                                     lastError = "your PC was not reachable (${error.javaClass.simpleName})",
                                 ),
@@ -249,7 +253,7 @@ class SyncEngine(
                     Delivery.AMBIGUOUS -> {
                         val queried = queryOutcome(client, op.opId)
                         if (queried != null) {
-                            when (handleResult(op, queried)) {
+                            when (handleResult(latestOutbox(op), queried)) {
                                 Handling.APPLIED -> applied++
                                 Handling.CONFLICT -> conflicts++
                                 Handling.FAILED -> failed++
@@ -258,7 +262,7 @@ class SyncEngine(
                             }
                         } else {
                             db.outboxDao().update(
-                                op.copy(
+                                latestOutbox(op).copy(
                                     state = "UNKNOWN",
                                     lastError = "the edit was sent but the PC's result could not be read",
                                 ),
@@ -269,12 +273,12 @@ class SyncEngine(
                 }
                 continue
             }
-            when (handleResult(op, result)) {
+            when (handleResult(latestOutbox(op), result)) {
                 Handling.APPLIED -> applied++
                 Handling.CONFLICT -> conflicts++
                 Handling.FAILED -> failed++
                 Handling.RETRY -> {
-                    db.outboxDao().update(op.copy(state = "QUEUED", lastError = result.detail))
+                    db.outboxDao().update(latestOutbox(op).copy(state = "QUEUED", lastError = result.detail))
                     waiting++
                 }
                 Handling.UNKNOWN -> unknown++
@@ -371,6 +375,90 @@ class SyncEngine(
         if (db.draftDao().find(fileId) != null) return false
         if (db.outboxDao().activeFor(fileId) != null) return false
         return refreshEntry(client, entry) == Refresh.UPDATED
+    }
+
+    /** Progress is written during chunked upload; state transitions must never roll it back. */
+    private suspend fun latestOutbox(op: OutboxEntity): OutboxEntity = db.outboxDao().find(op.opId) ?: op
+
+    private fun uploadRejection(opId: String, state: UploadStateDto): OpResult? {
+        if (state.status != "REJECTED" && state.error == null) return null
+        return OpResult(
+            status = "REJECTED",
+            opId = opId,
+            error = state.error ?: "UPLOAD_REJECTED",
+            detail = state.detail ?: "the PC refused this upload",
+        )
+    }
+
+    /**
+     * Large binary creations use resumable host-side staging. The outbox row,
+     * copied payload and SHA-256 are immutable; every retry first asks the PC
+     * how many bytes it has confirmed, so a lost response cannot duplicate a
+     * chunk. Completion then uses the same durable operation id as before.
+     */
+    private suspend fun pushBinaryCreate(client: HostApi, request: OpPushRequest, op: OutboxEntity): OpResult {
+        try {
+            return pushBinaryCreateWithOptionalResume(client, request, op)
+        } catch (error: ApiException) {
+            // A pinned 404 means the PC genuinely does not know the resumable
+            // routes (normally an older host). That is not a network wait:
+            // retrying the same missing endpoint forever would hide the upgrade
+            // the user needs. 401/403 is likewise a terminal access fact for
+            // this attempt. Offset conflicts are different: they are the resume
+            // protocol doing its job and are rethrown for the normal retry.
+            if (error.code != 409 && error.code in 400..499) {
+                return OpResult(
+                    status = "REJECTED",
+                    opId = op.opId,
+                    error = "UPLOAD_ENDPOINT_UNAVAILABLE",
+                    detail = if (error.code == 404) {
+                        "This PC does not understand resumable uploads yet. Update DocWorkspace on the PC, then retry."
+                    } else {
+                        "The PC refused the upload request. Check this phone's pairing and access."
+                    },
+                )
+            }
+            throw error
+        }
+    }
+
+    private suspend fun pushBinaryCreateWithOptionalResume(client: HostApi, request: OpPushRequest, op: OutboxEntity): OpResult {
+        val payload = File(op.payloadPath)
+        if (payload.length() <= ImportPlan.SINGLE_REQUEST_MAX_BYTES) {
+            return client.pushBinaryCreateOp(request, payload)
+        }
+        if (op.payloadSha256.length != 64) {
+            throw IOException("this import was queued before end-to-end integrity hashing and cannot resume safely")
+        }
+        val initiated = client.initiateUpload(
+            UploadInitiateRequest(
+                opId = op.opId,
+                rootId = op.rootId,
+                dirPath = op.dirPath,
+                name = op.fileName,
+                size = payload.length(),
+                sha256 = op.payloadSha256,
+            ),
+        )
+        uploadRejection(op.opId, initiated)?.let { return it }
+        if (initiated.received < 0 || initiated.received > payload.length()) {
+            throw IOException("the PC reported impossible upload progress")
+        }
+        var sent = initiated.received
+        db.outboxDao().updateUploadProgress(op.opId, sent)
+        val chunkBytes = 4L * 1024 * 1024
+        while (sent < payload.length()) {
+            val amount = minOf(chunkBytes, payload.length() - sent)
+            val before = sent
+            val chunk = client.uploadChunk(op.opId, payload, sent, amount)
+            uploadRejection(op.opId, chunk)?.let { return it }
+            sent = chunk.received
+            if (sent < 0 || sent > payload.length() || sent <= before) {
+                throw IOException("the PC did not advance the resumable upload")
+            }
+            db.outboxDao().updateUploadProgress(op.opId, sent)
+        }
+        return client.completeUpload(op.opId)
     }
 
     private suspend fun queryOutcome(client: HostApi, opId: String): OpResult? =

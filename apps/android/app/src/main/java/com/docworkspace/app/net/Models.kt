@@ -151,6 +151,27 @@ data class RestoreVersionResponse(
     @SerializedName("detail") val detail: String? = null,
 )
 
+data class UploadInitiateRequest(
+    @SerializedName("op_id") val opId: String,
+    @SerializedName("root_id") val rootId: String,
+    @SerializedName("dir_path") val dirPath: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("size") val size: Long,
+    @SerializedName("sha256") val sha256: String,
+)
+
+/** Resume state or rejection for a host-side chunked upload. */
+data class UploadStateDto(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("op_id") val opId: String? = null,
+    @SerializedName("state") val state: String = "",
+    @SerializedName("received") val received: Long = 0,
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("status") val status: String? = null,
+    @SerializedName("error") val error: String? = null,
+    @SerializedName("detail") val detail: String? = null,
+)
+
 data class OpPushRequest(
     @SerializedName("op_id") val opId: String,
     @SerializedName("file_id") val fileId: String,

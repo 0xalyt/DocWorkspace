@@ -26,6 +26,10 @@ not independently.
 | GET | `/v1/file/:file_id` | document metadata | stable file identity, current revision |
 | GET | `/v1/file/:file_id/content` | document bytes | hash and size accompany the body |
 | POST | `/v1/ops` | submit a write or a creation | `replace_content` carries `op_id` + `file_id` + `base_rev`; `create_file`/`create_folder` carry `root_id`, `dir_path`, `name` |
+| POST | `/v1/uploads` | start/resume a large binary create | same immutable `op_id`; returns host-confirmed `received` bytes |
+| PUT | `/v1/uploads/:op_id/chunk` | append one raw chunk | sequential `offset`, at most 8 MiB; duplicates never append twice |
+| POST | `/v1/uploads/:op_id/complete` | verify and create the file | end-to-end SHA-256, then the ordinary durable create op |
+| DELETE | `/v1/uploads/:op_id` | cancel unfinished staging | refused once completion is in progress or complete |
 | POST | `/v1/ops/query` | resolve an operation | response includes `status`, and for `REJECTED`/`CONFLICT` the `error`/`detail` and current revision |
 | GET | `/v1/conflicts` | conflicts awaiting review | both versions are preserved |
 
@@ -67,6 +71,14 @@ not independently.
   `RESOURCE_UNAVAILABLE`). It never overwrites.
 - Reusing an op id with different content or destination is `OP_ID_REUSED`.
 - `/v1/ops/query` answers creations too, including `name` and `kind`.
+
+### Resumable binary creation
+
+- Android uses this path for imported files above 40 MiB; smaller binary imports keep the single-request create path. Chunks are raw bytes, not base64.
+- The first request carries `op_id`, `root_id`, `dir_path`, `name`, total `size` and lowercase hex `sha256`. Repeating it with identical immutable metadata is the resume probe; changing any of them is `OP_ID_REUSED`.
+- `received` is durable host truth. The host fsyncs each accepted chunk before recording it, rejects overlapping progress with `OFFSET_MISMATCH`, treats already acknowledged duplicate bytes as acknowledged without appending them, and truncates bytes never confirmed in SQLite before accepting more.
+- Completion requires `received == size`, verifies the phone's SHA-256 over the staged file, derives BLAKE3 for the file index, and then applies the same durable/idempotent `create_file` operation used by small imports.
+- `DELETE` is a user cancellation primitive for unfinished staging only. It is not a way to erase a completed or uncertain create.
 
 ## Client rules
 

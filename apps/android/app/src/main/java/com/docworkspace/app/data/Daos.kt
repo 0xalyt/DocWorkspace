@@ -124,6 +124,11 @@ interface OutboxDao {
     @Update
     suspend fun update(op: OutboxEntity)
 
+
+    /** Progress updates must not overwrite state/error fields with a stale in-memory row mid-upload. */
+    @Query("UPDATE outbox SET payloadSentBytes = :sent WHERE opId = :opId")
+    suspend fun updateUploadProgress(opId: String, sent: Long)
+
     @Query("DELETE FROM outbox WHERE opId = :opId")
     suspend fun delete(opId: String)
 
