@@ -474,6 +474,14 @@ export function Devices({ host }: Props) {
                   <dd className="mono">{shortFingerprint(host.fingerprint)}</dd>
                   <dt>Protocol</dt>
                   <dd className="mono">{host.proto_version}</dd>
+                  <dt>Local discovery</dt>
+                  <dd>
+                    {host.discovery_advertising ? (
+                      <Badge tone="success">Advertising</Badge>
+                    ) : (
+                      <Badge tone="warning">Unavailable</Badge>
+                    )}
+                  </dd>
                   <dt>Signing key</dt>
                   <dd>
                     {host.sealed ? (

@@ -71,11 +71,13 @@ fun SettingsScreen(controller: AppController) {
             CardSurface(padding = 16) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val (dot, label) = when (controller.connection) {
-                            Connection.ONLINE -> DocColors.Success to "Connected"
-                            Connection.CHECKING -> DocColors.Muted to "Checking…"
-                            Connection.OFFLINE -> DocColors.Warning to "Not reachable"
+                        val dot = when (controller.connection) {
+                            Connection.ONLINE -> DocColors.Success
+                            Connection.CHECKING -> DocColors.Muted
+                            Connection.OFFLINE -> DocColors.Warning
+                            Connection.ACCESS_REFUSED, Connection.CERTIFICATE_REFUSED -> DocColors.Danger
                         }
+                        val label = controller.connectionLabel()
                         StatusDot(dot)
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -95,14 +97,18 @@ fun SettingsScreen(controller: AppController) {
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        if (controller.connection == Connection.ONLINE) {
-                            "${host?.name ?: "Your PC"} is reachable. Edits move between the two devices when you sync."
-                        } else {
-                            "DocWorkspace cannot reach ${host?.name ?: "your PC"} right now. Documents you kept offline still open, and edits stay saved here."
-                        },
+                        controller.connectionExplanation(),
                         style = MaterialTheme.typography.bodySmall,
                         color = DocColors.Muted,
                     )
+                    controller.connectionAction()?.let { action ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            action,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Accent,
+                        )
+                    }
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrimaryButton(
@@ -148,6 +154,23 @@ fun SettingsScreen(controller: AppController) {
                             style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                             color = DocColors.Foreground,
                         )
+                        controller.activeRoute?.takeIf { it != host.baseUrl }?.let { active ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Answering now at $active",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = DocColors.Success,
+                            )
+                        }
+                        val knownRoutes = host.routes.split('|').filter { it.isNotBlank() }
+                        if (knownRoutes.size > 1) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "${knownRoutes.size} known routes are saved. The phone tries them in order and still requires the same certificate.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "This is the PC's address on your network. Away from home, use an address " +
@@ -168,6 +191,9 @@ fun SettingsScreen(controller: AppController) {
                         // is in step reads like a bug.
                         when {
                             controller.syncPaused -> "Sync is paused"
+                            controller.connection == Connection.CERTIFICATE_REFUSED -> "Certificate needs attention"
+                            controller.connection == Connection.ACCESS_REFUSED -> "Pairing needs attention"
+                            controller.connection == Connection.OFFLINE -> "PC not reachable"
                             controller.pendingCount > 0 || controller.conflictCount > 0 ->
                                 "Waiting for Windows"
                             else -> "In step with Windows"
@@ -180,8 +206,14 @@ fun SettingsScreen(controller: AppController) {
                         when {
                             controller.syncPaused ->
                                 "Automatic sync is paused. Existing edits stay saved on this phone."
+                            controller.connection == Connection.CERTIFICATE_REFUSED ->
+                                "Document state cannot be confirmed until the PC certificate matches the pinned identity again. Local drafts stay saved here."
+                            controller.connection == Connection.ACCESS_REFUSED ->
+                                "Document state cannot be confirmed until this phone is paired again. Local drafts stay saved here."
+                            controller.connection == Connection.OFFLINE ->
+                                "Document state cannot be confirmed while the PC is unreachable. Offline copies and drafts stay saved here."
                             controller.pendingCount == 0 && controller.conflictCount == 0 ->
-                                "Everything is in step. The app also checks quietly every 15 minutes on Wi-Fi."
+                                "Everything is in step. The app also checks quietly in the background when a network is available."
                             controller.conflictCount > 0 ->
                                 "${controller.conflictCount} document${if (controller.conflictCount == 1) "" else "s"} need your decision before they can sync."
                             else ->

@@ -22,6 +22,7 @@ class HostApi(
     baseUrl: String,
     fingerprint: String,
     private val token: String? = null,
+    connectTimeoutMs: Long = 8_000,
 ) {
     val baseUrl: String = baseUrl.trimEnd('/')
 
@@ -54,7 +55,7 @@ class HostApi(
             // above already refuses every certificate except the paired one, so
             // a hostname check can only produce false rejections.
             .hostnameVerifier { _, _ -> true }
-            .connectTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()

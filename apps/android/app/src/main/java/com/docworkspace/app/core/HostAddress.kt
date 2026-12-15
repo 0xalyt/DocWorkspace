@@ -19,6 +19,42 @@ import java.io.InterruptedIOException
 object HostAddress {
     const val DEFAULT_PORT = 47821
 
+    /** How the active address reaches the same pinned PC. */
+    enum class RouteKind { LOCAL_NETWORK, PRIVATE_OVERLAY, CUSTOM_ROUTE }
+
+    /**
+     * Classifies the route without treating the address as identity. Tailscale's
+     * carrier-grade range and `.ts.net` names mean a private overlay; ordinary
+     * RFC-1918/link-local/mDNS routes mean the local network. A public address
+     * is not called unsafe here — it may be a user-managed VPN or forward — only
+     * custom, because the app cannot prove which network carries it.
+     */
+    fun routeKind(url: String): RouteKind {
+        val host = parse(url)
+            ?.removePrefix("https://")
+            ?.substringBeforeLast(':')
+            ?.lowercase()
+            ?: return RouteKind.CUSTOM_ROUTE
+        if (host.endsWith(".ts.net")) return RouteKind.PRIVATE_OVERLAY
+        if (host.endsWith(".local")) return RouteKind.LOCAL_NETWORK
+        val parts = host.split('.')
+        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+            val a = parts[0].toInt()
+            val b = parts[1].toInt()
+            if (a == 10 || a == 192 && b == 168 || a == 172 && b in 16..31 || a == 169 && b == 254) {
+                return RouteKind.LOCAL_NETWORK
+            }
+            if (a == 100 && b in 64..127) return RouteKind.PRIVATE_OVERLAY
+        }
+        return RouteKind.CUSTOM_ROUTE
+    }
+
+    fun routeKindLabel(kind: RouteKind): String = when (kind) {
+        RouteKind.LOCAL_NETWORK -> "local network"
+        RouteKind.PRIVATE_OVERLAY -> "private network"
+        RouteKind.CUSTOM_ROUTE -> "custom route"
+    }
+
     /**
      * `pc`, `pc:47821`, `https://pc:47821` and a trailing slash all become
      * `https://pc:port`. Returns null for anything that is not a plain

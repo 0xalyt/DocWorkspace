@@ -8,7 +8,11 @@ import com.docworkspace.app.core.OnboardingFlow
 import com.docworkspace.app.core.OnboardingStep
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.HostEntity
+import com.docworkspace.app.core.HostAddress
+import com.docworkspace.app.data.ConnectionProbe
 import com.docworkspace.app.data.Repository
+import com.docworkspace.app.net.FailureKind
+import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.sync.SyncEngine
 import com.docworkspace.app.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +36,8 @@ enum class Connection {
     CHECKING,
     ONLINE,
     OFFLINE,
+    ACCESS_REFUSED,
+    CERTIFICATE_REFUSED,
 }
 
 data class EditTarget(
@@ -62,6 +68,15 @@ class AppController(
         private set
     var connection by mutableStateOf(Connection.CHECKING)
         private set
+    /** The address that answered the latest probe, when one did. */
+    var activeRoute by mutableStateOf<String?>(null)
+        private set
+    var activeRouteKind by mutableStateOf<HostAddress.RouteKind?>(null)
+        private set
+    /** The precise reason access is not usable; null while online or still checking. */
+    var connectionFailure by mutableStateOf<HostFailure?>(null)
+        private set
+    private var connectionProbeGeneration = 0
     val connected: Boolean get() = connection == Connection.ONLINE
     var introDone by mutableStateOf(prefs.getBoolean("intro_done", false))
         private set
@@ -180,23 +195,116 @@ class AppController(
         conflictCount = conflicts
     }
 
-    /** Asks the PC whether it is reachable right now. Never throws. */
+    /**
+     * Asks whether the PC is genuinely usable now: the pinned certificate must
+     * match and an authenticated request must be accepted. Never throws.
+     */
     fun checkConnection() {
-        if (host == null) {
+        val paired = host
+        if (paired == null) {
             connection = Connection.OFFLINE
+            activeRoute = null
+            activeRouteKind = null
+            connectionFailure = null
             return
         }
         if (connection != Connection.ONLINE) connection = Connection.CHECKING
+        val generation = ++connectionProbeGeneration
         scope.launch {
-            val reachable = withContext(Dispatchers.IO) {
-                try {
-                    repo.health() != null
+            var probe = try {
+                withContext(Dispatchers.IO) { repo.probeConnection() }
+            } catch (error: Exception) {
+                ConnectionProbe.Refused(paired.baseUrl, HostFailure.from(error))
+            }
+            // Saved routes are tried before discovery. Discovery is only a
+            // recovery mechanism for a changed address, and only exact saved
+            // host identity may be accepted from it.
+            if (probe is ConnectionProbe.Unreachable) {
+                val rediscovered = try {
+                    withContext(Dispatchers.IO) { repo.rediscoverPairedHost() }
                 } catch (_: Exception) {
                     false
                 }
+                if (rediscovered) {
+                    probe = try {
+                        withContext(Dispatchers.IO) { repo.probeConnection() }
+                    } catch (error: Exception) {
+                        ConnectionProbe.Refused(paired.baseUrl, HostFailure.from(error))
+                    }
+                }
             }
-            connection = if (reachable) Connection.ONLINE else Connection.OFFLINE
+            if (generation != connectionProbeGeneration) return@launch
+            when (probe) {
+                is ConnectionProbe.Online -> {
+                    connection = Connection.ONLINE
+                    activeRoute = probe.route
+                    activeRouteKind = HostAddress.routeKind(probe.route)
+                    connectionFailure = null
+                    // Routes can be promoted by the probe; surface the learned
+                    // primary in Settings without waiting for the next launch.
+                    host = repo.host()
+                }
+                is ConnectionProbe.Refused -> {
+                    activeRoute = probe.route
+                    activeRouteKind = HostAddress.routeKind(probe.route)
+                    connectionFailure = probe.failure
+                    connection = when (probe.failure.kind) {
+                        FailureKind.TLS -> Connection.CERTIFICATE_REFUSED
+                        FailureKind.REVOKED, FailureKind.NOT_PAIRED -> Connection.ACCESS_REFUSED
+                        else -> Connection.OFFLINE
+                    }
+                }
+                is ConnectionProbe.Unreachable -> {
+                    connection = Connection.OFFLINE
+                    activeRoute = null
+                    activeRouteKind = null
+                    connectionFailure = probe.failure
+                }
+            }
         }
+    }
+
+    /** A network transition can invalidate every saved route; probe now, not later. */
+    fun onNetworkChanged() {
+        if (host == null) return
+        connection = Connection.CHECKING
+        checkConnection()
+        if (!syncPaused) SyncWorker.requestNow(context)
+    }
+
+    fun connectionLabel(): String = when (connection) {
+        Connection.ONLINE -> activeRouteKind?.let {
+            "Connected · ${HostAddress.routeKindLabel(it)}"
+        } ?: "Connected"
+        Connection.CHECKING -> "Checking connection"
+        Connection.OFFLINE -> "Not reachable"
+        Connection.ACCESS_REFUSED -> "Access refused"
+        Connection.CERTIFICATE_REFUSED -> "Certificate refused"
+    }
+
+    fun connectionExplanation(): String = when (connection) {
+        Connection.ONLINE -> activeRouteKind?.let {
+            when (it) {
+                HostAddress.RouteKind.LOCAL_NETWORK ->
+                    "Your phone is using a local-network route to the same pinned PC."
+                HostAddress.RouteKind.PRIVATE_OVERLAY ->
+                    "Your phone is using a private-network route to the same pinned PC."
+                HostAddress.RouteKind.CUSTOM_ROUTE ->
+                    "Your phone is using the custom route you configured for the same pinned PC."
+            }
+        } ?: "Your PC is reachable."
+        Connection.CHECKING -> "Trying the saved routes to your PC."
+        Connection.OFFLINE -> connectionFailure?.detail
+            ?: "No saved route to your PC answered. Offline documents and drafts remain safe here."
+        Connection.ACCESS_REFUSED -> connectionFailure?.detail
+            ?: "The PC refused this phone's pairing credential."
+        Connection.CERTIFICATE_REFUSED -> connectionFailure?.detail
+            ?: "The PC certificate does not match the pinned identity saved on this phone."
+    }
+
+    fun connectionAction(): String? = when (connection) {
+        Connection.ONLINE, Connection.CHECKING -> null
+        else -> connectionFailure?.action
     }
 
     fun selectTab(next: Tab) {
@@ -272,9 +380,23 @@ class AppController(
                 // Only an unreachable PC is a connection fact. A rejected op or
                 // an unconfirmed result says nothing about reachability, so it
                 // must not switch the UI to "offline".
-                report.waiting > 0 -> connection = Connection.OFFLINE
+                report.waiting > 0 -> {
+                    connection = Connection.OFFLINE
+                    connectionFailure = HostFailure(
+                        kind = FailureKind.OFFLINE,
+                        title = "No route to your PC answered",
+                        detail = "Sync could not reach the PC through the saved routes. Your edits remain saved on this phone.",
+                        action = "Wake the PC or check the network, then sync again.",
+                        canRetry = true,
+                    )
+                }
                 report.unknown > 0 || report.failed > 0 -> Unit
-                else -> connection = Connection.ONLINE
+                else -> {
+                    connection = Connection.ONLINE
+                    activeRoute = repo.currentRoute()
+                    activeRouteKind = repo.currentRoute()?.let { HostAddress.routeKind(it) }
+                    connectionFailure = null
+                }
             }
             lastSyncSummary = report.message
             if (announce) {

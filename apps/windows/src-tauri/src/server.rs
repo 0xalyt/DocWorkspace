@@ -128,6 +128,12 @@ pub async fn start() -> Result<u16> {
         }
     });
 
+    if let Err(e) = crate::discovery::advertise(port) {
+        // Discovery is a reconnection aid, not the service itself. A multicast
+        // failure must not take down a host the user can still reach by address.
+        eprintln!("[discovery] mDNS advertisement unavailable: {e:#}");
+    }
+
     Ok(port)
 }
 

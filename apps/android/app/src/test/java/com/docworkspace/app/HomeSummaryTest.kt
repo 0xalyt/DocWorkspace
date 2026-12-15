@@ -59,6 +59,24 @@ class HomeSummaryTest {
     }
 
     @Test
+    fun certificateRefusalIsNotCalledUnreachable() {
+        val status = HomeSummary.of(
+            signals(connected = false).copy(certificateRefused = true),
+        )
+        assertEquals("PC certificate does not match", status.title)
+        assertEquals(HomeAction.SETTINGS, status.action)
+    }
+
+    @Test
+    fun accessRefusalIsNotCalledUnreachable() {
+        val status = HomeSummary.of(
+            signals(connected = false).copy(accessRefused = true),
+        )
+        assertEquals("This phone was refused", status.title)
+        assertEquals(HomeAction.SETTINGS, status.action)
+    }
+
+    @Test
     fun failedWorkOutranksConnectionAndPending() {
         val status = HomeSummary.of(signals(connected = false, pending = 2, failed = 1))
         assertEquals(HomeAction.SETTINGS, status.action)

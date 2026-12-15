@@ -24,12 +24,14 @@ data class HomeSignals(
     val failed: Int,
     val paused: Boolean,
     val lastSyncLabel: String?,
+    val accessRefused: Boolean = false,
+    val certificateRefused: Boolean = false,
 )
 
 /**
  * One truth for the most important sentence in the app. Conflicts outrank
- * everything, then failed work, then a lost connection, then queued edits.
- * A calm workspace says so without inventing statistics.
+ * everything, then trust failures, failed work, a lost connection and queued
+ * edits. A calm workspace says so without inventing statistics.
  */
 object HomeSummary {
 
@@ -42,6 +44,20 @@ object HomeSummary {
                 body = "Both versions are kept. Nothing was merged or overwritten.",
                 tone = Tone.WARNING,
                 action = HomeAction.REVIEW,
+            )
+
+            signals.certificateRefused -> HomeStatus(
+                title = "PC certificate does not match",
+                body = "DocWorkspace stopped before trusting this network. Your documents stay on the PC and this phone.",
+                tone = Tone.DANGER,
+                action = HomeAction.SETTINGS,
+            )
+
+            signals.accessRefused -> HomeStatus(
+                title = "This phone was refused",
+                body = "The PC no longer accepts this phone's pairing. Local copies and drafts stay saved here.",
+                tone = Tone.DANGER,
+                action = HomeAction.SETTINGS,
             )
 
             signals.failed > 0 -> HomeStatus(

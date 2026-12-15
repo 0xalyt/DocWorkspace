@@ -374,7 +374,29 @@ Ensures all changes go through safety checks and are recoverable.
 
 ---
 
+## A-13 — Discovery Is Never Authentication
+
+**Status:** IMPLEMENTED IN CONNECTION-RESILIENCE WORK
+
+**Category:** Security/Connectivity
+
+### Decision
+- Host identity is the paired host id plus the pinned certificate and private key, never an IP address or DNS-SD answer.
+- DNS-SD may advertise only public identity metadata and may only rediscover a route for an already-paired host.
+- Android must require the saved host id and certificate fingerprint in discovery metadata, verify pinned TLS before saving a discovered route, and require an authenticated request before showing the PC as connected.
+- A wrong certificate or device refusal stops route fallback; a dead route may fall through to the next saved route.
+
+### Rationale
+Automatic reconnection must not weaken pairing or let a copied multicast advertisement create trust.
+
+### Trade-offs
+- A hostile stale address can deny service by refusing the certificate, but it cannot impersonate the PC.
+- Discovery recovery is limited to networks where multicast works; users can still enter a private-overlay route manually.
+
+
+---
+
 
 ## Summary
 
-All 12 decisions are **PROPOSED** and require explicit user approval before implementation. No decisions have been assumed approved. Trade-offs and alternatives are documented as requested.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work.

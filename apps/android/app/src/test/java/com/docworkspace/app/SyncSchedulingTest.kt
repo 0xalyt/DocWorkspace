@@ -16,9 +16,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The host lives on the LAN, so background work must require an unmetered
- * network and remain a single unique schedule. This drives the real WorkManager
- * request builder in a Robolectric process.
+ * Any network may carry a valid route now — Wi-Fi for LAN, mobile data for a
+ * private overlay — so background work requires connectivity rather than an
+ * unmetered network and remains a single unique schedule.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -32,7 +32,7 @@ class SyncSchedulingTest {
     }
 
     @Test
-    fun periodicWorkIsUniqueAndUnmetered() {
+    fun periodicWorkIsUniqueAndConnected() {
         SyncWorker.schedulePeriodic(context)
         SyncWorker.schedulePeriodic(context)
 
@@ -41,12 +41,12 @@ class SyncSchedulingTest {
             .get(10, TimeUnit.SECONDS)
 
         assertEquals("UPDATE must keep one periodic schedule", 1, infos.size)
-        assertEquals(NetworkType.UNMETERED, infos.single().constraints.requiredNetworkType)
+        assertEquals(NetworkType.CONNECTED, infos.single().constraints.requiredNetworkType)
         assertTrue(infos.single().state.isFinished.not())
     }
 
     @Test
-    fun manualRequestIsUniqueAndUnmetered() {
+    fun manualRequestIsUniqueAndConnected() {
         SyncWorker.requestNow(context)
         SyncWorker.requestNow(context)
 
@@ -55,6 +55,6 @@ class SyncSchedulingTest {
             .get(10, TimeUnit.SECONDS)
 
         assertEquals("KEEP must not enqueue two in-flight manual pushes", 1, infos.size)
-        assertEquals(NetworkType.UNMETERED, infos.single().constraints.requiredNetworkType)
+        assertEquals(NetworkType.CONNECTED, infos.single().constraints.requiredNetworkType)
     }
 }

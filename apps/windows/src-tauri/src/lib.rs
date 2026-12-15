@@ -1,5 +1,6 @@
 mod commands;
 mod db;
+mod discovery;
 mod identity;
 mod index;
 mod ops;

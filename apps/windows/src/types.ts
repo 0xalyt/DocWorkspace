@@ -8,6 +8,7 @@ export interface HostInfo {
   fingerprint: string;
   proto_version: string;
   sealed: boolean;
+  discovery_advertising?: boolean;
 }
 
 export interface Root {

@@ -33,6 +33,7 @@ pub fn host_info() -> serde_json::Value {
         "fingerprint": ident.fingerprint,
         "proto_version": crate::server::PROTO_VERSION,
         "sealed": ident.sealed,
+        "discovery_advertising": crate::discovery::is_advertising(),
     })
 }
 
@@ -550,6 +551,7 @@ pub fn server_status() -> serde_json::Value {
         "port": port,
         "url": if port == 0 { String::new() } else { identity::local_url(port) },
         "proto_version": crate::server::PROTO_VERSION,
+        "discovery_advertising": crate::discovery::is_advertising(),
     })
 }
 

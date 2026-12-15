@@ -133,4 +133,28 @@ class HostAddressTest {
             assertEquals("refused", e.message)
         }
     }
+
+    @Test
+    fun routeKindsDistinguishLanOverlayAndCustomRoutes() {
+        assertEquals(
+            HostAddress.RouteKind.LOCAL_NETWORK,
+            HostAddress.routeKind("https://192.168.1.20:47821"),
+        )
+        assertEquals(
+            HostAddress.RouteKind.LOCAL_NETWORK,
+            HostAddress.routeKind("https://garv-pc.local:47821"),
+        )
+        assertEquals(
+            HostAddress.RouteKind.PRIVATE_OVERLAY,
+            HostAddress.routeKind("https://100.101.102.103:47821"),
+        )
+        assertEquals(
+            HostAddress.RouteKind.PRIVATE_OVERLAY,
+            HostAddress.routeKind("https://garv-pc.tailnet.ts.net:47821"),
+        )
+        assertEquals(
+            HostAddress.RouteKind.CUSTOM_ROUTE,
+            HostAddress.routeKind("https://pc.example.com:47821"),
+        )
+    }
 }

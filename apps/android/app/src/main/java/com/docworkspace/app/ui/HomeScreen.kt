@@ -128,13 +128,15 @@ fun HomeScreen(controller: AppController) {
     }
     val status = HomeSummary.of(
         HomeSignals(
-            checking = controller.connection == Connection.CHECKING && controller.lastSyncedAt == null,
+            checking = controller.connection == Connection.CHECKING,
             connected = controller.connected,
             pending = controller.pendingCount,
             conflicts = controller.conflictCount,
             failed = failedIssues.size,
             paused = controller.syncPaused,
             lastSyncLabel = lastLabel,
+            accessRefused = controller.connection == Connection.ACCESS_REFUSED,
+            certificateRefused = controller.connection == Connection.CERTIFICATE_REFUSED,
         ),
     )
 
@@ -148,7 +150,7 @@ fun HomeScreen(controller: AppController) {
         ScreenHeader(
             eyebrow = "DocWorkspace",
             title = "Your workspace",
-            subtitle = "${controller.host?.name ?: "Your PC"} · ${connectionLabel(controller.connection)}",
+            subtitle = "${controller.host?.name ?: "Your PC"} · ${controller.connectionLabel()}",
             trailing = {
                 IconAction(
                     icon = DocIconKind.Sync,
@@ -365,12 +367,6 @@ fun HomeScreen(controller: AppController) {
         }
         }
     }
-}
-
-private fun connectionLabel(connection: Connection): String = when (connection) {
-    Connection.ONLINE -> "connected"
-    Connection.CHECKING -> "checking connection"
-    Connection.OFFLINE -> "not reachable"
 }
 
 @Composable
