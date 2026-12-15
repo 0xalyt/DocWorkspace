@@ -467,6 +467,29 @@ Phone access to real PC files cannot stop at videos, archives or disk images lar
 
 ---
 
+
+## A-17 — One Bundled Type System Carries Both Apps
+
+**Status:** IMPLEMENTED IN WINDOWS PRODUCT-IDENTITY WORK
+
+**Category:** Design/Product identity
+
+### Decision
+- Newsreader is the document/display voice: screen titles, the Windows wordmark, editor document titles, dialog/sheet titles and prose Markdown editing.
+- Figtree is the working-interface voice: navigation, tables, metadata, controls and dense settings.
+- Both typefaces are bundled with the application rather than requested from a network font service. The SIL Open Font License text ships with both apps.
+- Utility section headings remain the interface face; serif is reserved for moments where the product is speaking about documents, not for every label.
+
+### Rationale
+DocWorkspace is one workspace across Windows and Android, not two loosely related applications. Android already used Newsreader/Figtree; Windows using an unrelated platform UI stack made the host feel like a generic utility beside it.
+
+### Trade-offs
+- Bundled fonts add a small amount of application size.
+- Latin subsets cover the current English interface; broader script support must be designed before localisation.
+
+
+---
+
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system.

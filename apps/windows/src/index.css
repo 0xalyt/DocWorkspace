@@ -29,14 +29,14 @@
 
   --accent: #1d3f8f;
   --accent-soft: #e9eefa;
-  --amber: #b4690e;
-  --amber-soft: #fbefdd;
-  --danger: #be2f26;
-  --danger-soft: #fbeae8;
+  --amber: #975707;
+  --amber-soft: #fcf0de;
+  --danger: #c0362b;
+  --danger-soft: #fcecea;
   --warning: #9a5b08;
-  --warning-soft: #faf0df;
-  --success: #0b6b4c;
-  --success-soft: #e6f4ef;
+  --warning-soft: #fbf1df;
+  --success: #0c6b4c;
+  --success-soft: #e7f5ef;
   --info: #1b5199;
   --info-soft: #e8f0fa;
 
@@ -84,14 +84,14 @@
 
     --accent: #9db7ff;
     --accent-soft: #1b2740;
-    --amber: #f0b871;
-    --amber-soft: #2b2317;
-    --danger: #f4948c;
-    --danger-soft: #2e1a1a;
-    --warning: #efc27f;
-    --warning-soft: #2a2317;
-    --success: #7fdcb4;
-    --success-soft: #152a23;
+    --amber: #f2bc77;
+    --amber-soft: #2c2418;
+    --danger: #f6968d;
+    --danger-soft: #2f1b1a;
+    --warning: #f0c684;
+    --warning-soft: #2b2418;
+    --success: #82dfb7;
+    --success-soft: #152b24;
     --info: #9cc4f5;
     --info-soft: #152437;
 
@@ -2302,9 +2302,9 @@ button.status-pill {
 }
 
 .editor-prose {
-  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-  font-size: 15.5px;
-  line-height: 1.8;
+  font-family: 'Newsreader', Georgia, 'Times New Roman', serif;
+  font-size: 16.5px;
+  line-height: 1.78;
   letter-spacing: -0.003em;
   padding: 30px max(34px, calc((100% - 74ch) / 2)) 48px;
   tab-size: 4;
