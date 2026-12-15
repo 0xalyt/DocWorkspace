@@ -7,6 +7,7 @@ import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.OutboxState
 import com.docworkspace.app.core.StoragePolicy
+import com.docworkspace.app.net.AllFilesResponse
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
@@ -299,6 +300,18 @@ class Repository(
             response.entries.sortedWith(compareByDescending<EntryDto> { it.isDir }.thenBy { it.name.lowercase() })
         }
     }
+
+    /**
+     * Flat inventory used only when the person explicitly searches a whole
+     * share. The server may cap it; callers must surface `truncated` rather
+     * than implying the search covered every document.
+     */
+    suspend fun shareFiles(rootId: String, dir: String = ""): Result<AllFilesResponse> =
+        withContext(Dispatchers.IO) {
+            guarded("GET /v1/files") {
+                withRoute { client -> client.allFiles(rootId, dir) }
+            }
+        }
 
     /**
      * Runs one call to the PC and turns every failure into a [HostFailure] so

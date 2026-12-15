@@ -16,7 +16,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -61,9 +62,11 @@ import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.Tone
 
 /** Press feedback: rows and cards sink slightly under the finger. */
+@OptIn(ExperimentalFoundationApi::class)
 fun Modifier.pressable(
     enabled: Boolean = true,
     label: String? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
@@ -81,12 +84,13 @@ fun Modifier.pressable(
             scaleX = scale
             scaleY = scale
         }
-        .clickable(
+        .combinedClickable(
             interactionSource = interaction,
             indication = androidx.compose.foundation.LocalIndication.current,
             enabled = enabled,
             role = Role.Button,
             onClickLabel = label,
+            onLongClick = onLongClick,
             onClick = onClick,
         )
 }
