@@ -295,8 +295,21 @@ class Repository(
     /** Parsing lives in [HostAddress] so it is testable without a database. */
     internal fun normalizeHostUrl(raw: String): String? = HostAddress.parse(raw)
 
-    suspend fun pair(baseUrl: String, code: String, fingerprint: String): Result<HostEntity> =
+    /**
+     * Pairs through the first address that answers. QR payloads can carry every
+     * interface the PC knows about, so the LAN address failing must not strand
+     * pairing when the same pinned PC is reachable through a private network.
+     * A certificate/access/protocol answer is never treated as a route miss.
+     */
+    suspend fun pair(
+        baseUrl: String,
+        code: String,
+        fingerprint: String,
+        candidateRoutes: List<String> = emptyList(),
+    ): Result<HostEntity> =
         withContext(Dispatchers.IO) {
+            var routeCount = 0
+            var routeSelected = false
             runCatching {
                 // The PC prints the fingerprint in groups and some keyboards add
                 // spacing or newlines, so keep only hex digits before checking.
@@ -306,22 +319,29 @@ class Repository(
                 require(normalizedFingerprint.length == 64) {
                     "The fingerprint must be the 64-character code shown on the PC"
                 }
-                val rawUrl = baseUrl.trim().trimEnd('/')
-                val url = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-                    rawUrl
-                } else {
-                    "https://$rawUrl"
+                val requested = if (candidateRoutes.isEmpty()) listOf(baseUrl) else candidateRoutes
+                val routes = requested.mapNotNull(HostAddress::parse).distinct()
+                require(routes.isNotEmpty()) { "The address must be an https:// address" }
+                routeCount = routes.size
+
+                fun probe(url: String): Pair<HostApi, HealthDto> {
+                    val client = HostApi(url, normalizedFingerprint, connectTimeoutMs = 3_000)
+                    val health = client.health()
+                    require(health.protoVersion == PROTO_VERSION) {
+                        "PC speaks protocol ${health.protoVersion}; this app needs $PROTO_VERSION"
+                    }
+                    return client to health
                 }
-                require(url.startsWith("https://")) { "The address must be an https:// address" }
-                val client = HostApi(url, normalizedFingerprint)
-                val health = client.health()
-                require(health.protoVersion == PROTO_VERSION) {
-                    "PC speaks protocol ${health.protoVersion}; this app needs $PROTO_VERSION"
-                }
+
+                // Select the route with an unauthenticated health probe first.
+                // The one-time pairing code is then sent exactly once: a network
+                // failure after that point must never be retried on another
+                // route as if the first PC could not have consumed it.
+                val (url, probed) = HostAddress.firstRoute(routes) { probe(it) }
+                routeSelected = true
+                val (client, health) = probed
                 val response = try {
                     client.pair(
-                        // The host accepts exactly six digits; typing dashes or
-                        // letters never reaches it.
                         code = code.filter { it.isDigit() }.take(6),
                         deviceId = secrets.deviceId(),
                         deviceName = deviceName(),
@@ -337,28 +357,41 @@ class Repository(
                     id = hostId,
                     name = response.hostName ?: health.hostName,
                     baseUrl = url,
-                    routes = HostAddress.encodeRoutes(url, health.urls),
+                    // Health normally reports the same interfaces again. Keep
+                    // QR candidates too: an interface can disappear from the
+                    // host list without making the pinned route foreign.
+                    routes = HostAddress.encodeRoutes(url, health.urls + routes),
                     fingerprint = normalizedFingerprint,
                     pairedAt = System.currentTimeMillis(),
                 )
                 db.hostDao().clear()
                 db.hostDao().insert(host)
-                secrets.saveToken(hostId, response.token)
+                secrets.saveToken(host.id, response.token)
                 host
             }.recoverCatching { error ->
                 // Pairing failures already carry a friendly explanation in some
                 // paths; make sure transport errors get one too, so the screen
                 // never shows a bare socket message.
-                throw when (error) {
-                    is IllegalStateException -> HostFailure(
-                        kind = FailureKind.ACCESS,
-                        title = "Pairing did not complete",
-                        detail = error.message ?: "The PC did not accept this pairing attempt.",
-                        action = "Generate a new code on the PC, then try again.",
+                throw if (routeCount > 1 && !routeSelected && HostAddress.isRouteMiss(error)) {
+                    HostFailure(
+                        kind = FailureKind.OFFLINE,
+                        title = "None of the PC addresses answered",
+                        detail = "The phone tried $routeCount addresses from the pairing code. The PC may be asleep, DocWorkspace may be closed, or the private network may not be connected on both devices.",
+                        action = "Wake the PC and check the private network on both devices, then scan a new code.",
                         canRetry = true,
-                        needsPairing = true,
                     )
-                    else -> HostFailure.from(error)
+                } else {
+                    when (error) {
+                        is IllegalStateException -> HostFailure(
+                            kind = FailureKind.ACCESS,
+                            title = "Pairing did not complete",
+                            detail = error.message ?: "The PC did not accept this pairing attempt.",
+                            action = "Generate a new code on the PC, then try again.",
+                            canRetry = true,
+                            needsPairing = true,
+                        )
+                        else -> HostFailure.from(error)
+                    }
                 }
             }
         }

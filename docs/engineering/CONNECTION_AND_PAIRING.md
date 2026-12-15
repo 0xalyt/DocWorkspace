@@ -15,21 +15,26 @@ relationship and the live network session. See
 - The local HTTPS service starts with the app on a stable port and reports its
   real address (`https://<lan-ip>:<port>`); the rail foot and Settings show it.
 - Pairing issues a single-use code valid for five minutes. The QR payload carries
-  the host address, code, host name and certificate fingerprint, so the phone can
-  pin identity rather than trusting a name.
+  the primary host address plus every interface the PC reports, the code, host
+  name and certificate fingerprint. Addresses remain routes only; the phone pins
+  identity rather than trusting a name.
 - `/v1/pair` redeems the code once; the device is registered with a hashed token.
 - Revocation marks the device revoked and the credential is refused from the next
   request on, including after a host restart (exercised in `_e2e_host.py`).
 - TLS 1.3 with the pinned certificate; clients that do not present a valid token
   get `401`, revoked ones get `DEVICE_REVOKED`.
 
-**Android client (contract tested, runtime blocked)**
+**Android client (contract tested; emulator-verified within the development network)**
 
 - Pairing, trusted-host storage and client-side representation of the states above
   are implemented and covered by unit tests against captured host payloads.
-- No device or emulator exists on this machine, so no reconnection, discovery or
-  revocation journey has been executed on Android. Nothing in this area is claimed
-  as working end-to-end.
+- Pairing parses the QR's route list strictly, tries the first pinned route that
+  answers, orders private-overlay candidates immediately after the primary route,
+  and stops fallback on certificate, access or protocol answers.
+- Emulator reconnection, discovery, revocation and editing journeys have been
+  exercised against isolated hosts on the development network. Physical-phone,
+  real-mobile-data and cross-network behavior remain unverified and are not
+  claimed here.
 
 ## Discovery, permission and background state
 
