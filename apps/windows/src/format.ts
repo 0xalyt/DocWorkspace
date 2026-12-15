@@ -63,6 +63,37 @@ export function timeAgo(ms: number | null | undefined): string {
   return `${days} d ago`;
 }
 
+
+/** How one address reaches the same pinned PC; the address itself is never identity. */
+export type RouteKind = 'local' | 'private' | 'custom';
+
+export function routeKind(url: string): RouteKind {
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return 'custom';
+  }
+  if (host.endsWith('.ts.net')) return 'private';
+  if (host.endsWith('.local')) return 'local';
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.every((part) => /^\d+$/.test(part) && Number(part) <= 255)) {
+    const a = Number(parts[0]);
+    const b = Number(parts[1]);
+    if (a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254)) {
+      return 'local';
+    }
+    if (a === 100 && b >= 64 && b <= 127) return 'private';
+  }
+  return 'custom';
+}
+
+export function routeKindLabel(kind: RouteKind): string {
+  if (kind === 'private') return 'Private network';
+  if (kind === 'local') return 'Local network';
+  return 'Custom route';
+}
+
 export function shortFingerprint(fingerprint: string): string {
   if (!fingerprint) return '—';
   return fingerprint.slice(0, 8).toUpperCase() + ' · ' + fingerprint.slice(-8).toUpperCase();

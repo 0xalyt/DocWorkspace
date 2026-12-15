@@ -109,6 +109,8 @@ export interface PairingSession {
   code: string;
   expires_at: number;
   url: string;
+  /** Every interface carried in the pairing QR: LAN first, then any private overlay. */
+  urls?: string[];
   fingerprint: string;
   host_name: string;
   qr_payload: string;

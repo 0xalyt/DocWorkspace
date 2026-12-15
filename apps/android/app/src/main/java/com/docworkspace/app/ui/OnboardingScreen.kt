@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.docworkspace.app.core.OnboardingStep
+import com.docworkspace.app.core.PairingPayloadParser
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.net.FailureKind
@@ -64,7 +65,6 @@ import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * First run, kept deliberately short: one page that shows the product, the real
@@ -338,13 +338,20 @@ private fun PairPage(
         if (text.isNotBlank()) fingerprint = normalizeFingerprint(text)
     }
 
-    fun submit() {
+    fun submit(routes: List<String>? = null) {
         if (busy) return
         failure = null
+        val candidates = routes ?: listOf(url)
         busy = true
-        busyLabel = "Checking your PC…"
+        busyLabel = if (candidates.size > 1) {
+            "Trying ${candidates.size} PC addresses…"
+        } else {
+            "Checking your PC…"
+        }
         scope.launch {
-            val result = withContext(Dispatchers.IO) { controller.repo.pair(url, code, fingerprint) }
+            val result = withContext(Dispatchers.IO) {
+                controller.repo.pair(url, code, fingerprint, candidates)
+            }
             busy = false
             result.onSuccess { host ->
                 onPaired(host)
@@ -357,13 +364,8 @@ private fun PairPage(
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val contents = result.contents
         if (contents.isNullOrBlank()) return@rememberLauncherForActivityResult
-        try {
-            val json = JSONObject(contents)
-            url = json.optString("url", url)
-            code = json.optString("code", code)
-            fingerprint = json.optString("fp", fingerprint)
-            submit()
-        } catch (_: Exception) {
+        val payload = PairingPayloadParser.parse(contents)
+        if (payload == null) {
             failure = HostFailure(
                 kind = FailureKind.ACCESS,
                 title = "That code is not a DocWorkspace pairing code",
@@ -371,6 +373,11 @@ private fun PairPage(
                 action = "On the PC, open Devices and show the pairing code again.",
                 canRetry = true,
             )
+        } else {
+            url = payload.url
+            code = payload.code
+            fingerprint = payload.fingerprint
+            submit(payload.routes)
         }
     }
 
@@ -472,6 +479,28 @@ private fun PairPage(
                     icon = DocIconKind.Scan,
                     onClick = { scan() },
                 )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        CardSurface(padding = 14) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 18.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Pairing away from home",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = DocColors.Foreground,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Both devices first need the same private network, such as Tailscale or WireGuard. " +
+                            "The PC's code can carry that address too; the pinned certificate still proves it is your PC.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                }
             }
         }
 

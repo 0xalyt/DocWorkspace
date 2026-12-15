@@ -1,6 +1,6 @@
 # Remote access — how the phone reaches the PC from other networks
 
-Status: **LAN + address learning, local discovery and network-change reprobing are runtime-verified. Background route fallback is implemented; worker internals remain untested. Anywhere access is not claimed.**
+Status: **LAN + address learning, local discovery and network-change reprobing are runtime-verified. Multi-route pairing is implemented. Background route fallback is implemented; worker internals remain untested. Anywhere access is not claimed.**
 This note states what is built, what is not built, and what must be true
 before anyone may say the phone reaches the PC from anywhere.
 
@@ -24,9 +24,13 @@ can never silently trust a different machine.
    private overlay address (for example a mesh-VPN interface). The same
    list is shown in the Windows app under Devices → Connection details.
 2. **The phone stores an ordered route list** (Room `hosts.routes`,
-   migration 5→6). Pairing saves the routes from the first health reply.
-   The user can also type a new address in Settings; it becomes the first
-   route and the old routes stay behind it.
+   migration 5→6). The pairing QR now carries every interface the PC reports,
+   and Android tries those routes in order while requiring the same pinned
+   certificate. Private-overlay candidates are ordered immediately after the
+   PC's primary route so an away-from-home phone does not walk every stale LAN
+   interface first. Pairing also saves the routes from the first health reply.
+   The user can type a new address in Settings; it becomes the first route and
+   the old routes stay behind it.
 3. **Per-request fallback for one-shot calls.** Browse (roots, tree),
    download, entry changes (copy, rename, move, delete) and the refresh
    of one document try the saved routes in order. The route that answers
@@ -93,8 +97,10 @@ Requirements and limits, stated plainly:
 ## What is not built or not verified
 
 - No test has run with the phone and PC on different networks. The route
-  logic is unit-tested (`HostAddressTest`) and the protocol workflow is
-  verified on one machine; cross-network behaviour is unproven.
+  logic is unit-tested (`HostAddressTest`, `PairingPayloadTest`) and the
+  protocol workflow is verified on one machine; cross-network behaviour is
+  unproven. Multi-route QR payload generation/parsing and route ordering are
+  tested, but camera scanning of the expanded QR is not separately claimed.
 - Wake-on-LAN is not built. The connection indicator covers the states in
   item 10, not every possible host/firewall failure as a separate state.
 - Android mDNS discovery is emulator-verified on this development network,

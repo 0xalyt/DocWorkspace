@@ -37,6 +37,28 @@ pub fn host_info() -> serde_json::Value {
     })
 }
 
+fn pairing_qr_payload(
+    url: &str,
+    urls: &[String],
+    code: &str,
+    fingerprint: &str,
+    host_name: &str,
+    host_id: &str,
+) -> String {
+    json!({
+        "v": 1,
+        "url": url,
+        // Every interface the PC answers on. The phone still pins the
+        // certificate; these are only candidate routes to that same identity.
+        "urls": urls,
+        "code": code,
+        "fp": fingerprint,
+        "host": host_name,
+        "host_id": host_id,
+    })
+    .to_string()
+}
+
 #[tauri::command]
 pub fn create_pairing_session() -> Result<serde_json::Value, String> {
     let ident = identity::get();
@@ -78,21 +100,22 @@ pub fn create_pairing_session() -> Result<serde_json::Value, String> {
     .map_err(|e| e.to_string())?;
 
     let url = identity::local_url(port);
-    let qr_payload = json!({
-        "v": 1,
-        "url": url,
-        "code": code,
-        "fp": ident.fingerprint,
-        "host": ident.host_name,
-        "host_id": ident.host_id,
-    })
-    .to_string();
+    let urls = identity::reachable_urls(port);
+    let qr_payload = pairing_qr_payload(
+        &url,
+        &urls,
+        &code,
+        &ident.fingerprint,
+        &ident.host_name,
+        &ident.host_id,
+    );
 
     Ok(json!({
         "session_id": id,
         "code": code,
         "expires_at": expires_at,
         "url": url,
+        "urls": urls,
         "fingerprint": ident.fingerprint,
         "host_name": ident.host_name,
         "qr_payload": qr_payload,
@@ -602,5 +625,26 @@ mod tests {
         let hash = crate::util::blake3_hex(bytes);
         // Same hash cannot be produced by a prefix, so guard the size too.
         assert!(!snapshot_matches(&bytes[..4], &hash, bytes.len() as i64));
+    }
+
+    #[test]
+    fn pairing_qr_carries_every_route_as_route_not_identity() {
+        let urls = vec![
+            "https://192.168.1.20:47821".to_string(),
+            "https://100.64.0.2:47821".to_string(),
+        ];
+        let payload = super::pairing_qr_payload(
+            &urls[0],
+            &urls,
+            "123456",
+            &"a".repeat(64),
+            "PC",
+            "host-id",
+        );
+        let json: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(json["url"], urls[0]);
+        assert_eq!(json["urls"][0], urls[0]);
+        assert_eq!(json["urls"][1], urls[1]);
+        assert_eq!(json["fp"], "a".repeat(64));
     }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, fileKind, saveStatusLabel, shortFingerprint, textStats, timeAgo } from '../format';
+import { formatBytes, fileKind, routeKind, saveStatusLabel, shortFingerprint, textStats, timeAgo } from '../format';
 
 describe('format helpers', () => {
   it('formats byte sizes', () => {
@@ -31,6 +31,14 @@ describe('format helpers', () => {
   it('uses relative time labels', () => {
     expect(timeAgo(null)).toBe('never');
     expect(timeAgo(Date.now())).toBe('just now');
+  });
+
+
+  it('classifies routes without treating them as identity', () => {
+    expect(routeKind('https://192.168.1.20:47821')).toBe('local');
+    expect(routeKind('https://100.64.1.2:47821')).toBe('private');
+    expect(routeKind('https://garv-pc.tailnet.ts.net:47821')).toBe('private');
+    expect(routeKind('https://pc.example.com:47821')).toBe('custom');
   });
 
   it('counts words and lines without splitting the document', () => {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
-import { shortFingerprint, timeAgo } from '../format';
+import { routeKind, routeKindLabel, shortFingerprint, timeAgo } from '../format';
 import type { Device, HostInfo, PairingSession, Root } from '../types';
 
 interface Props {
@@ -180,13 +180,13 @@ export function Devices({ host }: Props) {
             <div className="qr-card">
               <div className="qr-frame" aria-label="Pairing QR code">
                 {expired ? (
-                  <div style={{ width: 176, height: 176, display: 'grid', placeItems: 'center' }}>
+                  <div style={{ width: 208, height: 208, display: 'grid', placeItems: 'center' }}>
                     <button className="btn btn-sm" onClick={() => void startPairing()}>
                       Create a new code
                     </button>
                   </div>
                 ) : (
-                  <QRCodeSVG value={session.qr_payload} size={176} marginSize={1} level="M" />
+                  <QRCodeSVG value={session.qr_payload} size={208} marginSize={1} level="L" />
                 )}
               </div>
 
@@ -225,6 +225,16 @@ export function Devices({ host }: Props) {
                     <span className="tick tick-step">3</span>
                     <span>The phone keeps a fingerprint of this PC, so an impostor on the network is refused.</span>
                   </div>
+                  {(session.urls?.length ?? 0) > 1 ? (
+                    <div className="check-row">
+                      <span className="tick tick-step">4</span>
+                      <span>
+                        This code carries {session.urls?.length} network addresses. The phone tries
+                        them against the same pinned certificate, including a private-network
+                        address when one is present.
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="row" style={{ marginTop: 2 }}>
@@ -254,6 +264,28 @@ export function Devices({ host }: Props) {
                       {copied === session.url ? 'Copied' : 'Copy'}
                     </button>
                   </div>
+                  {(session.urls?.length ?? 0) > 1 ? (
+                    <>
+                      {session.urls
+                        ?.filter((url) => url !== session.url)
+                        .map((url) => (
+                          <div className="pair-hand-row" key={url}>
+                            <span className="pair-hand-label">{routeKindLabel(routeKind(url))}</span>
+                            <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
+                            <button
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => void copy(url)}
+                            >
+                              {copied === url ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                        ))}
+                      <p className="small faint" style={{ marginTop: 0 }}>
+                        Away from home, use the private-network route if one is listed. The
+                        certificate check is the same on every route.
+                      </p>
+                    </>
+                  ) : null}
                   <div className="pair-hand-row">
                     <span className="pair-hand-label">Code</span>
                     <span className="mono pair-hand-value">{session.code}</span>
@@ -293,7 +325,9 @@ export function Devices({ host }: Props) {
                 <h2>Pair a phone</h2>
                 <p className="small faint" style={{ marginTop: 3, maxWidth: '58ch' }}>
                   A pairing code is valid for five minutes and works once. Generate one when the
-                  phone is already open on the scanning screen.
+                  phone is already open on the scanning screen. If the phone is away from this
+                  network, both devices first need the same private network (for example Tailscale
+                  or WireGuard); the code then carries that route too.
                 </p>
                 <button
                   className="btn btn-primary btn-sm"

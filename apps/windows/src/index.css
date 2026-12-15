@@ -1519,7 +1519,7 @@ button.status-pill {
 }
 
 .pair-hand-label {
-  width: 78px;
+  width: 102px;
   flex: none;
   font-size: 11.5px;
   color: var(--text-3);
