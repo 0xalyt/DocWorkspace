@@ -500,6 +500,36 @@ class Repository(
         return DocumentStateResolver.resolve(signals)
     }
 
+    /**
+     * Reads the PC side of a conflict for preview only. The bytes go to a
+     * temporary file and are deleted; they never replace the cached copy,
+     * the phone's draft, or the conflicted local version before the person
+     * chooses what continues.
+     */
+    suspend fun hostTextPreview(fileId: String, maxBytes: Long = 256 * 1024): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                withRoute { client ->
+                    val meta = client.meta(fileId)
+                    if (meta.size > maxBytes) {
+                        throw IllegalStateException("The PC copy is too large to preview here")
+                    }
+                    val staging = java.io.File.createTempFile("conflict-preview-", ".part", files.cacheDir)
+                    try {
+                        client.downloadTo(fileId, staging)
+                        if (staging.length() > maxBytes) {
+                            throw IllegalStateException("The PC copy changed while it was being previewed")
+                        }
+                        String(staging.readBytes(), Charsets.UTF_8)
+                    } finally {
+                        staging.delete()
+                    }
+                }
+            }.recoverCatching { error ->
+                throw com.docworkspace.app.net.HostFailure.from(error)
+            }
+        }
+
     /** Pinned documents only; no directory walk and no full cache scan. */
     suspend fun pinnedEntries(): List<CacheEntry> = withContext(Dispatchers.IO) {
         db.cacheDao().pinned().filter { File(it.localPath).isFile }

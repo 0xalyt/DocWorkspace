@@ -570,6 +570,11 @@ class SyncEngine(
         )
     }
 
+    /** Retires only the conflict-marker rows for one document, never unrelated failures. */
+    internal suspend fun retireResolvedConflictOps(fileId: String) {
+        db.outboxDao().deleteResolvedConflictMarkers(fileId)
+    }
+
     /** Explicit user choice: overwrite the host with the local version. */
     suspend fun keepMine(conflict: ConflictEntity): Report {
         // Reaching the host is the queue's job: a failed attempt leaves the op
@@ -604,6 +609,7 @@ class SyncEngine(
         // failed means the choice has not reached the PC, so the conflict must
         // stay on screen instead of disappearing into a silent retry.
         if (db.outboxDao().find(op.opId) == null) {
+            retireResolvedConflictOps(conflict.fileId)
             db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
         }
         return report
@@ -652,6 +658,7 @@ class SyncEngine(
         )
         db.draftDao().delete(conflict.fileId)
         db.outboxDao().activeFor(conflict.fileId)?.let { db.outboxDao().delete(it.opId) }
+        retireResolvedConflictOps(conflict.fileId)
         db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
         return true
     }

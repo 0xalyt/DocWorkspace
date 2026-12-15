@@ -50,7 +50,11 @@ fun ConflictsScreen(controller: AppController) {
     var conflicts by remember { mutableStateOf<List<ConflictEntity>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var busyId by remember { mutableStateOf<String?>(null) }
-    var expanded by remember { mutableStateOf<String?>(null) }
+    var phoneExpanded by remember { mutableStateOf<String?>(null) }
+    var hostExpanded by remember { mutableStateOf<String?>(null) }
+    var hostPreviews by remember { mutableStateOf(emptyMap<String, String>()) }
+    var hostPreviewErrors by remember { mutableStateOf(emptyMap<String, String>()) }
+    var hostPreviewLoading by remember { mutableStateOf(emptySet<String>()) }
     var confirmAction by remember { mutableStateOf<Pair<ConflictEntity, String>?>(null) }
 
     suspend fun reload() {
@@ -59,6 +63,33 @@ fun ConflictsScreen(controller: AppController) {
     }
 
     LaunchedEffect(Unit) { reload() }
+
+    fun loadHostPreview(conflict: ConflictEntity) {
+        if (conflict.id in hostPreviewLoading) return
+        hostPreviewErrors = hostPreviewErrors - conflict.id
+        hostPreviewLoading = hostPreviewLoading + conflict.id
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.hostTextPreview(conflict.fileId) }
+            hostPreviewLoading = hostPreviewLoading - conflict.id
+            result.onSuccess {
+                hostPreviews = hostPreviews + (conflict.id to it)
+            }.onFailure { error ->
+                val readable = (error as? com.docworkspace.app.net.HostFailure)?.detail
+                    ?: error.message
+                    ?: "The PC copy could not be read."
+                hostPreviewErrors = hostPreviewErrors + (conflict.id to readable)
+            }
+        }
+    }
+
+    fun toggleHostPreview(conflict: ConflictEntity) {
+        if (hostExpanded == conflict.id) {
+            hostExpanded = null
+            return
+        }
+        hostExpanded = conflict.id
+        if (!hostPreviews.containsKey(conflict.id)) loadHostPreview(conflict)
+    }
 
     fun resolve(conflict: ConflictEntity, action: String) {
         if (busyId != null) return
@@ -76,13 +107,13 @@ fun ConflictsScreen(controller: AppController) {
                         "host" -> if (repo.keepHost(conflict)) {
                             "The PC version is now on this phone. Your edit was discarded."
                         } else {
-                            error("Could not download the PC version. Stay on the same Wi-Fi and try again.")
+                            error("Could not download the PC version. Stay connected to your PC and try again.")
                         }
 
                         else -> if (repo.keepBoth(conflict)) {
                             "Your edit is saved as a separate file on your PC. The PC version stays as the document."
                         } else {
-                            error("Could not keep both versions. Stay on the same Wi-Fi and try again.")
+                            error("Could not keep both versions. Stay connected to your PC and try again.")
                         }
                     }
                 }
@@ -135,10 +166,16 @@ fun ConflictsScreen(controller: AppController) {
                 ConflictCard(
                     conflict = conflict,
                     busy = busyId == conflict.id,
-                    expanded = expanded == conflict.id,
-                    onTogglePreview = {
-                        expanded = if (expanded == conflict.id) null else conflict.id
+                    phoneExpanded = phoneExpanded == conflict.id,
+                    hostExpanded = hostExpanded == conflict.id,
+                    hostPreview = hostPreviews[conflict.id],
+                    hostPreviewError = hostPreviewErrors[conflict.id],
+                    hostPreviewLoading = conflict.id in hostPreviewLoading,
+                    onTogglePhonePreview = {
+                        phoneExpanded = if (phoneExpanded == conflict.id) null else conflict.id
                     },
+                    onToggleHostPreview = { toggleHostPreview(conflict) },
+                    onRetryHostPreview = { loadHostPreview(conflict) },
                     onResolve = { action ->
                         if (action == "both") {
                             resolve(conflict, action)
@@ -183,8 +220,14 @@ fun ConflictsScreen(controller: AppController) {
 private fun ConflictCard(
     conflict: ConflictEntity,
     busy: Boolean,
-    expanded: Boolean,
-    onTogglePreview: () -> Unit,
+    phoneExpanded: Boolean,
+    hostExpanded: Boolean,
+    hostPreview: String?,
+    hostPreviewError: String?,
+    hostPreviewLoading: Boolean,
+    onTogglePhonePreview: () -> Unit,
+    onToggleHostPreview: () -> Unit,
+    onRetryHostPreview: () -> Unit,
     onResolve: (String) -> Unit,
 ) {
     CardSurface(padding = 16) {
@@ -230,9 +273,10 @@ private fun ConflictCard(
                 detail = "Your edit · revision ${conflict.localBaseRev}",
                 tone = DocColors.AccentSoft,
                 dot = DocColors.Accent,
-                preview = if (expanded) conflict.localContent.take(1200) else null,
-                onToggle = onTogglePreview,
-                expanded = expanded,
+                preview = if (phoneExpanded) conflict.localContent.take(1200) else null,
+                onToggle = onTogglePhonePreview,
+                expanded = phoneExpanded,
+                toggleLabel = "Preview your version",
             )
             Spacer(Modifier.height(8.dp))
             VersionPanel(
@@ -240,9 +284,18 @@ private fun ConflictCard(
                 detail = "Newer copy · revision ${conflict.hostRev}",
                 tone = DocColors.Subtle,
                 dot = DocColors.Muted,
-                preview = null,
-                onToggle = null,
-                expanded = false,
+                preview = when {
+                    !hostExpanded -> null
+                    hostPreview != null -> hostPreview.take(1200)
+                    hostPreviewError != null -> hostPreviewError
+                    else -> null
+                },
+                previewIsError = hostExpanded && hostPreviewError != null,
+                previewLoading = hostExpanded && hostPreviewLoading,
+                onToggle = onToggleHostPreview,
+                onRetryPreview = onRetryHostPreview,
+                expanded = hostExpanded,
+                toggleLabel = "Preview the PC version",
             )
 
             Spacer(Modifier.height(14.dp))
@@ -291,6 +344,10 @@ private fun VersionPanel(
     preview: String?,
     onToggle: (() -> Unit)?,
     expanded: Boolean,
+    toggleLabel: String,
+    onRetryPreview: (() -> Unit)? = null,
+    previewLoading: Boolean = false,
+    previewIsError: Boolean = false,
 ) {
     Column(
         Modifier
@@ -311,16 +368,24 @@ private fun VersionPanel(
                     color = DocColors.Accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .pressable(label = if (expanded) "Hide preview" else "Preview your version", onClick = onToggle)
+                        .pressable(label = if (expanded) "Hide preview" else toggleLabel, onClick = onToggle)
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
             }
         }
         Spacer(Modifier.height(3.dp))
         Text(detail, style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
+        if (previewLoading) {
+            Spacer(Modifier.height(9.dp))
+            Text(
+                "Reading the PC copy…",
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Muted,
+            )
+        }
         if (preview != null) {
             Spacer(Modifier.height(9.dp))
-            Box(
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(max = 220.dp)
@@ -331,8 +396,20 @@ private fun VersionPanel(
                 Text(
                     if (preview.isBlank()) "(empty)" else preview,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = DocColors.Foreground,
+                    color = if (previewIsError) DocColors.Danger else DocColors.Foreground,
                 )
+                if (previewIsError && onRetryPreview != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Try again",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .pressable(label = "Try reading the PC copy again", onClick = onRetryPreview)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }

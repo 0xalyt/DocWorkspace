@@ -115,6 +115,14 @@ interface OutboxDao {
     @Query("DELETE FROM outbox WHERE opId = :opId")
     suspend fun delete(opId: String)
 
+    /**
+     * The row that created a conflict is evidence while the choice is open.
+     * Once the person resolves it, that row must not keep saying the edit is
+     * still waiting: the chosen replacement/adoption is now the source of truth.
+     */
+    @Query("DELETE FROM outbox WHERE fileId = :fileId AND state = 'FAILED' AND lastError = 'conflict awaiting resolution'")
+    suspend fun deleteResolvedConflictMarkers(fileId: String): Int
+
     @Query("SELECT COUNT(*) FROM outbox WHERE state IN ('QUEUED','SYNCING','UNKNOWN')")
     suspend fun pendingCount(): Int
 
