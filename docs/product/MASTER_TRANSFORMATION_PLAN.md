@@ -212,7 +212,7 @@ These are requirements a commercially launchable product of this kind has, that 
 **Medium**
 
 19. **R-204** Destination picker for create (a real folder tree).
-20. **R-404** Chunked/resumable transfer above 64 MiB.
+20. **R-404** ~~Chunked/resumable transfer above 64 MiB~~ — implemented for large imports and downloads.
 21. **R-405** Time-bounded, visible background sync; exact-time option while open.
 22. **R-603** Localisation readiness (string extraction, RTL-safe layout) — not translation.
 23. **R-604** A motion specification implemented once, on both platforms, with a spring model.

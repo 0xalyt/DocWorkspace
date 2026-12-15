@@ -36,10 +36,10 @@ pass the checks listed in `docs/EXECUTION_LOG.md`. Open limits:
 | Data at rest | Host SQLite, Android Room DB and cached/offline documents are plaintext. Host private key is DPAPI-sealed; Android secrets are Keystore-wrapped. No SQLCipher/app-level document encryption. |
 | Certificate rotation | Identity is rotated after corruption, not on a schedule, and there is no graceful overlap. Every rotation requires re-pairing all phones. |
 | Host DB recovery | A corrupt DB is quarantined and a fresh index is created. Shares, version rows, devices and pairing sessions are lost and must be set up again; documents and `backups/` remain. |
-| 64 MiB ceiling | Files larger than 64 MiB cannot be transferred to Android at all. No range/chunked/resumable transfer. |
+| Large partial-download cleanup | Files larger than 64 MiB use ranged resumable transfer and interrupted partial bytes are visible in Storage, but there is no age-based cleanup. |
 | Background sync | WorkManager only (15-minute minimum, UNMETERED). Doze/OEM can defer for hours; force-stop stops everything until the app opens. No push, wake, relay or foreground service. |
 | Host lifetime | The Windows app is foreground-only. Closing it, sleeping the PC or rebooting stops the host; there is no tray/service/auto-start. |
-| Address changes | No mDNS/NSD or editable host address. A DHCP change requires re-scanning/re-pairing. |
+| Address changes | Local mDNS can rediscover the already-paired host identity, but editable/manual routes and cross-network reachability remain limited; some DHCP/network changes still require intervention. |
 | Pairing abuse | No per-source rate limit on pairing or authenticated routes. A stolen token can read its granted shares as fast as the host serves them. |
 | Symlink race | Create validates then creates as separate operations. A local attacker who can already write inside the share could race the final component; documented residual. |
 | Watchers | External changes are found by the 60-second scan, not a filesystem watcher. The pre-write hash check prevents overwrite, but detection is delayed. |
@@ -128,7 +128,7 @@ Still limited:
 | Concurrency outside the app | No OS-level lock. A program writing the same file during the final milliseconds before the swap can still be overwritten; the host re-hashes immediately before the replace and reports `PERMISSION_DENIED` when Windows refuses a locked replace. |
 | External changes | Detected by a 60-second poll, not a filesystem watcher. A change can be invisible for up to a minute; a large tree is stat-heavy each pass. |
 | Legacy operations | Ops recorded before `base_hash` existed keep the weaker recovery proof. |
-| Very large files | No chunked/resumable transfer; the host reads the file into memory and the request limit is 64 MiB. |
+| Very large files | Ranged transfer avoids whole-file memory, but first-time integrity proof adds one streaming hash pass on the PC and transfer times on slow networks are unmeasured. |
 | Android runtime | Still no device/emulator. The new pause switch, state labels and retry behaviour are compiled and unit-tested, never rendered. |
 | Retry exhaustion | After 8 automatic attempts the op stops and shows "Needs attention"; the bytes are kept, but nothing progresses until the user taps Retry. |
 

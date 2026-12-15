@@ -935,7 +935,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         )
 
         val keeping = shareJob
-        if (keeping != null && keeping.state != MirrorEngine.STATE_CANCELLED) {
+        // The strip is a compact proxy for the sheet, not a second truth. While
+        // the sheet is open it would lag by a frame in its separate window and
+        // can appear to disagree, so the detailed surface replaces it.
+        if (keeping != null && keeping.state != MirrorEngine.STATE_CANCELLED && !showShareSync) {
             MirrorStrip(job = keeping, onOpen = { showShareSync = true })
         }
         if (importBusy.isNotEmpty()) {

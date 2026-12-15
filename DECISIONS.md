@@ -444,6 +444,29 @@ A large video, archive or document must not depend on one enormous request remai
 ---
 
 
+## A-16 — Large Downloads Resume From Locally Confirmed Chunks
+
+**Status:** IMPLEMENTED IN RESUMABLE DOWNLOAD WORK
+
+**Category:** Sync/Data protection
+
+### Decision
+- Whole document downloads remain limited to 64 MiB. Larger files use `download-info` plus absolute byte ranges; each host range response is bounded to 8 MiB and Android requests 4 MiB chunks.
+- Android writes into a hidden `.part` file, fsyncs each chunk, and only then records confirmed bytes plus size/revision/BLAKE3/SHA-256 in a sibling progress file. A partial chunk left by process death is truncated before resume.
+- Reusing stored SHA-256 is allowed only when cheap current metadata still has the same size, revision and BLAKE3. Otherwise the host proves the file again with a streaming hash pass.
+- A completed download is promoted only after the assembled bytes match the end-to-end SHA-256. Mixed bytes from a file changed mid-transfer must never become the offline copy.
+- Files over 64 MiB are no longer skipped by share keeping merely because of size; storage quota and free disk remain enforcing limits.
+
+### Rationale
+Phone access to real PC files cannot stop at videos, archives or disk images larger than 64 MiB. Resume state has to mean bytes fsynced and accounted for locally, not merely bytes a network call was asked to write.
+
+### Trade-offs
+- First-time large downloads cost one extra streaming hash pass on the PC before chunks begin.
+- Interrupted large downloads temporarily use partial phone storage until resumed or deliberately deleted; Storage makes those bytes visible.
+
+
+---
+
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule.

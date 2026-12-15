@@ -72,5 +72,8 @@ class StoragePolicyTest {
         assertEquals("512 B", StoragePolicy.formatBytes(512))
         assertEquals("1.0 KB", StoragePolicy.formatBytes(1024))
         assertEquals("2.0 MB", StoragePolicy.formatBytes(2 * mb))
+        assertEquals("72 MB", StoragePolicy.formatBytes(72 * mb))
+        assertEquals("72.5 MB", StoragePolicy.formatBytes(72 * mb + 512 * 1024))
+        assertEquals("80 MB", StoragePolicy.formatBytes(80 * mb))
     }
 }

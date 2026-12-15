@@ -414,9 +414,9 @@ stops its next request.
 
 | Format family | Browse/download | Edit on Windows | Edit on Android |
 |---|---|---|---|
-| TXT, Markdown, JSON, XML, CSV/TSV, YAML/TOML/INI, HTML/CSS/JS/TS, common code and config formats | Yes, up to 64 MiB transfer | Yes, up to 8 MiB | Yes, up to 1.5 MB |
-| PDF, Word/Office, images, audio, video, unknown binaries | Yes, up to 64 MiB | Opens externally; not structural edit | Downloads and opens in a system viewer; not structural edit |
-| Files larger than 64 MiB | No transfer to Android | Open on the PC; in-app text editor capped at 8 MiB | No |
+| TXT, Markdown, JSON, XML, CSV/TSV, YAML/TOML/INI, HTML/CSS/JS/TS, common code and config formats | Yes; ranged resumable transfer above 64 MiB | Yes, up to 8 MiB | Yes, up to 1.5 MB |
+| PDF, Word/Office, images, audio, video, unknown binaries | Yes; ranged resumable transfer above 64 MiB | Opens externally; not structural edit | Downloads and opens in a system viewer; not structural edit |
+| Very large files | Bounded by storage/quota, not a 64 MiB transfer ceiling | Open on the PC; in-app text editor capped at 8 MiB | Download/open externally; editing limits still apply |
 | Version history | Latest 20 revisions per file | Files ≤ 8 MiB | Same host history |
 
 Creating a file from Android accepts any name/extension but writes UTF-8 text;
@@ -467,7 +467,7 @@ plain text editor.
 | APK will not install | Android 8.0+; if an older build used a different signing key, uninstall it first (`adb uninstall com.docworkspace.app`) |
 | Edit stays "Waiting for Windows" | The PC is unreachable or the host is closed. Reconnect, then retry Send to Windows; the edit is still on the phone |
 | "Needs decision" / Review | Two versions exist. Open Review and choose one; both are preserved until you decide |
-| File too large | Transfer limit is 64 MiB; edit limits are 8 MiB (Windows) and 1.5 MB (Android); version snapshots are capped at 8 MiB |
+| File too large | Editing limits are 8 MiB (Windows) and 1.5 MB (Android); version snapshots are capped at 8 MiB. Large-file transfer itself is resumable but still bounded by phone storage/quota. |
 | Windows warns on install | This build is unsigned. Do not distribute it publicly; use a signed release build |
 | Data seems missing after reinstall | Windows data is in `%APPDATA%\DocWorkspace`; the MSI uninstaller may leave it. Back up that folder before removing it |
 | Background sync is late | Android Doze/OEM restrictions can defer WorkManager; open the app and use Sync now. Closing/force-stopping the Windows host stops access |

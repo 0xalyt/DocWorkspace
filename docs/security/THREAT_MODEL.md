@@ -110,9 +110,11 @@ The phone's UI filtering is convenience only; the host repeats every check.
 ### File read
 
 The host resolves the root's canonical path plus the relative path, rejects
-traversal and reparse escapes, checks the index hash against the bytes, refuses
-files over 64 MiB, and returns the bytes with revision and SHA-256 headers. The
-phone streams to a `.part` file, verifies the hash, then atomically promotes it.
+traversal and reparse escapes, and either returns a bounded whole document or a
+bounded byte range. Whole responses remain capped at 64 MiB; ranged large
+downloads first use `download-info` for streaming BLAKE3/SHA-256 proof, then
+assemble fsynced 4 MiB chunks on the phone. The phone verifies end-to-end
+SHA-256 before atomically promoting the copy.
 
 ### File write
 
@@ -135,7 +137,7 @@ records evidence and residual risk.
 | T3 | Passive LAN observer reads document bytes or tokens | Information disclosure | TLS 1.2/1.3 on every route; no HTTP listener. **Mitigated.** |
 | T4 | Paired device reads a share that was not granted to it, or a paused share | Elevation / disclosure | Host-side `device_can_access` on roots, tree, metadata, content, ops and conflicts. **Fixed in Phase 7** — three routes previously filtered only in the UI. |
 | T5 | Paired device guesses another device's op id to read its result or replay its write | Spoofing / tampering | `ops::query_for_device` scopes queries; `apply` and `create` reject an op id owned by another device with `OP_ID_REUSED`. **Fixed in Phase 7.** |
-| T6 | Paired device sends an enormous file read or body to exhaust host/phone memory | Denial of service | 64 MiB body limit plus 64 MiB indexed/on-disk read ceiling on host and streaming ceiling on Android. **Fixed in Phase 7.** |
+| T6 | Paired device sends an enormous file read or body to exhaust host/phone memory | Denial of service | Whole bodies are capped at 64 MiB; large reads use bounded streamed ranges rather than host/phone memory. Storage exhaustion remains bounded by phone quota/free-disk checks. **Fixed for memory; storage residual documented.** |
 | T7 | Brute-force the six-digit pairing code | Spoofing | Five-minute session, single use, eight failures per five minutes → 429. Global lock is a deliberate availability trade-off. **Mitigated, residual DoS.** |
 | T8 | Stolen phone uses its token indefinitely | Elevation | Token is Keystore-wrapped; host revocation clears the stored hash immediately. No automatic expiry. **Accepted, documented.** |
 | T9 | Malicious path traverses out of an approved share, including symlink/reparse points | Tampering / disclosure | Canonical root + relative-path validation, NUL rejection, symlink-aware read/write, final-component create-new. **Mitigated with a small TOCTOU residual.** |
@@ -197,7 +199,7 @@ Revisit this model when any of the following changes:
 - a relay, cloud account, telemetry or remote access feature is added;
 - the bind address, port range or TLS configuration changes;
 - multiple users, roles or per-file sharing between people is introduced;
-- the 64 MiB transfer ceiling or body limit changes;
+- the whole-response limit, ranged-download protocol or body limit changes;
 - database encryption, token expiry or certificate rotation is added;
 - Android backup, Keystore or `allowBackup` settings change;
 - a new file type gets an in-app renderer rather than a system viewer.

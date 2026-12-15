@@ -38,7 +38,8 @@ machine. Nothing is described as working without a pointer to evidence.
 | GET | `/v1/tree?root_id&dir` | one folder's entries (live) |
 | GET | `/v1/files?root_id&dir` | flattened file list |
 | GET | `/v1/file/:id` | metadata |
-| GET | `/v1/file/:id/content` | bytes, hash headers, 64 MiB cap |
+| GET | `/v1/file/:id/download-info` | streaming integrity proof for ranged large download |
+| GET | `/v1/file/:id/content` | bytes, hash headers; whole response ≤64 MiB, bounded byte ranges above it |
 | POST | `/v1/ops` | replace_content / create_file / create_folder |
 | POST | `/v1/ops/query` | settle an ambiguous op by id |
 | GET | `/v1/conflicts` | host-side conflicts (bare JSON array) |
@@ -96,9 +97,9 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Rust unit/integration, per module | protocol 4/4, journey 2/2, failures 9/9 (own process), perf ignored |
 | Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
 | Front end | `tsc` 0; vitest 25/25; build 281 KB / 87 KB gzip; a11y probe 0/0/0 |
-| Android | 140 JVM tests, 0 failures; `assembleDebug` OK |
+| Android | 196 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
-| TLS journeys | byte-exact read, write to original, stale write → conflict, 64 MiB+1 → 413, dropped client tolerated |
+| Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, and real emulator large-download/mirror workflows |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |
 
 ## 7. Structural weaknesses

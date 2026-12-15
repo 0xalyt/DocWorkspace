@@ -44,6 +44,7 @@ tower = { version = "0.4", features = ["util"] }
 # day and no certificate change.
 rustls = { version = "0.23", features = ["tls12", "prefer-post-quantum"] }
 tokio-rustls = "0.26"
+tokio-util = { version = "0.7", features = ["io"] }
 rcgen = "0.13"
 anyhow = "1.0"
 hyper = { version = "1", features = ["full"] }

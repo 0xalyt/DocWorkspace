@@ -630,9 +630,9 @@ class Repository(
         onProgress: ((Float) -> Unit)? = null,
     ): PrepareResult = withContext(Dispatchers.IO) {
         var temp: File? = null
+        val existing = db.cacheDao().find(fileId)
+        val size = if (expectedSize > 0) expectedSize else existing?.size ?: 0
         try {
-            val existing = db.cacheDao().find(fileId)
-            val size = if (expectedSize > 0) expectedSize else existing?.size ?: 0
             val check = StoragePolicy.canPrepare(
                 fileSize = size,
                 usedBytes = files.usedBytes(),
@@ -646,7 +646,7 @@ class Repository(
             val staging = files.tempFor(target)
             temp = staging
             val download = withRoute { client ->
-                client.downloadTo(fileId, staging) { written, total ->
+                client.downloadTo(fileId, staging, expectedSize = size) { written, total ->
                     if (total > 0) onProgress?.invoke((written.toFloat() / total).coerceIn(0f, 1f))
                 }
             }
@@ -696,11 +696,19 @@ class Repository(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            if (error is ApiException && (error.code == 404 || error.code == 410)) {
+                temp?.let { files.deleteTempAndProgress(it) }
+                temp = null
+            }
             val failure = HostFailure.from(error)
             PrepareResult(false, "${failure.title}. ${failure.action}", false)
         } finally {
-            // A failed or interrupted transfer leaves no half-written file.
-            temp?.let { files.delete(it) }
+            // Small failed transfers are removed. Large ones keep their .part file
+            // plus progress marker: those bytes were fsynced, are visible in
+            // Storage, and unconfirmed bytes are truncated before resume.
+            temp?.let {
+                if (size <= HostApi.WHOLE_RESPONSE_MAX_BYTES) files.deleteTempAndProgress(it)
+            }
         }
     }
 
@@ -1413,19 +1421,33 @@ class Repository(
         val journal: Long,
         val copies: List<File>,
         val entries: List<CacheEntry>,
+        val partials: List<FileStore.PartialDownload>,
+        val partialBytes: Long,
     )
 
     suspend fun storageStats(): StorageStats = withContext(Dispatchers.IO) {
+        val partials = files.partialDownloads()
+        fun bytesIn(dir: File): Long = partials
+            .filter { it.file.parentFile == dir }
+            .sumOf { it.bytes + it.progressFile.length() }
+        val cachePartialBytes = bytesIn(files.cacheDir)
+        val offlinePartialBytes = bytesIn(files.offlineDir)
         StorageStats(
             used = files.usedBytes(),
             quota = secrets.storageQuotaBytes,
             free = files.freeBytes(),
-            cache = files.sizeOf(files.cacheDir),
-            offline = files.sizeOf(files.offlineDir),
+            cache = files.sizeOf(files.cacheDir) - cachePartialBytes,
+            offline = files.sizeOf(files.offlineDir) - offlinePartialBytes,
             journal = files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir),
             copies = files.localCopies(),
             entries = db.cacheDao().all(),
+            partials = partials,
+            partialBytes = partials.sumOf { it.bytes + it.progressFile.length() },
         )
+    }
+
+    suspend fun deletePartialDownload(partial: FileStore.PartialDownload) = withContext(Dispatchers.IO) {
+        files.deletePartialDownload(partial)
     }
 
     suspend fun setQuota(bytes: Long) {

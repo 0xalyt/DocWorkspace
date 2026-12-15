@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
+import com.docworkspace.app.data.FileStore
 import com.docworkspace.app.data.Repository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -65,6 +66,7 @@ fun StorageScreen(controller: AppController) {
     var busy by remember { mutableStateOf(false) }
     var confirmClean by remember { mutableStateOf(false) }
     var deleteCopy by remember { mutableStateOf<File?>(null) }
+    var deletePartial by remember { mutableStateOf<FileStore.PartialDownload?>(null) }
 
     suspend fun reload() {
         stats = withContext(Dispatchers.IO) { repo.storageStats() }
@@ -188,6 +190,15 @@ fun StorageScreen(controller: AppController) {
                         bytes = current.cache,
                         color = DocColors.Accent,
                     )
+                    if (current.partialBytes > 0) {
+                        DividerLine()
+                        BreakdownRow(
+                            title = "Interrupted downloads",
+                            detail = "Partial bytes kept so large downloads can resume; unconfirmed tails are discarded on retry.",
+                            bytes = current.partialBytes,
+                            color = DocColors.Warning,
+                        )
+                    }
                     if (current.copies.isNotEmpty()) {
                         DividerLine()
                         BreakdownRow(
@@ -249,6 +260,60 @@ fun StorageScreen(controller: AppController) {
                         enabled = !busy && current.cache > 0,
                         onClick = { confirmClean = true },
                     )
+                }
+            }
+
+            if (current.partials.isNotEmpty()) {
+                SectionLabel("Interrupted downloads")
+                CardSurface(padding = 4) {
+                    Column {
+                        current.partials.forEach { partial ->
+                            val stamp = SimpleDateFormat("d MMM, HH:mm", Locale.US)
+                                .format(Date(partial.lastModified))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        partial.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = DocColors.Foreground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val progressText = if (partial.totalBytes > 0) {
+                                        "${StoragePolicy.formatBytes(partial.confirmedBytes)} confirmed of ${StoragePolicy.formatBytes(partial.totalBytes)}"
+                                    } else {
+                                        "${StoragePolicy.formatBytes(partial.bytes)} on phone"
+                                    }
+                                    val occupied = StoragePolicy.formatBytes(partial.bytes + partial.progressFile.length())
+                                    Text(
+                                        progressText + " · " + if (partial.resumable) "can resume" else "not resumable",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DocColors.Faint,
+                                    )
+                                    Text(
+                                        "$occupied stored · $stamp",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DocColors.Faint,
+                                    )
+                                }
+                                Text(
+                                    "Delete",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = DocColors.Danger,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .pressable(label = "Delete interrupted download ${partial.displayName}", onClick = { deletePartial = partial })
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
+                            if (partial != current.partials.last()) DividerLine()
+                        }
+                    }
                 }
             }
 
@@ -331,6 +396,24 @@ fun StorageScreen(controller: AppController) {
                 }
             },
             onDismiss = { deleteCopy = null },
+        )
+    }
+
+    val partial = deletePartial
+    if (partial != null) {
+        ConfirmDialog(
+            title = "Delete interrupted download?",
+            body = "${partial.displayName} is still safe on the PC. Only the partial bytes on this phone are removed; a later download starts again.",
+            confirmLabel = "Delete partial",
+            destructive = true,
+            onConfirm = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { repo.deletePartialDownload(partial) }
+                    deletePartial = null
+                    reload()
+                }
+            },
+            onDismiss = { deletePartial = null },
         )
     }
 }

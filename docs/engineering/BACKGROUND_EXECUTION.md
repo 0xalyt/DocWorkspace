@@ -135,8 +135,8 @@ reachable.
   or free-disk reserve (8 MiB journal headroom) would be crossed. Clearing
   cached files is manual; there is no automatic age-based eviction. Pinned
   offline files, drafts and unsent ops are never eviction candidates.
-- **Data size:** one transfer is capped at 64 MiB on both sides. Larger files
-  stay on the PC.
+- **Data size:** whole-response downloads are capped at 64 MiB. Larger files
+  use ranged resumable chunks; storage quota and free disk still bound them.
 
 ## 6. Detecting host availability
 
@@ -175,5 +175,5 @@ delivery timing and OS scheduling behaviour on a real phone are unverified.
 | Force-stop disables everything | No background recovery until the app is opened | OS rule; document it |
 | No address discovery | DHCP change breaks the stored URL | mDNS/NSD or an editable host address |
 | No automatic cache eviction | Cache can sit until quota/cleanup | Add age/size-based eviction while preserving pins/drafts |
-| One 64 MiB stream, no resume | Large/slow transfers restart from zero | Range requests and resumable staging |
+| Large transfers can keep partial storage | Interrupted downloads keep fsynced partial bytes until resumed or deliberately deleted | Partial downloads are visible in Storage; consider age-based cleanup later |
 | Foreground host only | Closing the window stops the phone | Tray/service mode is future work |

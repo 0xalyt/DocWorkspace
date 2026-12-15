@@ -27,6 +27,26 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
+
+/// One streaming pass for the two integrity identities downloads need:
+/// BLAKE3 for the workspace index and SHA-256 for the phone's end-to-end proof.
+pub fn sha256_and_blake3_file(path: &Path) -> std::io::Result<(String, String)> {
+    let mut reader = File::open(path)?;
+    let mut sha = Sha256::new();
+    let mut blake = blake3::Hasher::new();
+    let mut buffer = [0u8; 128 * 1024];
+    use std::io::Read;
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        sha.update(&buffer[..read]);
+        blake.update(&buffer[..read]);
+    }
+    Ok((hex::encode(sha.finalize()), blake.finalize().to_hex().to_string()))
+}
+
 pub fn random_token() -> String {
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
