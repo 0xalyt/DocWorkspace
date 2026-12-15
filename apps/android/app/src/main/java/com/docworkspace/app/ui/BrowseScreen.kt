@@ -30,6 +30,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +56,7 @@ import androidx.core.content.FileProvider
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.EntryRefresh
+import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.CacheEntry
@@ -60,6 +64,7 @@ import com.docworkspace.app.data.MirrorEntity
 import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.sync.MirrorEngine
 import com.docworkspace.app.data.Repository
+import com.docworkspace.app.net.AllFilesResponse
 import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
@@ -133,6 +138,22 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // still lists unknown formats with an honest label.
     var typeFilter by remember { mutableStateOf("all") }
     var sort by remember { mutableStateOf("name") }
+    // Folder search reads the rows already on screen. Share search is explicit:
+    // only that scope downloads the flat inventory, and its truncated state is
+    // shown instead of pretending the search covered everything.
+    var searchScope by remember { mutableStateOf("folder") }
+    var shareInventory by remember { mutableStateOf<AllFilesResponse?>(null) }
+    var shareInventoryRoot by remember { mutableStateOf<String?>(null) }
+    var shareInventoryLoading by remember { mutableStateOf(false) }
+    var shareInventoryError by remember { mutableStateOf<String?>(null) }
+    var shareInventoryGeneration by remember { mutableStateOf(0) }
+    // Multi-selection is deliberately document-only in this pass: folders can
+    // contain unseen descendants, while these batch actions need every affected
+    // byte to be visible in the list.
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var batchKeepTargets by remember { mutableStateOf<List<EntryDto>?>(null) }
+    var batchDeleteTargets by remember { mutableStateOf<List<EntryDto>?>(null) }
     // Missing rows are real, but one folder full of them made the list look
     // broken. They get one honest summary line that opens the full list.
     var showMissing by remember { mutableStateOf(false) }
@@ -153,7 +174,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     LaunchedEffect(rootId, path) {
         controller.rememberBrowseLocation(rootId, path.joinToString("/"))
         showMissing = false
+        selectedPaths = emptySet()
+        selectionMode = false
     }
+
 
     suspend fun loadShareJob() {
         val id = rootId
@@ -190,9 +214,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         pendingCreates = withContext(Dispatchers.IO) { repo.pendingCreates() }
     }
 
-    fun loadDir(id: String, dir: String): kotlinx.coroutines.Job {
+    fun loadDir(id: String, dir: String, showLoading: Boolean = true): kotlinx.coroutines.Job {
         val generation = ++loadGeneration
-        loading = true
+        if (showLoading) loading = true
         error = null
         return scope.launch {
             val result = withContext(Dispatchers.IO) { repo.tree(id, dir) }
@@ -236,6 +260,37 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
     }
 
+    fun loadShareInventory(id: String, force: Boolean = false): kotlinx.coroutines.Job {
+        if (!force && shareInventoryRoot == id && shareInventory != null) return scope.launch {}
+        val generation = ++shareInventoryGeneration
+        shareInventoryLoading = true
+        shareInventoryError = null
+        return scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.shareFiles(id) }
+            if (generation != shareInventoryGeneration || rootId != id) return@launch
+            shareInventoryLoading = false
+            result.onSuccess {
+                shareInventory = it
+                shareInventoryRoot = id
+                shareInventoryError = null
+                loadStates(it.files)
+            }.onFailure {
+                shareInventory = null
+                shareInventoryRoot = null
+                shareInventoryError = HostFailure.from(it).detail
+            }
+        }
+    }
+
+    LaunchedEffect(rootId, searchScope, query.isNotBlank()) {
+        val id = rootId
+        if (shareInventoryRoot != id) {
+            shareInventory = null
+            shareInventoryError = null
+        }
+        if (searchScope == "share" && query.isNotBlank() && id != null) loadShareInventory(id)
+    }
+
     LaunchedEffect(Unit) {
         loadAll()
         loadPendingCreates()
@@ -246,6 +301,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         if (controller.lastSyncedAt != null) {
             val id = rootId
             if (id != null) loadDir(id, path.joinToString("/"))
+            if (searchScope == "share" && id != null) loadShareInventory(id, force = true)
             loadOffline()
             loadPendingCreates()
         }
@@ -353,6 +409,101 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     Tone.DANGER,
                 )
             }
+        }
+    }
+
+    fun toggleSelection(entry: EntryDto) {
+        if (entry.isDir || entry.fileId == null || entry.missing) return
+        selectionMode = true
+        selectedPaths = if (entry.relPath in selectedPaths) {
+            selectedPaths - entry.relPath
+        } else {
+            selectedPaths + entry.relPath
+        }
+    }
+
+    fun keepSelectedOffline(items: List<EntryDto>) {
+        if (changeBusy.isNotEmpty()) return
+        val owner = rootId ?: return
+        val targets = items.filter { !it.isDir && it.fileId != null && !it.missing }
+        if (targets.isEmpty()) return
+        batchKeepTargets = null
+        changeBusy = "Keeping ${targets.size} documents offline…"
+        scope.launch {
+            var succeeded = 0
+            val failedPaths = mutableSetOf<String>()
+            targets.forEach { entry ->
+                val fileId = entry.fileId ?: return@forEach
+                progressReported.remove(fileId)
+                progress = progress + (fileId to 0f)
+                val result = withContext(Dispatchers.IO) {
+                    repo.download(
+                        fileId = fileId,
+                        rootId = owner,
+                        relPath = entry.relPath,
+                        name = entry.name,
+                        expectedSize = entry.size,
+                        pin = true,
+                        onProgress = { fraction ->
+                            val last = progressReported[fileId] ?: -1f
+                            if (fraction - last >= 0.05f || fraction >= 1f) {
+                                progressReported[fileId] = fraction
+                                scope.launch { progress = progress + (fileId to fraction) }
+                            }
+                        },
+                    )
+                }
+                progressReported.remove(fileId)
+                progress = progress - fileId
+                if (result.success) succeeded += 1 else failedPaths += entry.relPath
+            }
+            changeBusy = ""
+            selectedPaths = failedPaths
+            loadDir(owner, path.joinToString("/"))
+            if (searchScope == "share") loadShareInventory(owner, force = true)
+            loadOffline()
+            controller.setNotice(
+                if (failedPaths.isEmpty()) "Kept on this phone" else "Offline keeping finished with gaps",
+                if (failedPaths.isEmpty()) {
+                    "$succeeded document${if (succeeded == 1) "" else "s"} downloaded, verified and protected from cleanup."
+                } else {
+                    "$succeeded succeeded; ${failedPaths.size} did not download. Those rows stay selected so you can retry."
+                },
+                if (failedPaths.isEmpty()) Tone.SUCCESS else Tone.WARNING,
+            )
+        }
+    }
+
+    fun deleteSelected(items: List<EntryDto>) {
+        if (changeBusy.isNotEmpty()) return
+        val owner = rootId ?: return
+        val targets = items.filter { !it.isDir && !it.missing }
+        if (targets.isEmpty()) return
+        batchDeleteTargets = null
+        changeBusy = "Deleting ${targets.size} documents on the PC…"
+        scope.launch {
+            var succeeded = 0
+            val failedPaths = mutableSetOf<String>()
+            targets.forEach { entry ->
+                val result = withContext(Dispatchers.IO) {
+                    repo.deleteEntry(owner, entry.relPath.ifBlank { entry.name })
+                }
+                if (result.isSuccess) succeeded += 1 else failedPaths += entry.relPath
+            }
+            changeBusy = ""
+            selectedPaths = failedPaths
+            loadDir(owner, path.joinToString("/"))
+            if (searchScope == "share") loadShareInventory(owner, force = true)
+            loadPendingCreates()
+            controller.setNotice(
+                if (failedPaths.isEmpty()) "Deleted on the PC" else "Some documents were not deleted",
+                if (failedPaths.isEmpty()) {
+                    "$succeeded document${if (succeeded == 1) "" else "s"} removed from the Windows folder. Restorable copies stay in version history where available."
+                } else {
+                    "$succeeded deleted; ${failedPaths.size} failed. Rows that failed stay selected; nothing else was changed."
+                },
+                if (failedPaths.isEmpty()) Tone.SUCCESS else Tone.WARNING,
+            )
         }
     }
 
@@ -550,26 +701,65 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     } else {
         emptyList()
     }
+    val shareSearchActive = searchScope == "share" && needle.isNotEmpty()
+    val shareSearch = remember(shareInventory, query, typeFilter, states, searchScope) {
+        if (!shareSearchActive) {
+            null
+        } else {
+            val inventory = shareInventory
+            if (inventory == null) {
+                Triple(emptyList<EntryDto>(), 0, false)
+            } else {
+                val candidates = inventory.files.filter { matchesType(it) }
+                val documents = candidates.map {
+                    ShareSearch.Document(
+                        name = it.name,
+                        relPath = it.relPath,
+                        size = it.size,
+                        mtime = it.mtime,
+                    )
+                }
+                val result = ShareSearch.search(documents, query)
+                val byPath = candidates.associateBy { it.relPath }
+                Triple(
+                    result.documents.mapNotNull { byPath[it.relPath] },
+                    result.totalMatches,
+                    result.capped,
+                )
+            }
+        }
+    }
+
     // Recompute only when the folder, search, type or order changes; a progress
     // tick or a state refresh must not re-sort 1,000 rows on every frame.
-    val visibleEntries = remember(entries, query, typeFilter, sort) {
-        entries
-            .filter { needle.isEmpty() || it.name.lowercase().contains(needle) }
-            .filter { it.isDir || matchesType(it) }
-            .sortedWith(
-                when (sort) {
-                    "recent" -> compareBy<EntryDto> { !it.isDir }.thenByDescending { it.mtime }
-                        .thenBy { it.name.lowercase() }
-                    "size" -> compareBy<EntryDto> { !it.isDir }.thenByDescending { it.size }
-                        .thenBy { it.name.lowercase() }
-                    else -> compareBy<EntryDto> { !it.isDir }.thenBy { it.name.lowercase() }
-                },
-            )
+    val visibleEntries = remember(entries, query, typeFilter, sort, shareSearchActive, shareSearch) {
+        if (shareSearchActive) {
+            shareSearch?.first ?: emptyList()
+        } else {
+            entries
+                .filter { needle.isEmpty() || it.name.lowercase().contains(needle) }
+                .filter { it.isDir || matchesType(it) }
+                .sortedWith(
+                    when (sort) {
+                        "recent" -> compareBy<EntryDto> { !it.isDir }.thenByDescending { it.mtime }
+                            .thenBy { it.name.lowercase() }
+                        "size" -> compareBy<EntryDto> { !it.isDir }.thenByDescending { it.size }
+                            .thenBy { it.name.lowercase() }
+                        else -> compareBy<EntryDto> { !it.isDir }.thenBy { it.name.lowercase() }
+                    },
+                )
+        }
     }
 
     // Missing rows are kept apart from the files that are here now.
     val missingEntries = remember(visibleEntries) { visibleEntries.filter { it.missing } }
     val presentEntries = remember(visibleEntries) { visibleEntries.filterNot { it.missing } }
+    val selectionSource = remember(entries, shareInventory) {
+        (entries + (shareInventory?.files ?: emptyList())).distinctBy { it.relPath }
+    }
+    val selectedEntries = remember(selectionSource, selectedPaths) {
+        selectionSource.filter { it.relPath in selectedPaths && !it.isDir && it.fileId != null }
+    }
 
     fun removeOffline(entry: EntryDto) {
         val id = entry.fileId ?: return
@@ -602,6 +792,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconAction(
+                        icon = DocIconKind.Check,
+                        label = if (selectionMode) "Done selecting" else "Select documents",
+                        tint = if (selectionMode) DocColors.Accent else DocColors.Faint,
+                        enabled = !singleFileRoot,
+                        onClick = {
+                            selectionMode = !selectionMode
+                            if (!selectionMode) selectedPaths = emptySet()
+                        },
+                    )
                     IconAction(
                         icon = DocIconKind.Cloud,
                         label = "Keep this share on the phone",
@@ -716,10 +916,40 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             BrowseToolbar(
                 query = query,
                 onQuery = { query = it },
+                scope = searchScope,
+                onScope = { searchScope = it },
                 filter = typeFilter,
                 onFilter = { typeFilter = it },
                 sort = sort,
                 onSort = { sort = it },
+            )
+        }
+
+        if (selectedEntries.isNotEmpty()) {
+            SelectionBar(
+                count = selectedEntries.size,
+                totalBytes = selectedEntries.sumOf { it.size.coerceAtLeast(0) },
+                busy = changeBusy,
+                canDelete = currentRoot?.canEdit == true,
+                onKeepOffline = {
+                    val candidates = selectedEntries.filter {
+                        it.fileId?.let { id -> states[id] } != DocState.OFFLINE_PREPARED
+                    }
+                    if (candidates.isEmpty()) {
+                        controller.setNotice(
+                            "Already offline",
+                            "The selected documents are already downloaded, verified and protected from cleanup.",
+                            Tone.INFO,
+                        )
+                    } else {
+                        batchKeepTargets = candidates
+                    }
+                },
+                onDelete = { batchDeleteTargets = selectedEntries },
+                onClear = {
+                    selectedPaths = emptySet()
+                    selectionMode = false
+                },
             )
         }
 
@@ -812,10 +1042,33 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 },
             )
 
-            else -> LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            ) {
+            else -> {
+                val pullState = rememberPullToRefreshState()
+                if (pullState.isRefreshing) {
+                    LaunchedEffect(true) {
+                        val id = rootId
+                        val folderJob = id?.let { loadDir(it, path.joinToString("/"), showLoading = false) }
+                        val inventoryJob = if (searchScope == "share" && id != null) {
+                            loadShareInventory(id, force = true)
+                        } else {
+                            null
+                        }
+                        loadOffline()
+                        loadPendingCreates()
+                        folderJob?.join()
+                        inventoryJob?.join()
+                        pullState.endRefresh()
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .nestedScroll(pullState.nestedScrollConnection),
+                ) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
                 if (pendingCreates.isNotEmpty()) {
                     item(key = "pending-header") {
                         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
@@ -845,6 +1098,19 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             },
                         )
                         DividerLine(insetStart = 44)
+                    }
+                }
+                if (shareSearchActive) {
+                    item(key = "share-search-status") {
+                        ShareSearchStatus(
+                            loading = shareInventoryLoading || (shareInventory == null && shareInventoryError == null),
+                            error = shareInventoryError,
+                            inventoryTruncated = shareInventory?.truncated == true,
+                            matches = shareSearch?.second ?: 0,
+                            shown = presentEntries.size,
+                            capped = shareSearch?.third == true,
+                            onRetry = { rootId?.let { loadShareInventory(it, force = true) } },
+                        )
                     }
                 }
                 if (!singleFileRoot) item(key = "count") {
@@ -890,10 +1156,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         entry = entry,
                         state = state,
                         fraction = fraction,
+                        location = if (shareSearchActive) entry.relPath else null,
+                        selected = entry.relPath in selectedPaths,
+                        selectionMode = selectionMode,
+                        onToggleSelect = { toggleSelection(entry) },
                         onClick = {
                             if (entry.isDir) {
                                 path = path + entry.name
                                 rootId?.let { loadDir(it, path.joinToString("/")) }
+                            } else if (selectionMode) {
+                                toggleSelection(entry)
                             } else {
                                 open(entry)
                             }
@@ -952,6 +1224,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 entry = entry,
                                 state = entry.fileId?.let { states[it] },
                                 fraction = null,
+                                location = if (shareSearchActive) entry.relPath else null,
                                 onClick = { open(entry) },
                                 onKeep = { pendingKeep = entry },
                                 onDetails = { openDetails(entry) },
@@ -960,7 +1233,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         }
                     }
                 }
-                item(key = "footer") { Spacer(Modifier.height(12.dp)) }            }
+                    item(key = "footer") { Spacer(Modifier.height(12.dp)) }
+                }
+                if (pullState.isRefreshing || pullState.progress > 0f) {
+                    PullToRefreshContainer(
+                        state = pullState,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
+                }
+            }
         }
         }
 
@@ -1156,6 +1438,51 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         )
     }
 
+    val keepBatch = batchKeepTargets
+    if (keepBatch != null) {
+        val bytes = keepBatch.sumOf { it.size.coerceAtLeast(0) }
+        ConfirmDialog(
+            title = "Keep ${keepBatch.size} documents offline?",
+            body = buildString {
+                append(StoragePolicy.formatBytes(bytes))
+                append(" will download in full, be checked against the PC, and stay protected from cleanup.")
+                if (keepBatch.size > 1) {
+                    append("\n\n")
+                    append(keepBatch.take(4).joinToString("\n") { it.name })
+                    if (keepBatch.size > 4) append("\nand ${keepBatch.size - 4} more")
+                }
+            },
+            confirmLabel = "Keep offline",
+            onConfirm = { keepSelectedOffline(keepBatch) },
+            onDismiss = { batchKeepTargets = null },
+        )
+    }
+
+    val deleteBatch = batchDeleteTargets
+    if (deleteBatch != null) {
+        ConfirmDialog(
+            title = "Delete ${deleteBatch.size} documents on the PC?",
+            body = buildString {
+                append("These documents are removed from their Windows folder one at a time. Files with saved versions remain restorable from history.")
+                append("\n\n")
+                append(deleteBatch.take(4).joinToString("\n") { it.name })
+                if (deleteBatch.size > 4) append("\nand ${deleteBatch.size - 4} more")
+                val unsynced = deleteBatch.count { entry ->
+                    hasUnreconciledLocalWork(entry.fileId?.let { states[it] })
+                }
+                if (unsynced > 0) {
+                    append("\n\n$unsynced selected document")
+                    if (unsynced != 1) append("s")
+                    append(" have unsynced phone changes. Those changes stay on this phone, but deleting the PC original may turn them into conflict decisions.")
+                }
+            },
+            confirmLabel = "Delete",
+            destructive = true,
+            onConfirm = { deleteSelected(deleteBatch) },
+            onDismiss = { batchDeleteTargets = null },
+        )
+    }
+
     val restoring = restoreTarget
     if (restoring != null) {
         val current = detail
@@ -1219,6 +1546,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 }
                 Spacer(Modifier.height(14.dp))
                 KeyValueRow("Size", StoragePolicy.formatBytes(shown.size))
+                KeyValueRow("Workspace path", shown.relPath.ifBlank { shown.name })
+                KeyValueRow("Modified", versionTime(shown.mtime))
                 KeyValueRow(
                     "On the PC",
                     if (shown.rev > 0) "Revision ${shown.rev}" else "Not indexed yet",
@@ -1345,6 +1674,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         // the item, not the folder to show.
                         val reload = loadDir(root, sourceDir)
                         reload.invokeOnCompletion { changeBusy = "" }
+                        if (searchScope == "share") loadShareInventory(root, force = true)
                         controller.setNotice("Renamed on the PC", "Now saved as $newPath", Tone.INFO)
                     }.onFailure { error ->
                         changeBusy = ""
@@ -1383,6 +1713,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         // folder, so the source listing never updated.
                         val reload = loadDir(root, sourceDir)
                         reload.invokeOnCompletion { changeBusy = "" }
+                        if (searchScope == "share") loadShareInventory(root, force = true)
                         controller.setNotice("Moved on the PC", "Now saved as $newPath", Tone.INFO)
                     }.onFailure { error ->
                         changeBusy = ""
@@ -1401,7 +1732,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     if (deleteTarget != null) {
         ConfirmDialog(
             title = "Delete on the PC?",
-            body = "${deleteTarget.name}\n\nThis removes the item from its Windows folder. A file keeps a restorable copy in version history; a folder must be empty first.",
+            body = buildString {
+                append(deleteTarget.name)
+                append("\n\nThis removes the item from its Windows folder. A file keeps a restorable copy in version history; a folder must be empty first.")
+                if (hasUnreconciledLocalWork(deleteTarget.fileId?.let { states[it] })) {
+                    append("\n\nThis phone has changes or sync decisions for it. They are not deleted, but removing the PC original may turn them into a conflict decision.")
+                }
+            },
             confirmLabel = "Delete",
             onConfirm = {
                 deleting = null
@@ -1420,6 +1757,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         entries = entries.filter { it.relPath in keep }
                         val reload = loadDir(root, sourceDir)
                         reload.invokeOnCompletion { changeBusy = "" }
+                        if (searchScope == "share") loadShareInventory(root, force = true)
                         controller.setNotice(
                             "Deleted on the PC",
                             "${deleteTarget.name} is gone from its Windows folder.",
@@ -1466,6 +1804,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         // row appears without a manual sync.
                         val reload = loadDir(root, EntryRefresh.reloadAfterCopy(path.joinToString("/")))
                         reload.invokeOnCompletion { changeBusy = "" }
+                        if (searchScope == "share") loadShareInventory(root, force = true)
                         controller.setNotice("Copied on the PC", "Now saved as $copyPath", Tone.INFO)
                     }.onFailure { error ->
                         changeBusy = ""
@@ -1490,6 +1829,25 @@ private fun copyNameFor(name: String): String {
         "$name copy"
     }
 }
+
+private fun hasUnreconciledLocalWork(state: DocState?): Boolean = state in setOf(
+    DocState.SAVED_LOCALLY,
+    DocState.WAITING_TO_SYNC,
+    DocState.SYNCING,
+    DocState.HOST_COMMITTED_PENDING_RECONCILE,
+    DocState.PAUSED,
+    DocState.CONFLICT,
+    DocState.UNKNOWN_OUTCOME,
+    DocState.RECOVERY_REQUIRED,
+    DocState.ATTENTION_REQUIRED,
+)
+
+private fun fileDate(at: Long): String =
+    if (at <= 0) {
+        "date unknown"
+    } else {
+        SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(at))
+    }
 
 private fun versionTime(at: Long): String =
     if (at <= 0) {
@@ -1773,6 +2131,10 @@ private fun BrowseRow(
     entry: EntryDto,
     state: DocState?,
     fraction: Float?,
+    location: String? = null,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
+    onToggleSelect: () -> Unit = {},
     onClick: () -> Unit,
     onKeep: () -> Unit,
     onDetails: () -> Unit,
@@ -1782,14 +2144,32 @@ private fun BrowseRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .background(if (selected) DocColors.Subtle else DocColors.Background)
             .pressable(
-                label = if (entry.isDir) "Open folder ${entry.name}" else "Open ${entry.name}",
+                label = when {
+                    selectionMode && !entry.isDir -> "Select ${entry.name}"
+                    entry.isDir -> "Open folder ${entry.name}"
+                    else -> "Open ${entry.name}"
+                },
+                onLongClick = if (entry.isDir || entry.missing) null else onToggleSelect,
                 onClick = onClick,
             )
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
             .semantics { contentDescription = entry.name },
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionMode && !entry.isDir) {
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) DocColors.Accent else DocColors.Subtle),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) DocIcon(DocIconKind.Check, DocColors.Elevated, size = 13.dp)
+            }
+            Spacer(Modifier.width(10.dp))
+        }
         DocIcon(
             kind = if (entry.isDir) {
                 DocIconKind.Folder
@@ -1808,6 +2188,16 @@ private fun BrowseRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!location.isNullOrBlank() && location != entry.name) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    location,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val format = Capabilities.resolve(entry.capability, entry.name)
@@ -1816,13 +2206,13 @@ private fun BrowseRow(
                         entry.missing -> "Missing on the PC"
                         entry.isDir -> "Folder"
                         state == DocState.OFFLINE_PREPARED ->
-                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · offline"
+                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)} · offline"
                         !entry.isText ->
-                            "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)} · ${StoragePolicy.formatBytes(entry.size)}"
+                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)} · ${Capabilities.actionLabel(format)}"
                         entry.rev > 0 ->
-                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · rev ${entry.rev}"
+                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)} · rev ${entry.rev}"
                         else ->
-                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)}"
+                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (entry.missing) DocColors.Danger else DocColors.Faint,
@@ -2030,11 +2420,137 @@ private fun DisconnectedContent(
     }
 }
 
+/** Actions that apply only to the documents visibly selected in the list. */
+@Composable
+private fun SelectionBar(
+    count: Int,
+    totalBytes: Long,
+    busy: String,
+    canDelete: Boolean,
+    onKeepOffline: () -> Unit,
+    onDelete: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(DocRadii.md))
+            .background(DocColors.Subtle)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "$count selected · ${StoragePolicy.formatBytes(totalBytes)}",
+                style = MaterialTheme.typography.labelLarge,
+                color = DocColors.Foreground,
+            )
+            if (busy.isNotEmpty()) {
+                Text(
+                    busy,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        SelectionAction("Keep offline", enabled = busy.isEmpty(), onClick = onKeepOffline)
+        if (canDelete) {
+            SelectionAction("Delete", enabled = busy.isEmpty(), danger = true, onClick = onDelete)
+        }
+        SelectionAction("Clear", enabled = busy.isEmpty(), onClick = onClear)
+    }
+}
+
+@Composable
+private fun SelectionAction(
+    label: String,
+    enabled: Boolean,
+    danger: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = when {
+            !enabled -> DocColors.Faint
+            danger -> DocColors.Danger
+            else -> DocColors.Accent
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(DocRadii.sm))
+            .pressable(label = label, enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+    )
+}
+
+/** Small factual search provenance: what was searched and where the cap is. */
+@Composable
+private fun ShareSearchStatus(
+    loading: Boolean,
+    error: String?,
+    inventoryTruncated: Boolean,
+    matches: Int,
+    shown: Int,
+    capped: Boolean,
+    onRetry: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
+    ) {
+        when {
+            loading -> Text(
+                "Searching the PC's index…",
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Faint,
+            )
+
+            error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Warning,
+                    modifier = Modifier.weight(1f),
+                )
+                QuietButton("Retry", onClick = onRetry)
+            }
+
+            else -> {
+                Text(
+                    "Whole-share search · $matches match${if (matches == 1) "" else "es"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                )
+                if (inventoryTruncated || capped) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        buildString {
+                            if (inventoryTruncated) {
+                                append("The PC capped the index before every file could be searched. ")
+                            }
+                            if (capped) append("Showing the first $shown matches. ")
+                            append("Use a more specific name or path.")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Warning,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** Search, format filter and sort, always visible above the listing. */
 @Composable
 private fun BrowseToolbar(
     query: String,
     onQuery: (String) -> Unit,
+    scope: String,
+    onScope: (String) -> Unit,
     filter: String,
     onFilter: (String) -> Unit,
     sort: String,
@@ -2049,8 +2565,32 @@ private fun BrowseToolbar(
         SearchField(
             value = query,
             onValueChange = onQuery,
-            placeholder = "Filter this folder",
+            placeholder = if (scope == "share") "Search this share" else "Filter this folder",
         )
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Search",
+                style = MaterialTheme.typography.labelSmall,
+                color = DocColors.Faint,
+            )
+            Spacer(Modifier.width(4.dp))
+            listOf("folder" to "This folder", "share" to "Whole share").forEach { (id, label) ->
+                val active = scope == id
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold
+                        else androidx.compose.ui.text.font.FontWeight.Normal,
+                    ),
+                    color = if (active) DocColors.Foreground else DocColors.Faint,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(DocRadii.sm))
+                        .pressable(label = "Search $label", onClick = { onScope(id) })
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                )
+            }
+        }
 
         // Filters get their own scrollable row, sorting a quiet second row.
         // Putting both in one row clipped the later chips at this width and
