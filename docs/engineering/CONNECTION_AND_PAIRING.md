@@ -31,21 +31,22 @@ relationship and the live network session. See
   revocation journey has been executed on Android. Nothing in this area is claimed
   as working end-to-end.
 
-## What is not implemented yet
+## Discovery, permission and background state
 
-- **Automatic local discovery (DNS-SD / `NsdManager`).** The host does not
-  advertise a service yet and Android does not browse. Today the phone uses the
-  address from pairing; after a Wi-Fi change or a DHCP lease change, reconnection
-  depends on the stored address still being valid. This is the largest gap
-  between the current build and the "pair once" promise.
+- **Automatic local discovery is implemented as a recovery path.** The host
+  advertises `_docworkspace._tcp.local.` with public host identity metadata;
+  Android browses only after saved routes fail, requires the already-paired
+  host id and fingerprint, then still performs the pinned TLS + authenticated
+  probe before using the address. Physical-device multicast behavior remains
+  to be verified separately.
 - **Android 17 local-network permission.** `targetSdkVersion` is 34, so no
   `ACCESS_LOCAL_NETWORK` runtime permission is required or requested. If the
   target is raised to 37+, discovery must be revisited: either request the runtime
   permission with an explanation at the moment discovery starts, or use a
   system-mediated picker. Adding the permission to a 34 target would be wrong.
-- **Host background/tray mode.** Closing the window stops the host, so the phone
-  sees "PC unavailable" rather than reconnecting. Pairing survives, but the PC is
-  only reachable while the app is open.
+- **Host background/tray mode exists.** Closing the window hides it while the
+  host continues; explicit Quit stops the workspace. OS-level behaviour still
+  needs Windows verification whenever the app changes.
 - **Android background sync.** WorkManager handles durable queued work; there is
   no pretend permanent socket, and the UI must not promise an exact sync time.
 

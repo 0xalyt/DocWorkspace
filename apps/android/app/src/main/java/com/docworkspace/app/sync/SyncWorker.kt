@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.docworkspace.app.data.AppDatabase
 import com.docworkspace.app.data.FileStore
+import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.data.SecureStore
 import com.docworkspace.app.net.HostApi
 import java.util.concurrent.TimeUnit
@@ -30,8 +31,27 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val files = FileStore(applicationContext)
         val host = db.hostDao().first() ?: return Result.success()
         val token = secrets.token(host.id) ?: return Result.success()
-        val routes = com.docworkspace.app.core.HostAddress.routes(host.baseUrl, host.routes)
-        val engine = SyncEngine(db, files) { HostApi(routes.firstOrNull() ?: host.baseUrl, host.fingerprint, token) }
+        val routes = HostAddress.routes(host.baseUrl, host.routes)
+        // Bulk passes still use one client for the whole pass, but that client
+        // must be chosen by probing the saved routes first. Using only the old
+        // primary made background sync dark after the PC moved networks even
+        // though foreground browsing had a working fallback.
+        val selected = try {
+            HostAddress.firstRoute(routes) { route ->
+                HostApi(route, host.fingerprint, token, connectTimeoutMs = 2_500).health()
+            }
+        } catch (error: Throwable) {
+            // No answer is transient; a certificate refusal is not. The latter
+            // must stop quietly until the person pairs again, not wake the radio
+            // every few minutes forever.
+            return if (HostAddress.isRouteMiss(error)) Result.retry() else Result.success()
+        }
+        val (route, health) = selected
+        val merged = HostAddress.encodeRoutes(route, health.urls)
+        if (route != host.baseUrl || merged != host.routes) {
+            db.hostDao().insert(host.copy(baseUrl = route, routes = merged.ifBlank { host.routes }))
+        }
+        val engine = SyncEngine(db, files) { HostApi(route, host.fingerprint, token) }
         // Push local edits first, then pull PC-side changes into every cached copy.
         val report = engine.syncAll()
         // Only an unreachable PC is worth an automatic retry. A rejected op
@@ -71,13 +91,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         /**
-         * The host is on the local network, so cellular data cannot reach it.
-         * UNMETERED (Wi-Fi/Ethernet) avoids waking the radio every 15 minutes
-         * to fail. This is a constraint, not a promise: WorkManager may defer
-         * or skip a run under Doze, battery saver or an OEM restriction.
+         * Any network may carry the route now: Wi-Fi for LAN, mobile data for
+         * a private overlay or a user-managed forward. WorkManager still decides
+         * when the radio wakes; this constraint only stops the platform from
+         * incorrectly declaring cellular routes unreachable.
          */
         private fun networkConstraint() = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.UNMETERED)
+            .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
     }
 }

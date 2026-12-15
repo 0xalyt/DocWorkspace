@@ -13,6 +13,7 @@ import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.HealthDto
+import com.docworkspace.app.net.HostDiscovery
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.OpResult
@@ -29,6 +30,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+
+/** The result of checking whether the paired PC is genuinely usable now. */
+sealed class ConnectionProbe {
+    data class Online(val route: String, val health: HealthDto) : ConnectionProbe()
+    data class Refused(val route: String, val failure: HostFailure) : ConnectionProbe()
+    data class Unreachable(val failure: HostFailure) : ConnectionProbe()
+}
 
 class Repository(
     context: Context,
@@ -56,6 +64,8 @@ class Repository(
     /** The address that last answered, for status text and Settings. */
     @Volatile
     private var workingRoute: String? = null
+
+    fun currentRoute(): String? = workingRoute
 
     /**
      * Builds a client for one route to the paired PC. Identity is the pinned
@@ -112,7 +122,9 @@ class Repository(
     suspend fun api(): HostApi? {
         val host = db.hostDao().first() ?: return null
         val token = secrets.token(host.id) ?: return null
-        return HostApi(workingRoute ?: host.baseUrl, host.fingerprint, token)
+        val route = workingRoute ?: host.baseUrl
+        workingRoute = route
+        return HostApi(route, host.fingerprint, token)
     }
 
     /**
@@ -166,6 +178,93 @@ class Repository(
             }
         }
         health
+    }
+
+    /**
+     * Probes connectivity the way the product means it: TLS must match the
+     * pinned certificate and an authenticated request must be accepted. Health
+     * alone is not enough because it is deliberately unauthenticated; a revoked
+     * phone would otherwise look "connected" while every real action failed.
+     */
+    suspend fun probeConnection(): ConnectionProbe = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: return@withContext ConnectionProbe.Unreachable(
+            HostFailure(
+                kind = FailureKind.NOT_PAIRED,
+                title = "This phone is not paired",
+                detail = "There is no trusted PC saved on this phone.",
+                action = "Pair with your PC to open the workspace.",
+                canRetry = false,
+                needsPairing = true,
+            ),
+        )
+        val token = secrets.token(host.id).orEmpty()
+        val routes = orderedRoutes(host)
+        var lastMiss: Throwable? = null
+        for (route in routes) {
+            try {
+                val client = HostApi(route, host.fingerprint, token, connectTimeoutMs = 2_500)
+                val health = client.health()
+                // Authenticate once per probe. This catches revocation and bad
+                // device credentials without turning every browse request into
+                // an extra round trip.
+                client.roots()
+                workingRoute = route
+                if (route != host.baseUrl || health.urls.isNotEmpty()) {
+                    val merged = HostAddress.encodeRoutes(route, health.urls)
+                    if (merged.isNotBlank() && merged != host.routes) {
+                        db.hostDao().insert(host.copy(baseUrl = route, routes = merged))
+                    } else if (route != host.baseUrl) {
+                        db.hostDao().insert(host.copy(baseUrl = route))
+                    }
+                }
+                return@withContext ConnectionProbe.Online(route, health)
+            } catch (error: Throwable) {
+                if (!HostAddress.isRouteMiss(error)) {
+                    return@withContext ConnectionProbe.Refused(route, HostFailure.from(error))
+                }
+                lastMiss = error
+            }
+        }
+        ConnectionProbe.Unreachable(
+            HostFailure(
+                kind = FailureKind.OFFLINE,
+                title = "No route to your PC answered",
+                detail = if (routes.size == 1) {
+                    "The saved address did not answer. The PC may be asleep, DocWorkspace may be closed, or this phone may be on a different network."
+                } else {
+                    "None of the ${routes.size} saved addresses answered. The PC may be asleep, DocWorkspace may be closed, or none of its known networks are reachable from this phone."
+                },
+                action = "Wake the PC and open DocWorkspace. If you are away from home, use the private-network address shown on the PC.",
+                canRetry = true,
+            ).also { it.initCause(lastMiss) },
+        )
+    }
+
+    /**
+     * Finds the already-paired PC again on the local network after its address
+     * changed. Returns true only when DNS-SD supplied the exact saved host id
+     * and fingerprint; the caller still performs the pinned HTTPS probe before
+     * the route may become active.
+     */
+    suspend fun rediscoverPairedHost(): Boolean = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: return@withContext false
+        val found = HostDiscovery(appContext).discoverPairedHost(host.id, host.fingerprint)
+            ?: return@withContext false
+        val url = "https://${found.address}:${found.port}"
+        val normalized = normalizeHostUrl(url) ?: return@withContext false
+        // Verify the route before storing it. TXT metadata is public, so a
+        // hostile service could copy it; only a host holding the pinned
+        // certificate key may turn a discovery answer into a saved route.
+        val token = secrets.token(host.id).orEmpty()
+        try {
+            HostApi(normalized, host.fingerprint, token, connectTimeoutMs = 2_500).health()
+        } catch (_: Throwable) {
+            return@withContext false
+        }
+        val merged = HostAddress.encodeRoutes(normalized, HostAddress.routes(host.baseUrl, host.routes))
+        db.hostDao().insert(host.copy(baseUrl = normalized, routes = merged))
+        workingRoute = normalized
+        true
     }
 
     /**

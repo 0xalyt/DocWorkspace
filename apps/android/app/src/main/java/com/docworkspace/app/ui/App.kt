@@ -1,5 +1,7 @@
 package com.docworkspace.app.ui
 
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -34,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -56,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docworkspace.app.R
+import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.Tone
 
 /**
@@ -87,6 +92,31 @@ private val EditTargetSaver = listSaver<EditTarget?, String>(
 
 @Composable
 fun DocWorkspaceApp(controller: AppController) {
+    val appContext = LocalContext.current.applicationContext
+    DisposableEffect(appContext) {
+        val manager = appContext.getSystemService(ConnectivityManager::class.java)
+        var initialAvailability = true
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                // Registration immediately reports the network that already
+                // existed. Startup probes that itself; only later transitions
+                // are reconnection events.
+                if (initialAvailability) {
+                    initialAvailability = false
+                } else {
+                    controller.onNetworkChanged()
+                }
+            }
+            override fun onLost(network: Network) = controller.onNetworkChanged()
+        }
+        manager?.registerDefaultNetworkCallback(callback)
+        onDispose {
+            if (manager != null) {
+                runCatching { manager.unregisterNetworkCallback(callback) }
+            }
+        }
+    }
+
     var restoredTarget by rememberSaveable(stateSaver = EditTargetSaver) {
         mutableStateOf<EditTarget?>(null)
     }
@@ -336,9 +366,16 @@ private fun RailTabItem(tab: Tab, active: Boolean, badge: Int, onClick: () -> Un
 @Composable
 private fun RailStatus(controller: AppController) {
     val (dot, label) = when (controller.connection) {
-        Connection.ONLINE -> DocColors.Success to "Live"
+        Connection.ONLINE -> DocColors.Success to when (controller.activeRouteKind) {
+            HostAddress.RouteKind.LOCAL_NETWORK -> "LAN"
+            HostAddress.RouteKind.PRIVATE_OVERLAY -> "Private"
+            HostAddress.RouteKind.CUSTOM_ROUTE -> "Custom"
+            null -> "Live"
+        }
         Connection.CHECKING -> DocColors.Faint to "Checking"
         Connection.OFFLINE -> DocColors.Warning to "Away"
+        Connection.ACCESS_REFUSED -> DocColors.Danger to "Refused"
+        Connection.CERTIFICATE_REFUSED -> DocColors.Danger to "Cert"
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         IconAction(

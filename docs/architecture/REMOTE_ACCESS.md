@@ -1,6 +1,6 @@
 # Remote access — how the phone reaches the PC from other networks
 
-Status: **LAN + address learning works. Anywhere access is not claimed.**
+Status: **LAN + address learning, local discovery and network-change reprobing are runtime-verified. Background route fallback is implemented; worker internals remain untested. Anywhere access is not claimed.**
 This note states what is built, what is not built, and what must be true
 before anyone may say the phone reaches the PC from anywhere.
 
@@ -43,6 +43,20 @@ can never silently trust a different machine.
    client for the route that last answered. This keeps the outbox rules
    intact: a push that was never sent stays `QUEUED` (not ambiguous), and
    an ambiguous push is settled by querying the PC, never by guessing.
+7. **Background sync chooses a route before the pass.** The worker probes
+   the saved routes instead of blindly using the stale primary. The pass
+   itself still uses one client, preserving the outcome semantics above.
+8. **Network changes reprobe immediately.** Android listens for network
+   transitions, checks the pinned host with an authenticated request, and
+   queues sync rather than waiting for the next periodic pass.
+9. **Local discovery is a recovery mechanism, never authentication.** The
+   PC advertises `_docworkspace._tcp.local.` with its public host id and
+   certificate fingerprint. Android uses a discovered address only when it
+   matches the already-paired identity, then still verifies the pinned TLS
+   certificate and device credential before connecting.
+10. **Connection status is more honest.** Android distinguishes connected,
+    checking, unreachable, access refused and certificate refused, and says
+    whether the active route is local, private-overlay or custom.
 
 ## Deployment: the supported way to be away from home
 
@@ -81,12 +95,11 @@ Requirements and limits, stated plainly:
 - No test has run with the phone and PC on different networks. The route
   logic is unit-tested (`HostAddressTest`) and the protocol workflow is
   verified on one machine; cross-network behaviour is unproven.
-- The background worker uses the first saved route. If that route is dead
-  and a later one works, periodic sync waits until a foreground call
-  promotes the working route. This is known and acceptable for now.
-- No network-change reaction (`ConnectivityManager` callback), no
-  Wake-on-LAN, and no six-state connection indicator yet. The status text
-  today distinguishes connected / checking / offline only.
+- Wake-on-LAN is not built. The connection indicator covers the states in
+  item 10, not every possible host/firewall failure as a separate state.
+- Android mDNS discovery is emulator-verified on this development network,
+  but emulator multicast is not a physical-phone guarantee; real-device
+  discovery remains to be proven.
 - Listing addresses is not connectivity. Until acceptance tests 1–7 in
   `REMOTE_ACCESS_RESEARCH.md` pass on real devices on two networks, no
   screen, doc or release note may claim anywhere access.
