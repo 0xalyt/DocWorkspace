@@ -16,6 +16,7 @@ mod recovery;
 mod secure_store;
 mod server;
 mod util;
+mod versions;
 
 use std::sync::OnceLock;
 

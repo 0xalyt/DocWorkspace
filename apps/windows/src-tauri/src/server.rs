@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-use crate::{db, identity, index, ops, util};
+use crate::{db, identity, index, ops, util, versions};
 
 pub const PROTO_VERSION: &str = "1.0.0";
 /// The largest single document the host will hand to a phone. It matches the
@@ -156,6 +156,9 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/files", get(all_files))
         .route("/v1/file/:file_id", get(file_meta))
         .route("/v1/file/:file_id/content", get(file_content))
+        .route("/v1/file/:file_id/versions", get(file_versions))
+        .route("/v1/version/:version_id", get(version_content))
+        .route("/v1/version/:version_id/restore", post(restore_version))
         .route("/v1/ops", post(push_op))
         .route("/v1/ops/query", post(query_op))
         .route("/v1/conflicts", get(conflicts))
@@ -660,6 +663,123 @@ async fn file_content(
         HeaderValue::from_str(&file.size.to_string()).unwrap_or(HeaderValue::from_static("0")),
     );
     response
+}
+
+async fn file_versions(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    // Deleted files deliberately remain visible here: version history is the
+    // recovery path for a document that vanished from its Windows folder.
+    Json(json!({
+        "file_id": file_id,
+        "versions": versions::list(&file.id),
+    }))
+    .into_response()
+}
+
+fn version_access(
+    headers: &HeaderMap,
+    version_id: &str,
+) -> Result<(String, crate::index::FileRow), Response> {
+    let device = authorize(headers).map_err(|error| error.into_response())?;
+    let Some(file_id) = versions::file_id_for(version_id) else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_VERSION" })),
+        )
+            .into_response());
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response());
+    };
+    if !index::device_can_access(&file.root_id, &device) {
+        return Err(ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response());
+    }
+    Ok((device, file))
+}
+
+async fn version_content(headers: HeaderMap, AxumPath(version_id): AxumPath<String>) -> Response {
+    if let Err(response) = version_access(&headers, &version_id) {
+        return response;
+    }
+    match versions::read(&version_id) {
+        Ok(value) => Json(value).into_response(),
+        Err(detail) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "ok": false, "error": "VERSION_UNAVAILABLE", "detail": detail })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RestoreVersionBody {
+    op_id: Option<String>,
+}
+
+async fn restore_version(
+    headers: HeaderMap,
+    AxumPath(version_id): AxumPath<String>,
+    Json(body): Json<RestoreVersionBody>,
+) -> Response {
+    let (device, file) = match version_access(&headers, &version_id) {
+        Ok(pair) => pair,
+        Err(response) => return response,
+    };
+    if !index::root_edit_allowed(&file.root_id) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "ok": false,
+                "error": "READ_ONLY",
+                "detail": "this resource is shared as View only",
+            })),
+        )
+            .into_response();
+    }
+    let op_id = body
+        .op_id
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+    if op_id.chars().count() > 128 || op_id.chars().any(char::is_control) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "BAD_OP_ID", "detail": "op_id must be at most 128 printable characters" })),
+        )
+            .into_response();
+    }
+    match versions::restore(&version_id, &device, op_id) {
+        Ok(value) => Json(value).into_response(),
+        Err(detail) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "ok": false, "error": "RESTORE_FAILED", "detail": detail })),
+        )
+            .into_response(),
+    }
 }
 
 #[derive(Deserialize)]

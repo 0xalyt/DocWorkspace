@@ -122,6 +122,35 @@ data class FileMetaDto(
     @SerializedName("access_mode") val accessMode: String = "EDIT",
 )
 
+data class VersionDto(
+    @SerializedName("version_id") val versionId: String = "",
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("created_at") val createdAt: Long = 0,
+    @SerializedName("device_name") val deviceName: String = "",
+)
+
+data class VersionsResponse(
+    @SerializedName("versions") private val versionsRaw: List<VersionDto>? = null,
+) {
+    val versions: List<VersionDto> get() = versionsRaw ?: emptyList()
+}
+
+data class VersionContentDto(
+    @SerializedName("version_id") val versionId: String = "",
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("text") val text: String = "",
+    @SerializedName("matches_recorded") val matchesRecorded: Boolean = false,
+)
+
+data class RestoreVersionResponse(
+    @SerializedName("version_id") val versionId: String = "",
+    @SerializedName("outcome") val outcome: OpResult? = null,
+    @SerializedName("error") val error: String? = null,
+    @SerializedName("detail") val detail: String? = null,
+)
+
 data class OpPushRequest(
     @SerializedName("op_id") val opId: String,
     @SerializedName("file_id") val fileId: String,
