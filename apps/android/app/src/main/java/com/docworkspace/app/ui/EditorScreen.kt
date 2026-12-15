@@ -278,7 +278,10 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
 
     // Selection and counts are persisted without blocking typing. Counts and
     // line/column are computed off the UI thread after a short idle period.
-    LaunchedEffect(field.selection, field.text) {
+    LaunchedEffect(field.selection, field.text, loading) {
+        // The empty initial buffer must not overwrite the caret saved by the
+        // previous session before `load()` has a chance to restore it.
+        if (loading) return@LaunchedEffect
         rememberSelection()
         delay(200)
         val text = field.text
@@ -445,6 +448,12 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             // text must be based on the revision Windows just committed.
             if (field.text != snapshot) {
                 withContext(Dispatchers.IO) { repo.saveDraft(target.fileId, baseRev, field.text) }
+            }
+            if (report.applied > 0) {
+                // This timestamp is user-facing proof of the Windows commit.
+                // Reusing the earlier local-autosave time would backdate the
+                // moment the original file was actually saved.
+                savedAt = System.currentTimeMillis()
             }
             refreshState()
             busy = false

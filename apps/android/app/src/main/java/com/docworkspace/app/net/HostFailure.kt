@@ -139,7 +139,7 @@ class HostFailure(
                     title = "This phone cannot find the PC",
                     detail = "The PC's address is not reachable from this network. The PC may be " +
                         "off, asleep, or on a different Wi-Fi network.",
-                    action = "Check both devices are on the same Wi-Fi, wake the PC, then try again.",
+                    action = "Wake the PC, then try again. If you are away from home, use the private-network address for the PC.",
                     canRetry = true,
                 )
                 is ConnectException -> HostFailure(
@@ -202,7 +202,7 @@ class HostFailure(
                     title = "The connection was interrupted",
                     detail = "The transfer or request stopped before the PC finished answering. " +
                         "Your drafts and previously downloaded copies are untouched.",
-                    action = "Try again on the same Wi-Fi.",
+                    action = "Try again when the connection is stable.",
                     canRetry = true,
                 )
                 is IOException -> HostFailure(
@@ -210,7 +210,7 @@ class HostFailure(
                     title = "The connection dropped",
                     detail = "The phone lost its connection to the PC while the request was in " +
                         "flight. Your drafts are still saved on this phone.",
-                    action = "Try again once the Wi-Fi connection is stable.",
+                    action = "Try again when the connection is stable.",
                     canRetry = true,
                 )
                 else -> HostFailure(
