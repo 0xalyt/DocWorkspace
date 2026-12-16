@@ -1220,6 +1220,11 @@ pub fn create(op: CreateOp) -> Result<serde_json::Value> {
         )
         .optional()?;
 
+    // A target with identical bytes is evidence of a previous attempt only
+    // when this operation already had a durable intent row. On a first attempt
+    // it is simply a pre-existing file, even when it is empty: two empty files
+    // having the same bytes must not turn a name collision into success.
+    let retrying_intent = existing.is_some();
     if let Some(e) = existing {
         if e.device_id != op.device_id {
             return Ok(create_rejected(
@@ -1378,7 +1383,7 @@ pub fn create(op: CreateOp) -> Result<serde_json::Value> {
         }
         let same = target.is_file()
             && util::blake3_file(&target).ok().as_deref() == Some(op.content_hash.as_str());
-        if same {
+        if same && retrying_intent {
             return commit_file(&conn, &op, &dir, &rel_path, &target);
         }
         reject_op(

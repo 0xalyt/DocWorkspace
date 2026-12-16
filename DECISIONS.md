@@ -768,3 +768,24 @@ CRLF and LF are user data in text files. An editor that silently turns a Windows
 ### Trade-offs
 - Newline identity inside a replaced span is fundamentally ambiguous when every control exposes only LF; the implementation treats newlines in that span as newly inserted and uses the dominant style.
 - The editors perform additional model diff work while typing. Android has a constant-time fast path for ordinary non-newline characters; Windows is bounded by its existing 2 MiB large-document editing ceiling.
+
+---
+
+## A-30 — Creation Idempotency Belongs To The Same Operation, Never To Equal Bytes
+
+**Status:** IMPLEMENTED IN WINDOWS-CREATION WORK
+
+**Category:** File creation/Data correctness
+
+### Decision
+- Replaying the same durable create-operation id may adopt a target whose bytes prove that the earlier attempt finished.
+- A fresh create operation at an occupied name must fail as `NAME_TAKEN` even when the existing file has identical bytes. Empty files make this rule essential because every empty file has the same hash.
+- The Windows window and Android clients use the same creation operation and collision rules; local UI is not a privileged bypass around View-only, paused, containment or name-safety checks.
+- Creation success means the operation created or verifiably completed its own intended target. It must not silently claim ownership of a pre-existing file.
+
+### Rationale
+Idempotency protects retries after lost responses; it is not a reason to weaken creation semantics. Equal bytes can prove a retry only in the context of the same operation id. Outside that context they prove nothing about authorship, and treating them as success would hide name collisions from the user.
+
+### Trade-offs
+- A first attempt cannot adopt a same-byte file that appears before the operation has a durable intent row. This is deliberate: the user is told the name is occupied rather than given a misleading success.
+- A tiny crash window around recording a rejection can still leave recovery dependent on operation state, but no committed or visible file is overwritten.

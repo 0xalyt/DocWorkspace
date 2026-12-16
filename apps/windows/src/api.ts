@@ -4,6 +4,7 @@ import type {
   AutoBackupState,
   ActivityData,
   Device,
+  CreateResult,
   DeleteResult,
   DeletedRecovery,
   PurgeRecoveryResult,
@@ -76,6 +77,12 @@ export const setResourceDevice = (rootId: string, deviceId: string, allowed: boo
 export const indexRoots = () => invoke<ScanSummary>('index_roots');
 export const listDir = (rootId: string, dir: string) =>
   invoke<Entry[]>('list_dir', { rootId, dir });
+export const createEntry = (
+  rootId: string,
+  dirPath: string,
+  name: string,
+  kind: 'create_file' | 'create_folder',
+) => invoke<CreateResult>('create_entry', { rootId, dirPath, name, kind });
 export const indexState = (rootId: string) => invoke<IndexState>('index_state', { rootId });
 export const shareFiles = (rootId: string) =>
   invoke<{ root_id: string; total: number; total_bytes: number; truncated: boolean; files: Entry[] }>(
