@@ -180,6 +180,7 @@ describe('Files workspace', () => {
     fireEvent.contextMenu(row);
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Show in folder' }, FIND));
     await waitFor(() => expect(api.listDir).toHaveBeenCalledWith('root-1', 'Projects/Atlas'));
+    expect(screen.getByRole('button', { name: 'Folder' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('shows a recoverable deleted file and previews its saved copy before restore', async () => {
