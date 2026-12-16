@@ -7,6 +7,7 @@ export interface HostInfo {
   urls?: string[];
   fingerprint: string;
   proto_version: string;
+  app_version?: string;
   sealed: boolean;
   discovery_advertising?: boolean;
 }

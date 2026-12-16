@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,8 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.docworkspace.app.BuildConfig
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.Tone
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +54,13 @@ fun SettingsScreen(controller: AppController) {
     var showSecurity by remember { mutableStateOf(false) }
     var showAddress by remember { mutableStateOf(false) }
     var addressDraft by remember { mutableStateOf("") }
+    var showLicenses by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val fontLicense = remember {
+        runCatching {
+            context.assets.open("fonts/OFL.txt").bufferedReader().use { it.readText() }
+        }.getOrNull()
+    }
     val host = controller.host
 
     Column(
@@ -442,7 +452,9 @@ fun SettingsScreen(controller: AppController) {
                     Spacer(Modifier.height(6.dp))
                     KeyValueRow("Model", android.os.Build.MODEL ?: "Android device")
                     KeyValueRow("Android", android.os.Build.VERSION.RELEASE ?: "—")
-                    KeyValueRow("App", "1.0.0")
+                    KeyValueRow("App", "${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE}")
+                    Spacer(Modifier.height(8.dp))
+                    QuietButton("Font license") { showLicenses = true }
                 }
             }
 
@@ -510,6 +522,27 @@ fun SettingsScreen(controller: AppController) {
             )
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showLicenses) {
+        AlertDialog(
+            onDismissRequest = { showLicenses = false },
+            shape = RoundedCornerShape(DocRadii.xl),
+            containerColor = DocColors.Elevated,
+            title = { Text("Font license", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        fontLicense ?: "The license file could not be read on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicenses = false }) { Text("Close") }
+            },
+        )
     }
 
     if (confirmUnpair) {

@@ -4,6 +4,7 @@ import { Badge, Banner, Empty, Icon, SkeletonRows } from '../components';
 import { formatBytes, plural } from '../format';
 import { getAppearance, setAppearance, type Appearance } from '../theme';
 import type { HostInfo, ResourceDevice, Root, WorkspaceStats } from '../types';
+import fontLicense from '../assets/fonts/OFL.txt?raw';
 
 interface Props {
   host: HostInfo | null;
@@ -182,6 +183,7 @@ export function Settings({ host, notify, onChanged }: Props) {
   const [deviceRoot, setDeviceRoot] = useState<Root | null>(null);
   const [devices, setDevices] = useState<ResourceDevice[] | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showLicenses, setShowLicenses] = useState(false);
   const [appearance, setAppearanceState] = useState<Appearance>(() => getAppearance());
 
   const chooseAppearance = (next: Appearance) => {
@@ -809,17 +811,26 @@ export function Settings({ host, notify, onChanged }: Props) {
           <dl className="detail-rows" style={{ marginTop: 8 }}>
             <div className="detail-row">
               <dt>App</dt>
-              <dd>DocWorkspace · Windows host 1.0.0</dd>
+              <dd>DocWorkspace · Windows host {host?.app_version ?? 'development build'}</dd>
             </div>
             <div className="detail-row">
-              <dt>Paired with</dt>
-              <dd>DocWorkspace for Android 1.0.0</dd>
+              <dt>Companion</dt>
+              <dd>DocWorkspace for Android · same pinned-certificate protocol</dd>
             </div>
             <div className="detail-row">
               <dt>Where files live</dt>
               <dd>Only in the resources approved above</dd>
             </div>
           </dl>
+          <button
+            className="btn btn-ghost btn-sm"
+            aria-expanded={showLicenses}
+            style={{ marginTop: 12 }}
+            onClick={() => setShowLicenses((value) => !value)}
+          >
+            {showLicenses ? 'Hide font license' : 'Show font license'}
+          </button>
+          {showLicenses ? <pre className="license-text">{fontLicense}</pre> : null}
         </section>
       </div>
 

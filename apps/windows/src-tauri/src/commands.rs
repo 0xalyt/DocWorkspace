@@ -32,6 +32,7 @@ pub fn host_info() -> serde_json::Value {
         "urls": identity::reachable_urls(port),
         "fingerprint": ident.fingerprint,
         "proto_version": crate::server::PROTO_VERSION,
+        "app_version": env!("CARGO_PKG_VERSION"),
         "sealed": ident.sealed,
         "discovery_advertising": crate::discovery::is_advertising(),
     })
