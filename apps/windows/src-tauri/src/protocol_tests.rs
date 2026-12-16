@@ -1876,6 +1876,34 @@ async fn host_protocol_end_to_end() {
         b"changed after the scan"
     );
 
+    // Recovery is ordered by the moment custody moved, not alphabetically: the
+    // file someone deleted a moment ago is the one they are most likely looking for.
+    std::fs::write(fileops_dir.join("older-delete.txt"), b"older").unwrap();
+    std::fs::write(fileops_dir.join("newer-delete.txt"), b"newer").unwrap();
+    index::scan_roots().unwrap();
+    index::delete_entry(&fileops_root.root_id, "older-delete.txt").unwrap();
+    index::delete_entry(&fileops_root.root_id, "newer-delete.txt").unwrap();
+    db::db().conn().execute(
+        "UPDATE files SET updated_at = 1000 WHERE rel_path = 'older-delete.txt'",
+        [],
+    ).unwrap();
+    db::db().conn().execute(
+        "UPDATE files SET updated_at = 2000 WHERE rel_path = 'newer-delete.txt'",
+        [],
+    ).unwrap();
+    let recovery_rows = versions::deleted_with_snapshots(&fileops_root.root_id);
+    let ordered: Vec<String> = recovery_rows
+        .iter()
+        .filter_map(|row| row["rel_path"].as_str().map(str::to_string))
+        .filter(|rel| rel.ends_with("-delete.txt"))
+        .collect();
+    assert_eq!(ordered, vec!["newer-delete.txt", "older-delete.txt"]);
+    let newest = recovery_rows
+        .iter()
+        .find(|row| row["rel_path"] == "newer-delete.txt")
+        .expect("newest delete row");
+    assert_eq!(newest["deleted_at"], 2000);
+
     // Devices name their identity and the shares they may actually read.
     let devices = crate::commands::list_devices();
     let pixel = devices

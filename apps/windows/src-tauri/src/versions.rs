@@ -67,7 +67,7 @@ pub fn deleted_with_snapshots(root_id: &str) -> Vec<serde_json::Value> {
     let conn = db::db().conn();
     let mut stmt = match conn.prepare(
         "SELECT f.id, f.rel_path, f.name, f.size, f.rev, f.deleted_kind,
-                v.id, v.rev, v.size, v.created_at, v.device, v.path,
+                v.id, v.rev, v.size, v.created_at, v.device, v.path, f.updated_at,
                 COALESCE((SELECT d.name FROM devices d WHERE d.device_id = v.device), '')
            FROM files f
            JOIN versions v ON v.file_id = f.id
@@ -77,14 +77,14 @@ pub fn deleted_with_snapshots(root_id: &str) -> Vec<serde_json::Value> {
                 WHERE newer.file_id = f.id
                 ORDER BY newer.created_at DESC, newer.rowid DESC LIMIT 1
             )
-          ORDER BY f.rel_path COLLATE NOCASE",
+          ORDER BY f.updated_at DESC, f.rel_path COLLATE NOCASE",
     ) {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
     stmt.query_map([root_id], |row| {
         let device: String = row.get(10)?;
-        let paired_name: String = row.get(12)?;
+        let paired_name: String = row.get(13)?;
         let backup_path: String = row.get(11)?;
         Ok(json!({
             "file_id": row.get::<_, String>(0)?,
@@ -99,6 +99,7 @@ pub fn deleted_with_snapshots(root_id: &str) -> Vec<serde_json::Value> {
             "created_at": row.get::<_, i64>(9)?,
             "device_name": device_name(&device, &paired_name),
             "backup_available": std::path::Path::new(&backup_path).is_file(),
+            "deleted_at": row.get::<_, i64>(12)?,
         }))
     })
     .map(|rows| rows.filter_map(|row| row.ok()).collect())

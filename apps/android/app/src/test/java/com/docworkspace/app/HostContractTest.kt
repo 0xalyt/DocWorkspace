@@ -243,7 +243,7 @@ class HostContractTest {
             """{"root_id":"r","deleted":[
               {"file_id":"f","rel_path":"notes/a.md","name":"a.md","size":128,"rev":4,
                "deleted_kind":"api","version_id":"v4","version_rev":4,"version_size":128,
-               "created_at":1760000000000,"device_name":"Pixel","backup_available":true}
+               "created_at":1760000000000,"device_name":"Pixel","backup_available":true,"deleted_at":1760000001000}
             ]}""",
             gson,
             DeletedRecoveryResponse::class.java,
@@ -254,6 +254,7 @@ class HostContractTest {
         assertEquals("v4", row.versionId)
         assertEquals(4L, row.versionRev)
         assertTrue(row.backupAvailable)
+        assertEquals(1760000001000L, row.deletedAt)
     }
 
     @Test

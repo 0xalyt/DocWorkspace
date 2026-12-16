@@ -160,6 +160,7 @@ describe('Files workspace', () => {
         created_at: Date.now() - 60_000,
         device_name: 'This PC',
         backup_available: true,
+        deleted_at: Date.now() - 60_000,
       },
     ]);
     api.readVersion.mockResolvedValue({
@@ -194,6 +195,7 @@ describe('Files workspace', () => {
         created_at: Date.now() - 60_000,
         device_name: 'This PC',
         backup_available: true,
+        deleted_at: Date.now() - 60_000,
       },
     ]);
     api.restoreVersion.mockResolvedValue({
