@@ -30,6 +30,11 @@ enum class Tab(val label: String, val icon: DocIconKind, val visible: Boolean = 
     SETTINGS("Settings", DocIconKind.Settings),
     /** Reached from Settings, not a peer destination in the bars. */
     STORAGE("Storage", DocIconKind.Storage, visible = false),
+    ;
+
+    /** Navigation should look calm when Review has no attention-bearing work. */
+    fun navigationIcon(badge: Int): DocIconKind =
+        if (this == CONFLICTS && badge <= 0) DocIconKind.Review else icon
 }
 
 /** What the phone currently knows about the PC. */
