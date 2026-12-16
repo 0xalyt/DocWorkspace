@@ -60,6 +60,41 @@ pub struct RootView {
     pub verified_at: Option<i64>,
 }
 
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct IndexState {
+    pub root_id: String,
+    pub files: i64,
+    pub updated_at: i64,
+    pub bytes: i64,
+    pub revision_sum: i64,
+    pub mtime_sum: i64,
+}
+
+/// A cheap fingerprint of the indexed state of one share. It lets clients
+/// notice external filesystem changes without downloading a whole folder every
+/// few seconds. This is a freshness hint, not an integrity proof: content is
+/// still verified by hash wherever bytes are read or written.
+pub fn root_index_state(root_id: &str) -> Result<IndexState> {
+    let conn = db::db().read()?;
+    let (files, updated_at, bytes, revision_sum, mtime_sum): (i64, i64, i64, i64, i64) = conn
+        .query_row(
+            "SELECT COALESCE(SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END), 0), COALESCE(MAX(updated_at), 0), COALESCE(SUM(size), 0), COALESCE(SUM(rev), 0), COALESCE(SUM(mtime), 0)
+             FROM files WHERE root_id = ?1",
+            params![root_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )
+        .context("reading workspace index freshness")?;
+    Ok(IndexState {
+        root_id: root_id.to_string(),
+        files,
+        updated_at,
+        bytes,
+        revision_sum,
+        mtime_sum,
+    })
+}
+
 #[derive(Serialize, Clone)]
 pub struct Entry {
     pub kind: String,

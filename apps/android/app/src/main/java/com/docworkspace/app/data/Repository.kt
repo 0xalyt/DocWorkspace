@@ -18,6 +18,7 @@ import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.HealthDto
 import com.docworkspace.app.net.HostDiscovery
 import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.IndexStateDto
 import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.OpResult
 import com.docworkspace.app.net.RecoverableDeleteDto
@@ -493,6 +494,13 @@ class Repository(
                 canRetry = true,
             )
             response.entries.sortedWith(compareByDescending<EntryDto> { it.isDir }.thenBy { it.name.lowercase() })
+        }
+    }
+
+    /** Small host-confirmed freshness fingerprint for one share. */
+    suspend fun indexState(rootId: String): Result<IndexStateDto> = withContext(Dispatchers.IO) {
+        guarded("GET /v1/index-state") {
+            withRoute { client -> client.indexState(rootId) }
         }
     }
 

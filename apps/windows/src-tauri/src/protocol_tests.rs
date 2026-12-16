@@ -207,6 +207,28 @@ async fn host_protocol_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["entries"][0]["file_id"], file_id);
 
+    // Index state is a small authenticated freshness hint for the same share.
+    let state_uri = format!("/v1/index-state?root_id={}", root.root_id);
+    let (status, _) = send(&router, request("GET", &state_uri, None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["root_id"], root.root_id);
+    assert_eq!(body["files"], 1);
+    assert_eq!(body["revision_sum"], 1);
+    assert!(body["mtime_sum"].as_i64().unwrap() > 0);
+    assert!(body.get("entries").is_none());
+    let first_updated = body["updated_at"].as_i64().unwrap();
+    assert!(first_updated > 0);
+
+    std::fs::write(root_dir.join("notes/external.md"), b"changed outside the app\n").unwrap();
+    index::scan_roots().unwrap();
+    let (status, body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["files"], 2);
+    assert_eq!(body["revision_sum"], 2);
+    assert!(body["updated_at"].as_i64().unwrap() >= first_updated);
+
     // Traversal is rejected.
     let (status, _) = send(
         &router,

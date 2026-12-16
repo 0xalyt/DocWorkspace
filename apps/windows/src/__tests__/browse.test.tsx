@@ -5,6 +5,7 @@ import type { Entry, Root } from '../types';
 const api = vi.hoisted(() => ({
   listRoots: vi.fn(),
   listDir: vi.fn(),
+  indexState: vi.fn(),
   shareFiles: vi.fn(),
   indexRoots: vi.fn(),
   pickFiles: vi.fn(),
@@ -106,6 +107,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.listRoots.mockResolvedValue([root]);
   api.listDir.mockResolvedValue([folder, report]);
+  api.indexState.mockResolvedValue({ root_id: 'root-1', files: 2, updated_at: 1, bytes: 24, revision_sum: 4, mtime_sum: 8 });
   api.shareFiles.mockResolvedValue({ root_id: 'root-1', total: 1, total_bytes: 12, truncated: false, files: [] });
   api.indexRoots.mockResolvedValue({ roots: 1, files: 2, changed: 0, removed: 0, errors: [] });
   api.listDeletedRecovery.mockResolvedValue([]);
@@ -116,6 +118,13 @@ beforeEach(() => {
 const FIND = { timeout: 4000 };
 
 describe('Files workspace', () => {
+
+  it('polls the small host index fingerprint for the open share', async () => {
+    renderBrowse();
+    await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+    await waitFor(() => expect(api.indexState).toHaveBeenCalledWith('root-1'));
+  });
+
   it('selects with Ctrl-click and opens the rename dialog from the context menu', async () => {
     api.renameEntry.mockResolvedValue({ rel_path: 'summary.txt', name: 'summary.txt' });
     const { notify } = renderBrowse();

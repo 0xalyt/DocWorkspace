@@ -542,7 +542,7 @@ Delete needs to feel decisive without becoming unrecoverable. Mixing deliberatel
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule. A-24 records the implemented filesystem-freshness rule.
 
 
 ---
@@ -633,3 +633,25 @@ An index-only backup cannot restore history because version bytes live outside S
 ### Trade-offs
 - A complete backup can be large because it intentionally contains current document copies as well as revision payloads.
 - Restoring metadata requires an application restart, and extracted documents need a deliberate re-approval step on a replacement PC.
+
+
+---
+
+## A-24 — Filesystem Watching Is A Freshness Cue, Never The Correctness Boundary
+
+**Status:** IMPLEMENTED IN LIVE-WORKSPACE-FRESHNESS WORK
+
+**Category:** Synchronization freshness/Performance
+
+### Decision
+- Approved roots are watched by the host operating system where possible. File, folder, rename, delete and end-of-write notifications are coalesced briefly and trigger reconciliation without stacking scans or growing an unbounded event queue.
+- Watching is only a cue to scan. It does not authorize access, prove content, replace crash recovery, or guarantee delivery; the periodic full reconciliation remains the correctness fallback for missed events, watch-limit failures and unavailable roots.
+- Clients must not download a whole folder blindly to appear live. An open Windows or Android file screen may poll the small authenticated indexed-state aggregate and reload the visible listing only when that host-confirmed fingerprint changes.
+- User-facing copy may say files are indexed automatically, but must not claim realtime push or instant synchronization: the implemented behavior is near-live indexing plus lightweight refresh while a file screen is open.
+
+### Rationale
+A minute-scale scan makes ordinary PC-side work feel invisible to the phone, while continuous full-folder polling would waste network, battery and disk. Event-triggered reconciliation plus a tiny state fingerprint gives the workspace the responsiveness people expect without weakening the rule that content hashes and scans decide truth.
+
+### Trade-offs
+- Filesystem watchers can be unavailable, hit OS watch limits, or miss events around unmounts; in those cases freshness falls back to the periodic scan.
+- Lightweight polling still costs a small foreground network/request budget, so it is scoped to open file screens rather than run as a global realtime channel.

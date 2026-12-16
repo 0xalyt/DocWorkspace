@@ -99,6 +99,15 @@ export type SaveResult =
   | { status: 'UNKNOWN'; op_id: string; detail?: string }
   | { status: 'IN_PROGRESS'; op_id: string };
 
+export interface IndexState {
+  root_id: string;
+  files: number;
+  updated_at: number;
+  bytes: number;
+  revision_sum: number;
+  mtime_sum: number;
+}
+
 export interface ScanSummary {
   roots: number;
   files: number;

@@ -339,6 +339,11 @@ pub fn list_dir(root_id: String, dir: String) -> Result<Vec<index::Entry>, Strin
     index::list_dir(&root_id, &dir).map_err(|e| format!("{e:#}"))
 }
 
+#[tauri::command]
+pub fn index_state(root_id: String) -> Result<index::IndexState, String> {
+    index::root_index_state(&root_id).map_err(|e| format!("{e:#}"))
+}
+
 /// Flat recursive inventory for searching one approved share inside the PC
 /// interface. The result is capped and carries `truncated`; a partial index is
 /// never presented as if it were the whole share.
