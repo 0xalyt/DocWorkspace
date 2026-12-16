@@ -812,3 +812,25 @@ Sync used to spend one network round trip per cached document before it could de
 ### Trade-offs
 - A batch failure can leave some files unchecked even after earlier chunks succeeded. Those files are retried on a later sync rather than guessed at.
 - The host still reads metadata for each id inside one request. The saving is network round trips and TLS/HTTP overhead, not database work.
+
+---
+
+## A-32 — Editor Transformations Must Preserve Meaning And User-Controlled Bytes
+
+**Status:** IMPLEMENTED IN WINDOWS-EDITOR-POWER-TOOLS WORK
+
+**Category:** Text editing/Data fidelity
+
+### Decision
+- JSON validation is strict. Formatting is offered only as an explicit user action; invalid JSON is never rewritten or "repaired" silently.
+- JSON formatting preserves object member order and the raw spelling of strings and numbers rather than round-tripping through host-language object ordering or numeric coercion.
+- Formatting preserves whether the document ended in a newline. Newline bytes inside the formatted document use the document's dominant newline style under A-29.
+- Find/replace uses non-overlapping plain-text matches. Replacement text is never rescanned as part of the same Replace all operation, and the caret lands after the final replacement rather than at a pre-shift offset.
+- Search highlighting is presentation only. The textarea/document model remains the source of truth; a highlight mirror must never change bytes, selection semantics or editing focus.
+
+### Rationale
+A document editor is trusted with user data. Convenience transformations are not permission to reorder authorship, normalize numeric spellings, drop final newlines or hide the exact reason invalid input cannot be formatted. Search must help a person see and move through the real document without becoming a second editing surface.
+
+### Trade-offs
+- Strict JSON rejects comments and trailing commas even when users may think of the file as "JSON-like"; the editor must say so plainly rather than guessing.
+- Very repetitive documents do not paint every inactive match beyond a bounded number; the active match and total count remain truthful while the DOM stays responsive.

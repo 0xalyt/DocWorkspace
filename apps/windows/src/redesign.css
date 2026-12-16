@@ -850,3 +850,130 @@ h1 {
     margin-left: 0;
   }
 }
+
+/* Editor find and JSON state: compact chrome beneath the document header,
+   never a floating panel over the text. */
+.editor-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.editor-find-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 170px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+.editor-find-field input {
+  width: 150px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--text);
+  font: 400 13px/1.35 var(--font-ui);
+}
+
+.editor-find-field input:focus {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  outline-offset: 0;
+}
+
+.editor-find-count {
+  min-width: 68px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-find-close {
+  margin-left: auto;
+  min-width: 30px;
+}
+
+.json-state.is-valid {
+  color: var(--success);
+}
+
+.json-state.is-invalid {
+  color: var(--danger);
+}
+
+@media (max-width: 720px) {
+  .editor-find {
+    align-items: stretch;
+  }
+
+  .editor-find-field {
+    flex: 1 1 100%;
+  }
+
+  .editor-find-field input {
+    flex: 1;
+    width: auto;
+  }
+
+  .editor-find-close {
+    margin-left: 0;
+  }
+}
+
+/* Textareas cannot paint a selection while focus is in the find field. The
+   mirror is transparent text over the same grid; only its <mark> backgrounds
+   are visible, so the real textarea remains the editing surface. */
+.editor-shell {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.editor-shell .editor {
+  position: relative;
+  z-index: 1;
+}
+
+.editor-shell .editor-highlight.editor {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 0;
+  margin: 0;
+  border: 0;
+  width: auto;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: transparent;
+  color: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.editor-highlight span,
+.editor-highlight mark {
+  color: transparent;
+}
+
+.editor-highlight mark {
+  padding: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.editor-highlight mark.is-active {
+  background: color-mix(in srgb, var(--accent) 42%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 54%, transparent);
+}
