@@ -551,7 +551,7 @@ class SyncEngine(
             }
         }
 
-    private suspend fun reconcile(op: OutboxEntity, newRev: Long, hash: String, hostHash: String?) {
+    internal suspend fun reconcile(op: OutboxEntity, newRev: Long, hash: String, hostHash: String?) {
         val entry = db.cacheDao().find(op.fileId)
         val bytes = OutboxPayload.bytesFor(op)
         val target = entry?.let { files.fileFor(it) } ?: files.cacheFile(op.fileId, displayNameFor(op.fileId))
@@ -581,8 +581,15 @@ class SyncEngine(
                 acknowledged = true,
             ),
         )
-        db.outboxDao().delete(op.opId)
         DraftJournalLock.mutex.withLock {
+            // Retiring the operation and rebasing the still-newer draft is one
+            // queueing invariant. If the delete happens before taking this
+            // lock, a manual send can slip into the gap, see no active op and
+            // queue the same newer bytes against the old base revision while
+            // this reconciliation queues them against the new one. The stale
+            // copy then loses to the intermediate commit and becomes a false
+            // conflict. Keep the transition atomic for every journal writer.
+            db.outboxDao().delete(op.opId)
             val draft = db.draftDao().find(op.fileId)
             if (draft != null) {
                 if (draft.content == op.content) {

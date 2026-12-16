@@ -725,3 +725,24 @@ Access away from home often depends on a Tailnet, WireGuard endpoint or user-man
 ### Trade-offs
 - Saving a route that is currently unreachable can add a bounded probe delay before fallback. The user can remove it.
 - Route classification remains evidence-based and cannot prove that a custom public hostname is safe or permanently reachable.
+
+---
+
+## A-28 — Operation Retirement And Draft Rebase Are One Atomic Queueing Transition
+
+**Status:** IMPLEMENTED IN SYNC-RACE WORK
+
+**Category:** Android sync/Conflict correctness
+
+### Decision
+- When the host commits an edit while a newer local draft exists, retiring the committed outbox operation and rebasing/queueing that newer draft must happen under the same draft-journal lock.
+- No writer may observe the intermediate state where the committed operation is already gone but the newer draft has not yet been rebased or queued.
+- A newer draft created while its predecessor was in flight must be sent against the revision the PC just confirmed, not against the predecessor's stale base revision.
+- This rule prevents duplicate same-device sends from becoming conflicts; it does not weaken real conflict detection when the PC bytes actually diverge.
+
+### Rationale
+The outbox operation and draft journal are two representations of the same user work. If a manual send can enter the gap between them, it can queue the same bytes with an old base revision while reconciliation queues them with the new one. One send then loses to the other and the product reports a conflict although the person never created divergent versions.
+
+### Trade-offs
+- Reconciliation holds the journal lock slightly longer. That is necessary because correctness depends on the transition being indivisible to every journal writer.
+- The rule orders local queue state; it cannot remove the need for host-side idempotency or conflict copies when genuinely different bytes race.
