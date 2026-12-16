@@ -2374,6 +2374,124 @@ button.status-pill {
   background: var(--surface);
 }
 
+
+/* Markdown preview is a rendered page, not a second editor. It uses the same
+   measure and paper surface while keeping the source untouched. */
+.markdown-preview {
+  overflow-y: auto;
+  font-family: 'Newsreader', Georgia, 'Times New Roman', serif;
+  font-size: 16.5px;
+  line-height: 1.78;
+  letter-spacing: -0.003em;
+  padding: 30px max(34px, calc((100% - 74ch) / 2)) 48px;
+}
+
+.markdown-preview > :first-child {
+  margin-top: 0;
+}
+
+.markdown-preview > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-preview h1,
+.markdown-preview h2,
+.markdown-preview h3,
+.markdown-preview h4 {
+  margin: 1.15em 0 0.34em;
+  color: var(--text);
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+}
+
+.markdown-preview h1 {
+  font-size: 31px;
+}
+
+.markdown-preview h2 {
+  font-size: 25px;
+}
+
+.markdown-preview h3 {
+  font-size: 20px;
+}
+
+.markdown-preview h4 {
+  font-size: 17px;
+}
+
+.markdown-preview p {
+  margin: 0.72em 0;
+}
+
+.markdown-preview ul,
+.markdown-preview ol {
+  margin: 0.72em 0;
+  padding-left: 1.45em;
+}
+
+.markdown-preview li {
+  margin: 0.24em 0;
+  padding-left: 0.15em;
+}
+
+.markdown-preview li::marker {
+  color: var(--text-3);
+}
+
+.markdown-preview blockquote {
+  margin: 0.9em 0;
+  padding: 0.55em 0 0.55em 1em;
+  border-left: 2px solid var(--line-2);
+  color: var(--text-2);
+  font-style: italic;
+}
+
+.markdown-preview pre {
+  margin: 0.9em 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.markdown-preview pre code,
+.markdown-preview code {
+  font-family: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.78em;
+}
+
+.markdown-preview :not(pre) > code {
+  padding: 0.1em 0.28em;
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+
+.markdown-preview a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+}
+
+.markdown-preview hr {
+  height: 1px;
+  margin: 1.15em 0;
+  border: 0;
+  background: var(--line);
+}
+
+.markdown-empty {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.editor-mode {
+  flex: none;
+}
+
 .editor-note {
   margin-right: 4px;
 }
@@ -2714,7 +2832,8 @@ h1 {
     overflow-wrap: anywhere;
   }
 
-  .editor-prose {
+  .editor-prose,
+  .markdown-preview {
     padding: 22px 18px 40px;
     font-size: 15px;
   }
