@@ -34,6 +34,7 @@ const host: HostInfo = {
   url: 'https://192.168.1.24:53317',
   fingerprint: 'A4:9F:2C:71:8E:5B:36:D0:12:9C:7A:4E:B8:65:10:F3',
   proto_version: '1',
+  app_version: '1.1.0',
   sealed: false,
 };
 
