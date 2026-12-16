@@ -49,6 +49,20 @@ object HostAddress {
         return RouteKind.CUSTOM_ROUTE
     }
 
+    /**
+     * Interface evidence reported by the PC. WireGuard commonly uses ordinary
+     * RFC-1918 addresses, so the address alone would wrongly call it local.
+     * Interface names are hints about transport only; the certificate remains
+     * the identity proof.
+     */
+    fun routeKind(url: String, interfaceName: String?): RouteKind {
+        val name = interfaceName.orEmpty().lowercase()
+        if ("tailscale" in name || name.startsWith("ts") || "wireguard" in name || name.startsWith("wg")) {
+            return RouteKind.PRIVATE_OVERLAY
+        }
+        return routeKind(url)
+    }
+
     fun routeKindLabel(kind: RouteKind): String = when (kind) {
         RouteKind.LOCAL_NETWORK -> "local network"
         RouteKind.PRIVATE_OVERLAY -> "private network"
@@ -98,6 +112,20 @@ object HostAddress {
         val ordered = routes(primary, urls.joinToString("|"))
         return ordered.joinToString("|")
     }
+
+    /** Encodes optional interface evidence as stable newline-separated rows. */
+    fun encodeRouteMeta(entries: Map<String, String>): String =
+        entries.entries
+            .filter { HostAddress.parse(it.key) != null }
+            .sortedBy { it.key }
+            .joinToString("\n") { (url, interfaceName) -> "$url\t${interfaceName.trim()}" }
+
+    fun decodeRouteMeta(encoded: String?): Map<String, String> =
+        encoded.orEmpty().lines().mapNotNull { line ->
+            val url = line.substringBefore('\t')
+            val parsed = parse(url) ?: return@mapNotNull null
+            parsed to line.substringAfter('\t', "")
+        }.toMap()
 
     /**
      * True when a failure means "this route did not answer", so the next route

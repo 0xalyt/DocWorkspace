@@ -44,6 +44,24 @@ describe('Devices remote access truth', () => {
     expect(screen.getByText(/does not claim outside connectivity/)).toBeTruthy();
   });
 
+  it('uses PC interface evidence to recognise a WireGuard route', async () => {
+    render(
+      <Devices
+        host={{
+          ...host,
+          urls: ['https://192.168.1.20:47821', 'https://10.8.0.2:47821'],
+          route_info: [
+            { url: 'https://192.168.1.20:47821', interface: 'Ethernet' },
+            { url: 'https://10.8.0.2:47821', interface: 'wg0' },
+          ],
+        }}
+      />,
+    );
+
+    expect(await screen.findByText('Private route available')).toBeTruthy();
+    expect(screen.getByText(/10\.8\.0\.2:47821/)).toBeTruthy();
+  });
+
   it('says remote access is not set up when only local routes exist', async () => {
     render(
       <Devices

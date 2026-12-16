@@ -149,6 +149,16 @@ class Repository(
     private suspend fun <T> routed(label: String, block: (HostApi) -> T): Result<T> =
         withContext(Dispatchers.IO) { guarded(label) { withRoute(block) } }
 
+    private fun healthRouteMeta(health: HealthDto): Map<String, String> =
+        health.routeInfo.mapNotNull { info ->
+            HostAddress.parse(info.url)?.let { it to info.interfaceName }
+        }.filter { it.second.isNotBlank() }.toMap()
+
+    private fun mergedRouteMeta(host: HostEntity, health: HealthDto): String {
+        val merged = HostAddress.decodeRouteMeta(host.routeMeta) + healthRouteMeta(health)
+        return HostAddress.encodeRouteMeta(merged)
+    }
+
     /**
      * Merges a fresh address list from the PC into the saved routes. The
      * answering route leads; hosts that report no list change nothing.
@@ -185,8 +195,9 @@ class Repository(
         workingRoute = route
         if (route != host.baseUrl || health.urls.isNotEmpty()) {
             val merged = HostAddress.encodeRoutes(route, health.urls)
-            if (merged.isNotBlank() && merged != host.routes) {
-                db.hostDao().insert(host.copy(baseUrl = route, routes = merged))
+            val routeMeta = mergedRouteMeta(host, health)
+            if ((merged.isNotBlank() && merged != host.routes) || routeMeta != host.routeMeta) {
+                db.hostDao().insert(host.copy(baseUrl = route, routes = merged.ifBlank { host.routes }, routeMeta = routeMeta))
             }
         }
         health
@@ -223,8 +234,9 @@ class Repository(
                 workingRoute = route
                 if (route != host.baseUrl || health.urls.isNotEmpty()) {
                     val merged = HostAddress.encodeRoutes(route, health.urls)
-                    if (merged.isNotBlank() && merged != host.routes) {
-                        db.hostDao().insert(host.copy(baseUrl = route, routes = merged))
+                    val routeMeta = mergedRouteMeta(host, health)
+                    if ((merged.isNotBlank() && merged != host.routes) || routeMeta != host.routeMeta) {
+                        db.hostDao().insert(host.copy(baseUrl = route, routes = merged.ifBlank { host.routes }, routeMeta = routeMeta))
                     } else if (route != host.baseUrl) {
                         db.hostDao().insert(host.copy(baseUrl = route))
                     }
@@ -318,6 +330,7 @@ class Repository(
         code: String,
         fingerprint: String,
         candidateRoutes: List<String> = emptyList(),
+        routeInterfaces: Map<String, String> = emptyMap(),
     ): Result<HostEntity> =
         withContext(Dispatchers.IO) {
             var routeCount = 0
@@ -373,6 +386,7 @@ class Repository(
                     // QR candidates too: an interface can disappear from the
                     // host list without making the pinned route foreign.
                     routes = HostAddress.encodeRoutes(url, health.urls + routes),
+                    routeMeta = HostAddress.encodeRouteMeta(routeInterfaces + healthRouteMeta(health)),
                     fingerprint = normalizedFingerprint,
                     pairedAt = System.currentTimeMillis(),
                 )

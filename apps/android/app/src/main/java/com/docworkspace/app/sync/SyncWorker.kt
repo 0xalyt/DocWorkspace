@@ -48,8 +48,18 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
         val (route, health) = selected
         val merged = HostAddress.encodeRoutes(route, health.urls)
-        if (route != host.baseUrl || merged != host.routes) {
-            db.hostDao().insert(host.copy(baseUrl = route, routes = merged.ifBlank { host.routes }))
+        val freshMeta = health.routeInfo.mapNotNull { info ->
+            HostAddress.parse(info.url)?.let { it to info.interfaceName }
+        }.filter { it.second.isNotBlank() }.toMap()
+        val routeMeta = HostAddress.encodeRouteMeta(HostAddress.decodeRouteMeta(host.routeMeta) + freshMeta)
+        if (route != host.baseUrl || merged != host.routes || routeMeta != host.routeMeta) {
+            db.hostDao().insert(
+                host.copy(
+                    baseUrl = route,
+                    routes = merged.ifBlank { host.routes },
+                    routeMeta = routeMeta,
+                ),
+            )
         }
         val engine = SyncEngine(db, files) { HostApi(route, host.fingerprint, token) }
         // Push local edits first, then pull PC-side changes into every cached copy.

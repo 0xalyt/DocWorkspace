@@ -338,7 +338,7 @@ private fun PairPage(
         if (text.isNotBlank()) fingerprint = normalizeFingerprint(text)
     }
 
-    fun submit(routes: List<String>? = null) {
+    fun submit(routes: List<String>? = null, routeInterfaces: Map<String, String> = emptyMap()) {
         if (busy) return
         failure = null
         val candidates = routes ?: listOf(url)
@@ -350,7 +350,7 @@ private fun PairPage(
         }
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                controller.repo.pair(url, code, fingerprint, candidates)
+                controller.repo.pair(url, code, fingerprint, candidates, routeInterfaces)
             }
             busy = false
             result.onSuccess { host ->
@@ -377,7 +377,7 @@ private fun PairPage(
             url = payload.url
             code = payload.code
             fingerprint = payload.fingerprint
-            submit(payload.routes)
+            submit(payload.routes, payload.routeInterfaces)
         }
     }
 

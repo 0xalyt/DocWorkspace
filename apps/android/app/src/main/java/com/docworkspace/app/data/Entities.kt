@@ -15,6 +15,8 @@ data class HostEntity(
      * report none, in which case this holds just [baseUrl].
      */
     val routes: String = "",
+    /** Optional PC-reported interface evidence for routes, newline rows of url<TAB>interface. */
+    val routeMeta: String = "",
     /** Lowercase hex SHA-256 of the host certificate, pinned at pairing time. */
     val fingerprint: String,
     val pairedAt: Long,

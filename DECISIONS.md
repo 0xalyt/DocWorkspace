@@ -542,7 +542,7 @@ Delete needs to feel decisive without becoming unrecoverable. Mixing deliberatel
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule.
 
 
 ---
@@ -565,3 +565,25 @@ Losing the SQLite index used to mean losing approved shares, version metadata an
 ### Trade-offs
 - Metadata changes made after the latest refresh can still be absent after corruption recovery.
 - A true disaster-recovery backup requires an explicit off-device/export design and is not claimed here.
+
+
+---
+
+## A-21 — Interface Names May Classify Routes, But Never Identify The PC
+
+**Status:** IMPLEMENTED IN PRIVATE-ROUTE METADATA WORK
+
+**Category:** Connectivity truth/Protocol
+
+### Decision
+- The PC may advertise the OS interface name beside each candidate route in health responses and pairing payloads.
+- Android may store that metadata and use it to distinguish a private overlay such as WireGuard or Tailscale from an ordinary local RFC-1918 address.
+- Interface names are evidence for transport labels and route ordering only. They never establish trust, replace certificate pinning, or make an unauthenticated route safe.
+- The field is additive and optional: older PCs and older phones continue using address-only route classification.
+
+### Rationale
+WireGuard commonly uses ordinary private IP ranges, so address-only classification cannot honestly tell a LAN route from a private-overlay route. The operating system already knows which interface owns the address; propagating that fact is smaller and safer than guessing.
+
+### Trade-offs
+- Interface naming is not perfectly uniform across operating systems, so unknown names still fall back to conservative address classification.
+- Route metadata must be migrated and kept fresh on Android, adding a small amount of protocol and storage complexity.

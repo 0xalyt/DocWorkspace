@@ -4,6 +4,11 @@ import com.google.gson.annotations.SerializedName
 
 const val PROTO_VERSION = "1.0.0"
 
+data class RouteInfoDto(
+    @SerializedName("url") val url: String = "",
+    @SerializedName("interface") val interfaceName: String = "",
+)
+
 data class HealthDto(
     @SerializedName("ok") val ok: Boolean = false,
     @SerializedName("app") val app: String = "",
@@ -13,9 +18,11 @@ data class HealthDto(
     @SerializedName("port") val port: Int = 0,
     /** Every address the PC answers on, LAN first. Stored as routes on the phone. */
     @SerializedName("urls") private val urlsRaw: List<String>? = null,
+    @SerializedName("route_info") private val routeInfoRaw: List<RouteInfoDto>? = null,
     @SerializedName("proto_version") val protoVersion: String = "",
 ) {
     val urls: List<String> get() = urlsRaw ?: emptyList()
+    val routeInfo: List<RouteInfoDto> get() = routeInfoRaw ?: emptyList()
 }
 
 data class PairRequest(

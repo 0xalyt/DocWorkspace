@@ -67,12 +67,16 @@ export function timeAgo(ms: number | null | undefined): string {
 /** How one address reaches the same pinned PC; the address itself is never identity. */
 export type RouteKind = 'local' | 'private' | 'custom';
 
-export function routeKind(url: string): RouteKind {
+export function routeKind(url: string, interfaceName = ''): RouteKind {
   let host = '';
   try {
     host = new URL(url).hostname.toLowerCase();
   } catch {
     return 'custom';
+  }
+  const iface = interfaceName.toLowerCase();
+  if (iface.includes('tailscale') || iface.startsWith('ts') || iface.includes('wireguard') || iface.startsWith('wg')) {
+    return 'private';
   }
   if (host.endsWith('.ts.net')) return 'private';
   if (host.endsWith('.local')) return 'local';

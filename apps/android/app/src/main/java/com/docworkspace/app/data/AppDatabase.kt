@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConflictEntity::class,
         MirrorEntity::class,
     ],
-    version = 9,
+    version = 10,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -140,6 +140,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Interface evidence is metadata about transport, never trust:
+                // the pinned certificate remains the host identity.
+                db.execSQL("ALTER TABLE hosts ADD COLUMN routeMeta TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         internal val MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -149,6 +157,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
+            MIGRATION_9_10,
         )
 
         @Volatile

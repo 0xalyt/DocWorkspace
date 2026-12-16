@@ -39,6 +39,8 @@ describe('format helpers', () => {
     expect(routeKind('https://100.64.1.2:47821')).toBe('private');
     expect(routeKind('https://garv-pc.tailnet.ts.net:47821')).toBe('private');
     expect(routeKind('https://pc.example.com:47821')).toBe('custom');
+    expect(routeKind('https://10.8.0.2:47821')).toBe('local');
+    expect(routeKind('https://10.8.0.2:47821', 'wg0')).toBe('private');
   });
 
   it('counts words and lines without splitting the document', () => {

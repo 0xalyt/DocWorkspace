@@ -240,11 +240,12 @@ fun SettingsScreen(controller: AppController) {
                                 color = DocColors.Muted,
                             )
                         }
+                        val routeMeta = HostAddress.decodeRouteMeta(host.routeMeta)
                         val privateRoutes = knownRoutes.filter {
-                            HostAddress.routeKind(it) == HostAddress.RouteKind.PRIVATE_OVERLAY
+                            HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.PRIVATE_OVERLAY
                         }
                         val customRoutes = knownRoutes.filter {
-                            HostAddress.routeKind(it) == HostAddress.RouteKind.CUSTOM_ROUTE
+                            HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.CUSTOM_ROUTE
                         }
                         Spacer(Modifier.height(7.dp))
                         when {

@@ -5,6 +5,7 @@ export interface HostInfo {
   url: string;
   /** Every interface the PC answers on: LAN first, then any private overlay. */
   urls?: string[];
+  route_info?: Array<{ url: string; interface: string }>;
   fingerprint: string;
   proto_version: string;
   app_version?: string;
