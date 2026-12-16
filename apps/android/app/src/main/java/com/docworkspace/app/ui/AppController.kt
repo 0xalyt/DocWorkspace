@@ -11,6 +11,8 @@ import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ProbeSchedule
 import com.docworkspace.app.data.ConnectionProbe
+import com.docworkspace.app.data.RemoteAccessProof
+import com.docworkspace.app.data.HostRouteStore
 import com.docworkspace.app.data.Diagnostics
 import com.docworkspace.app.data.Repository
 import com.docworkspace.app.net.FailureKind
@@ -80,6 +82,11 @@ class AppController(
     var activeRoute by mutableStateOf<String?>(null)
         private set
     var activeRouteKind by mutableStateOf<HostAddress.RouteKind?>(null)
+        private set
+    /** Latest authenticated proof that a private-network route reached this same pinned PC. */
+    var remoteAccessProof by mutableStateOf<RemoteAccessProof?>(null)
+        private set
+    var testingRoute by mutableStateOf<String?>(null)
         private set
     /** The precise reason access is not usable; null while online or still checking. */
     var connectionFailure by mutableStateOf<HostFailure?>(null)
@@ -195,6 +202,7 @@ class AppController(
     fun refreshHost() {
         scope.launch {
             host = repo.host()
+            remoteAccessProof = withContext(Dispatchers.IO) { repo.remoteAccessProof() }
             refreshCounts()
             if (host != null) checkConnection()
         }
@@ -316,12 +324,14 @@ class AppController(
                 }
             }
             if (generation != connectionProbeGeneration) return@launch
+            val routeMeta = HostAddress.decodeRouteMeta(paired.routeMeta) +
+                ((probe as? ConnectionProbe.Online)?.let { HostRouteStore.healthRouteMeta(it.health) } ?: emptyMap())
             when (probe) {
                 is ConnectionProbe.Online -> {
                     val recovered = connection != Connection.ONLINE
                     connection = Connection.ONLINE
                     activeRoute = probe.route
-                    activeRouteKind = HostAddress.routeKind(probe.route)
+                    activeRouteKind = HostAddress.routeKind(probe.route, routeMeta[probe.route])
                     connectionFailure = null
                     logConnectionState(Connection.ONLINE, "PC reachable through ${probe.route}")
                     // Routes can be promoted by the probe; surface the learned
@@ -337,7 +347,7 @@ class AppController(
                 }
                 is ConnectionProbe.Refused -> {
                     activeRoute = probe.route
-                    activeRouteKind = HostAddress.routeKind(probe.route)
+                    activeRouteKind = HostAddress.routeKind(probe.route, routeMeta[probe.route])
                     connectionFailure = probe.failure
                     connection = when (probe.failure.kind) {
                         FailureKind.TLS -> Connection.CERTIFICATE_REFUSED
@@ -357,6 +367,47 @@ class AppController(
                     connectionFailure = probe.failure
                     logConnectionState(Connection.OFFLINE, "PC became unreachable", level = "error")
                 }
+            }
+            remoteAccessProof = withContext(Dispatchers.IO) { repo.remoteAccessProof() }
+        }
+    }
+
+    /** Checks one route without changing its order or hiding a negative result. */
+    fun testHostRoute(raw: String) {
+        if (testingRoute != null) return
+        testingRoute = raw
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.testHostRoute(raw) }
+            testingRoute = null
+            result.onSuccess { test ->
+                remoteAccessProof = withContext(Dispatchers.IO) { repo.remoteAccessProof() }
+                notice = when {
+                    test.verified && test.privateNetwork -> Notice(
+                        "Private network verified",
+                        "${test.url} answered with the pinned certificate and accepted this phone. This is evidence remote access can work; it is not a guarantee forever.",
+                        Tone.SUCCESS,
+                    )
+                    test.verified -> Notice(
+                        "Route verified",
+                        "${test.url} answered with the pinned certificate and accepted this phone. It is not classified as a private-network route.",
+                        Tone.SUCCESS,
+                    )
+                    else -> Notice(
+                        "Route did not answer",
+                        test.detail ?: "No answer arrived from that route.",
+                        Tone.WARNING,
+                    )
+                }
+                Diagnostics.get(context).record(
+                    "routes",
+                    "route ${test.url} checked; verified=${test.verified}; privateNetwork=${test.privateNetwork}",
+                    level = if (test.verified) "info" else "error",
+                )
+            }.onFailure { error ->
+                val detail = (error as? HostFailure)
+                    ?.let { "${it.detail} ${it.action}" }
+                    ?: error.message ?: "The route could not be checked."
+                notice = Notice("Route check failed", detail, Tone.WARNING)
             }
         }
     }
@@ -503,7 +554,9 @@ class AppController(
                 else -> {
                     connection = Connection.ONLINE
                     activeRoute = repo.currentRoute()
-                    activeRouteKind = repo.currentRoute()?.let { HostAddress.routeKind(it) }
+                    activeRouteKind = repo.currentRoute()?.let { route ->
+                        HostAddress.routeKind(route, host?.let { HostAddress.decodeRouteMeta(it.routeMeta)[route] })
+                    }
                     connectionFailure = null
                 }
             }

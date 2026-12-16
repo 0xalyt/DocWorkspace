@@ -90,6 +90,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
   by a test that inspects the *negotiated* group.
 - Paths: `paths::validate_rel` + canonicalisation; symlink escapes rejected in `protocol_tests`.
 - Diagnostics: both apps keep bounded local diagnostic events and export only user-reviewed redacted reports; nothing is telemetry or automatic upload.
+- Remote-access truth: Android treats routes as fallbacks, checks them on demand, and calls private-network reachability proven only after an authenticated pinned-certificate probe; saved routes alone are not proof.
 - Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
 
 ## 6. What has been measured (this machine)
