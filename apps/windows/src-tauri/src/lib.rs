@@ -175,6 +175,7 @@ pub fn run() {
             commands::move_entry,
             commands::delete_entry,
             commands::list_dir,
+            commands::share_files,
             commands::read_document,
             commands::save_document,
             commands::list_versions,

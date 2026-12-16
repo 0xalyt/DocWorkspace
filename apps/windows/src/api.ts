@@ -71,6 +71,11 @@ export const setResourceDevice = (rootId: string, deviceId: string, allowed: boo
 export const indexRoots = () => invoke<ScanSummary>('index_roots');
 export const listDir = (rootId: string, dir: string) =>
   invoke<Entry[]>('list_dir', { rootId, dir });
+export const shareFiles = (rootId: string) =>
+  invoke<{ root_id: string; total: number; total_bytes: number; truncated: boolean; files: Entry[] }>(
+    'share_files',
+    { rootId },
+  );
 
 /** File management on the PC. Each call is checked for share containment. */
 export const renameEntry = (rootId: string, relPath: string, newName: string) =>

@@ -438,7 +438,7 @@ export function SearchField({
         aria-label={label}
         aria-keyshortcuts={hotkey === 'Ctrl F' ? 'Control+F' : undefined}
       />
-      {hotkey ? (
+      {hotkey && !value ? (
         <kbd className="kbd" aria-hidden>
           {hotkey}
         </kbd>

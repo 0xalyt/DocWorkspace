@@ -5,6 +5,7 @@ import type { Entry, Root } from '../types';
 const api = vi.hoisted(() => ({
   listRoots: vi.fn(),
   listDir: vi.fn(),
+  shareFiles: vi.fn(),
   indexRoots: vi.fn(),
   pickFiles: vi.fn(),
   pickFolder: vi.fn(),
@@ -103,6 +104,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.listRoots.mockResolvedValue([root]);
   api.listDir.mockResolvedValue([folder, report]);
+  api.shareFiles.mockResolvedValue({ root_id: 'root-1', total: 1, total_bytes: 12, truncated: false, files: [] });
   api.indexRoots.mockResolvedValue({ roots: 1, files: 2, changed: 0, removed: 0, errors: [] });
   api.listDeletedRecovery.mockResolvedValue([]);
 });
@@ -147,6 +149,33 @@ describe('Files workspace', () => {
     expect(screen.queryByRole('row', { name: /report\.txt/ })).toBeNull();
     // The file is hidden; the folder stays visible so navigation survives.
     expect(document.querySelector('.filter-count')?.textContent).toBe('1 of 2');
+  });
+
+  it('searches the whole share and shows the containing folder in results', async () => {
+    const deep: Entry = {
+      ...report,
+      name: 'Decisions.md',
+      rel_path: 'Projects/Atlas/Decisions.md',
+      file_id: 'file-deep',
+      capability: 'markdown',
+      mime: 'text/markdown',
+    };
+    api.shareFiles.mockResolvedValue({
+      root_id: 'root-1',
+      total: 1,
+      total_bytes: 24,
+      truncated: false,
+      files: [deep],
+    });
+    renderBrowse();
+    await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Entire share' }));
+    fireEvent.change(screen.getByLabelText('Search this share'), { target: { value: 'atlas' } });
+
+    const row = await screen.findByRole('row', { name: /Decisions\.md/ }, FIND);
+    expect(row.textContent).toContain('Projects/Atlas');
+    expect(api.shareFiles).toHaveBeenCalledWith('root-1');
   });
 
   it('shows a recoverable deleted file and previews its saved copy before restore', async () => {

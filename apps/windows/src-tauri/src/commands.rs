@@ -323,6 +323,39 @@ pub fn list_dir(root_id: String, dir: String) -> Result<Vec<index::Entry>, Strin
     index::list_dir(&root_id, &dir).map_err(|e| format!("{e:#}"))
 }
 
+/// Flat recursive inventory for searching one approved share inside the PC
+/// interface. The result is capped and carries `truncated`; a partial index is
+/// never presented as if it were the whole share.
+#[tauri::command]
+pub fn share_files(root_id: String) -> Result<serde_json::Value, String> {
+    const MAX_LISTED_FILES: usize = 5_000;
+    let mut files = index::list_files_flat(&root_id, "", MAX_LISTED_FILES + 1)
+        .map_err(|e| format!("{e:#}"))?;
+    let truncated = files.len() > MAX_LISTED_FILES;
+    files.truncate(MAX_LISTED_FILES);
+    let total_bytes: i64 = files.iter().map(|file| file.size.max(0)).sum();
+    Ok(json!({
+        "root_id": root_id,
+        "total": files.len(),
+        "total_bytes": total_bytes,
+        "truncated": truncated,
+        "files": files.into_iter().map(|file| json!({
+            "kind": "file",
+            "file_id": file.file_id,
+            "rel_path": file.rel_path,
+            "name": file.name,
+            "size": file.size,
+            "rev": file.rev,
+            "content_hash": file.content_hash,
+            "mtime": file.mtime,
+            "editable": file.editable,
+            "capability": file.capability,
+            "mime": index::mime_for(&file.name),
+            "missing": false
+        })).collect::<Vec<_>>()
+    }))
+}
+
 #[tauri::command]
 pub fn read_document(file_id: String) -> Result<DocumentView, String> {
     let file = index::file_row(&file_id).ok_or_else(|| "File not found.".to_string())?;
