@@ -131,7 +131,12 @@ describe('Files workspace', () => {
 
     const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
     fireEvent.click(row, { ctrlKey: true });
-    await waitFor(() => expect(screen.getByText('1 item selected')).toBeTruthy());
+    const details = await screen.findByRole('complementary', { name: 'Selection details' }, FIND);
+    await waitFor(() => expect(within(details).getByText('report.txt')).toBeTruthy());
+    expect(within(details).getByRole('button', { name: 'Move' })).toBeTruthy();
+    // Selection actions live in the stable details pane. A bar inserted above
+    // the rows moved the rows between the first and second click of a double-click.
+    expect(document.querySelector('.selection-bar')).toBeNull();
 
     // The first folder load can be replaced by the scan refresh underneath the
     // test. Re-find the live row before opening the menu instead of sending the
@@ -359,8 +364,8 @@ describe('Files workspace', () => {
 
     const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
     fireEvent.click(row);
-    const bar = screen.getByRole('region', { name: 'Selection actions' });
-    fireEvent.click(within(bar).getByRole('button', { name: 'Delete' }));
+    const details = screen.getByRole('complementary', { name: 'Selection details' });
+    fireEvent.click(within(details).getByRole('button', { name: 'Delete' }));
 
     const dialog = await screen.findByRole('dialog', {}, FIND);
     expect(within(dialog).getByText(/Delete “report\.txt”\?/)).toBeTruthy();

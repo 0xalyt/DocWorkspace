@@ -757,16 +757,25 @@ export function Browse({
       const end = anchorIndex < 0 ? index : Math.max(anchorIndex, index);
       setSelected(visible.slice(start, end + 1).map((item) => item.rel_path));
       setPrimary(entry.rel_path);
+      if (!detailsPinned) setShowDetails(true);
       return;
     }
     if (event.ctrlKey || event.metaKey) {
-      setSelected((current) =>
-        current.includes(entry.rel_path)
-          ? current.filter((path) => path !== entry.rel_path)
-          : [...current, entry.rel_path],
-      );
-      setAnchor(entry.rel_path);
-      setPrimary(entry.rel_path);
+      const removing = selected.includes(entry.rel_path);
+      const next = removing
+        ? selected.filter((path) => path !== entry.rel_path)
+        : [...selected, entry.rel_path];
+      setSelected(next);
+      if (removing) {
+        setAnchor((current) => (current && next.includes(current) ? current : next[0] ?? null));
+        setPrimary((current) =>
+          current && next.includes(current) ? current : next[next.length - 1] ?? null,
+        );
+      } else {
+        setAnchor(entry.rel_path);
+        setPrimary(entry.rel_path);
+      }
+      if (!detailsPinned) setShowDetails(next.length > 0);
       return;
     }
     setSelected([entry.rel_path]);
@@ -1330,52 +1339,6 @@ export function Browse({
             />
           </div>
 
-          {selectedEntries.length > 0 ? (
-            <div className="selection-bar" role="region" aria-label="Selection actions">
-              {/* The count is the announcement; how to extend a selection
-                  belongs in the shortcut sheet, not in body text under a
-                  table. */}
-              <strong role="status" aria-live="polite">
-                {selectedEntries.length} {selectedEntries.length === 1 ? 'item' : 'items'} selected
-              </strong>
-              <div className="spacer" />
-              {selectedEntries.length === 1 ? (
-                <>
-                  <button
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => startRename(selectedEntries[0])}
-                    disabled={!editableRoot}
-                    title={editableRoot ? 'Rename (F2)' : 'This share is View only or paused'}
-                  >
-                    <Icon name="pen" size={14} />
-                    Rename
-                  </button>
-                  <button
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => setMoving(selectedEntries[0])}
-                    disabled={!editableRoot}
-                    title={editableRoot ? 'Move to another folder' : 'This share is View only or paused'}
-                  >
-                    <Icon name="move" size={14} />
-                    Move
-                  </button>
-                </>
-              ) : null}
-              <button
-                className="btn btn-sm btn-ghost btn-danger-text"
-                onClick={() => setDeleting(selectedEntries)}
-                disabled={!editableRoot}
-                title={editableRoot ? 'Delete (Del)' : 'This share is View only or paused'}
-              >
-                <Icon name="trash" size={14} />
-                Delete
-              </button>
-              <button className="btn btn-sm btn-ghost" onClick={clearSelection}>
-                Clear
-              </button>
-            </div>
-          ) : null}
-
           {entries.length > 1 ? (
             <div className="filter-row" role="group" aria-label="Filter by type">
               {FILTERS.map((item) => (
@@ -1884,6 +1847,15 @@ export function Browse({
                   >
                     <Icon name="pen" size={14} />
                     Rename
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => setMoving(primaryEntry)}
+                    disabled={!editableRoot}
+                    title={editableRoot ? 'Move to another folder' : 'This share is View only or paused'}
+                  >
+                    <Icon name="move" size={14} />
+                    Move
                   </button>
                   <button
                     className="btn btn-sm btn-danger-text"
