@@ -197,6 +197,32 @@ export interface WorkspaceStats {
   data_dir: string;
 }
 
+export interface WorkspaceBackupSummary {
+  path: string;
+  created_at: number;
+  host_name: string;
+  app_version: string;
+  documents: number;
+  document_bytes: number;
+  versions: number;
+  version_bytes: number;
+}
+
+export interface WorkspaceBackupExport {
+  path: string;
+  bytes: number;
+  documents: number;
+  document_bytes: number;
+  versions: number;
+  version_bytes: number;
+}
+
+export interface WorkspaceDocumentRecovery {
+  path: string;
+  documents: number;
+  bytes: number;
+}
+
 export interface PendingOp {
   op_id: string;
   file_id: string;

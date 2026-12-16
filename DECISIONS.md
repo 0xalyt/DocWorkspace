@@ -542,7 +542,7 @@ Delete needs to feel decisive without becoming unrecoverable. Mixing deliberatel
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule.
 
 
 ---
@@ -608,4 +608,28 @@ Metadata loss can strand pairing and history even when documents survive. A port
 
 ### Trade-offs
 - Restore requires an application restart, because replacing a live SQLite database in place would risk corruption and inconsistent state.
-- A complete disaster-recovery archive would need a larger explicit format including selected payload data.
+- A complete disaster-recovery archive needed a larger explicit format including selected payload data; A-23 now defines that format.
+
+
+---
+
+## A-23 — A Workspace Backup Is Verified, Portable, And Never Self-Overwriting
+
+**Status:** IMPLEMENTED IN WORKSPACE-BACKUP WORK
+
+**Category:** Data protection/Recovery UX
+
+### Decision
+- A workspace backup is a portable folder containing a point-in-time index snapshot, every referenced version-backup payload, and a verified copy of every current shared document. It is plaintext user data and must be presented as something to keep on a private drive, not as encrypted backup-at-rest protection.
+- Export scans the approved workspace first, then uses the SQLite snapshot as its consistency point. Document and version bytes are copied in streaming passes and accepted only when size and BLAKE3 match the snapshot metadata; a concurrent write fails the export rather than creating an inconsistent backup.
+- Inspection and recovery validate the manifest, index integrity, and payload hashes before use. A damaged backup must say so instead of restoring uncertainty.
+- Restoring workspace metadata and version history is staged for the next application start. The current index and backup payload directory are preserved before replacement, and restored version rows may be relocated to the current PC's backup folder only after their bytes verify.
+- Current document copies are never written back over live paths by metadata restore. They are recovered explicitly into a fresh folder chosen by the user, after which the user may approve that folder as a new share.
+- The private host key is not exported. Device records may be restored as metadata, but a replacement PC has a new certificate identity and devices must pair again; backup recovery must not silently claim otherwise.
+
+### Rationale
+An index-only backup cannot restore history because version bytes live outside SQLite, while copying live files back over a workspace would risk overwriting newer user work. Separating metadata restore from explicit document extraction keeps disaster recovery useful without making recovery itself destructive.
+
+### Trade-offs
+- A complete backup can be large because it intentionally contains current document copies as well as revision payloads.
+- Restoring metadata requires an application restart, and extracted documents need a deliberate re-approval step on a replacement PC.

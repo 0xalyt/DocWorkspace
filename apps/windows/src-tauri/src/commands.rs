@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{db, identity, index, ops, recovery, util, versions, SERVER_PORT};
+use crate::{backup, db, identity, index, ops, recovery, util, versions, SERVER_PORT};
 
 pub const HOST_DEVICE_ID: &str = "windows-host";
 
@@ -455,6 +455,52 @@ pub fn purge_deleted_recovery(file_id: String) -> Result<serde_json::Value, Stri
 #[tauri::command]
 pub fn restore_version(version_id: String) -> Result<serde_json::Value, String> {
     versions::restore(&version_id, HOST_DEVICE_ID, uuid::Uuid::now_v7().to_string())
+}
+
+#[tauri::command]
+pub async fn export_workspace_backup(directory: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::export_workspace_backup(std::path::Path::new(&directory))
+    })
+    .await
+    .map_err(|e| format!("backup task failed: {e}"))?
+    .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub async fn inspect_workspace_backup(path: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::inspect_workspace_backup(std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| format!("backup inspection failed: {e}"))?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub async fn extract_workspace_documents(
+    path: String,
+    destination: String,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::extract_workspace_documents(
+            std::path::Path::new(&path),
+            std::path::Path::new(&destination),
+        )
+    })
+    .await
+    .map_err(|e| format!("document recovery failed: {e}"))?
+    .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub async fn stage_workspace_restore(path: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::stage_workspace_restore(std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| format!("workspace restore failed: {e}"))?
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]

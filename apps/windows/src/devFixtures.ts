@@ -502,6 +502,30 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       return { running: true, port: host.port, url: host.url, proto_version: host.proto_version };
     case 'workspace_stats':
       return stats;
+    case 'export_workspace_backup':
+      return {
+        path: `${String(args.directory)}\\DocWorkspace-backup-20261216`,
+        bytes: stats.total_bytes + stats.backups_bytes + stats.db_bytes,
+        documents: stats.files,
+        document_bytes: stats.total_bytes,
+        versions: stats.versions,
+        version_bytes: stats.backups_bytes,
+      };
+    case 'inspect_workspace_backup':
+      return {
+        path: String(args.path),
+        created_at: now - 3 * HOUR,
+        host_name: host.host_name,
+        app_version: host.app_version,
+        documents: stats.files,
+        document_bytes: stats.total_bytes,
+        versions: stats.versions,
+        version_bytes: stats.backups_bytes,
+      };
+    case 'extract_workspace_documents':
+      return { path: `${String(args.destination)}\\DocWorkspace-recovered-20261216`, documents: stats.files, bytes: stats.total_bytes };
+    case 'stage_workspace_restore':
+      return { restart_required: true, versions: stats.versions };
     case 'export_index_backup':
       return { path: `${String(args.directory)}\docworkspace-index-backup.db`, bytes: stats.db_bytes };
     case 'stage_index_restore':
