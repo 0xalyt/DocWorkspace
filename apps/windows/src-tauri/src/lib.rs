@@ -1,3 +1,4 @@
+mod backup;
 mod commands;
 mod db;
 mod discovery;
@@ -77,10 +78,18 @@ fn show_main_window(app: &tauri::AppHandle) {
 }
 
 pub fn run() {
+    if let Err(e) = backup::apply_staged_workspace_restore() {
+        eprintln!("[backup] staged workspace restore was not applied: {e:#}");
+    }
     if let Err(e) = db::apply_staged_index_restore() {
         eprintln!("[db] staged index restore was not applied: {e:#}");
     }
     let _ = db::db();
+    match backup::heal_restored_version_paths() {
+        Ok(count) if count > 0 => println!("[backup] relocated {count} restored version backups"),
+        Ok(_) => {}
+        Err(e) => eprintln!("[backup] restored version relocation failed: {e:#}"),
+    }
     let report = recovery::run_startup_recovery();
     if let Ok(text) = serde_json::to_string(&report) {
         let _ = RECOVERY_REPORT.set(text);
@@ -196,6 +205,10 @@ pub fn run() {
             commands::restore_version,
             commands::purge_deleted_recovery,
             commands::workspace_stats,
+            commands::export_workspace_backup,
+            commands::inspect_workspace_backup,
+            commands::extract_workspace_documents,
+            commands::stage_workspace_restore,
             commands::export_index_backup,
             commands::stage_index_restore,
             commands::recent_files,

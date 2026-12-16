@@ -3,7 +3,7 @@ import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, SkeletonRows } from '../components';
 import { formatBytes, plural, timeAgo } from '../format';
 import { getAppearance, setAppearance, type Appearance } from '../theme';
-import type { HostInfo, ResourceDevice, Root, WorkspaceStats } from '../types';
+import type { HostInfo, ResourceDevice, Root, WorkspaceBackupSummary, WorkspaceStats } from '../types';
 import fontLicense from '../assets/fonts/OFL.txt?raw';
 
 interface Props {
@@ -185,7 +185,10 @@ export function Settings({ host, notify, onChanged }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showLicenses, setShowLicenses] = useState(false);
   const [restoreCandidate, setRestoreCandidate] = useState<string | null>(null);
+  const [workspaceBackup, setWorkspaceBackup] = useState<WorkspaceBackupSummary | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [backupActivity, setBackupActivity] = useState<string | null>(null);
+  const [backupOutcome, setBackupOutcome] = useState<string | null>(null);
   const [appearance, setAppearanceState] = useState<Appearance>(() => getAppearance());
 
   const chooseAppearance = (next: Appearance) => {
@@ -208,6 +211,80 @@ export function Settings({ host, notify, onChanged }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const exportWorkspaceBackup = async () => {
+    try {
+      const directory = await api.pickWorkspaceBackupDestination();
+      if (!directory) return;
+      setBackupBusy(true);
+      setBackupActivity('Copying and verifying the workspace backup…');
+      const result = await api.exportWorkspaceBackup(directory);
+      setBackupOutcome(`Workspace backup saved to ${result.path}`);
+      notify(
+        `Workspace backup saved · ${plural(result.documents, 'document')} · ${plural(result.versions, 'revision')} · ${formatBytes(result.bytes)}`,
+        'success',
+      );
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBackupBusy(false);
+      setBackupActivity(null);
+    }
+  };
+
+  const chooseWorkspaceBackup = async () => {
+    try {
+      const path = await api.pickWorkspaceBackupFolder();
+      if (!path) return;
+      setBackupBusy(true);
+      setBackupActivity('Checking every document and revision in the backup…');
+      const summary = await api.inspectWorkspaceBackup(path);
+      setWorkspaceBackup(summary);
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBackupBusy(false);
+      setBackupActivity(null);
+    }
+  };
+
+  const stageWorkspaceRestore = async () => {
+    if (!workspaceBackup) return;
+    try {
+      setBackupBusy(true);
+      setBackupActivity('Preparing the verified workspace restore…');
+      await api.stageWorkspaceRestore(workspaceBackup.path);
+      setWorkspaceBackup(null);
+      notify('Workspace restore ready. Restart DocWorkspace to use it.', 'success');
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBackupBusy(false);
+      setBackupActivity(null);
+    }
+  };
+
+  const extractWorkspaceDocuments = async () => {
+    if (!workspaceBackup) return;
+    try {
+      const destination = await api.pickDocumentRecoveryDestination();
+      if (!destination) return;
+      setBackupBusy(true);
+      setBackupActivity('Recovering verified document copies…');
+      const result = await api.extractWorkspaceDocuments(workspaceBackup.path, destination);
+      setBackupOutcome(`Documents recovered to ${result.path}`);
+      setWorkspaceBackup(null);
+      notify(
+        `Documents recovered · ${plural(result.documents, 'document')} · ${formatBytes(result.bytes)}`,
+        'success',
+      );
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBackupBusy(false);
+      setBackupActivity(null);
+    }
+  };
 
   const exportIndexBackup = async () => {
     try {
@@ -711,6 +788,37 @@ export function Settings({ host, notify, onChanged }: Props) {
 
         <AvailabilityCard notify={notify} />
 
+        <section className="card card-pad">
+          <div className="section-head">
+            <div>
+              <h2>Backup and recovery</h2>
+              <div className="small faint">Portable, verified, and never destructive.</div>
+            </div>
+          </div>
+          <div className="small muted" style={{ lineHeight: 1.55 }}>
+            A workspace backup contains the index, version history and a verified copy of every
+            current shared document. It is not encrypted: keep it on a private drive. Restoring
+            metadata never moves or deletes live documents; document copies are recovered explicitly
+            into a fresh folder. The private host key is not exported, so devices pair again on a replacement PC.
+          </div>
+          <div className="row" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+            <button className="btn btn-sm" onClick={() => void exportWorkspaceBackup()} disabled={backupBusy}>
+              {backupBusy ? 'Working…' : 'Export workspace backup'}
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={() => void chooseWorkspaceBackup()} disabled={backupBusy}>
+              Restore from backup…
+            </button>
+          </div>
+          {backupActivity ? <div className="small muted" style={{ marginTop: 10 }}>{backupActivity}</div> : null}
+          {backupOutcome ? (
+            <div className="small muted" style={{ marginTop: 10, overflowWrap: 'anywhere' }}>{backupOutcome}</div>
+          ) : null}
+          <div className="small faint" style={{ marginTop: 10 }}>
+            Every document and revision is checked against its recorded hash while exporting and
+            again before recovery. A damaged backup says so instead of restoring uncertainty.
+          </div>
+        </section>
+
         <div className="split">
           <section className="card card-pad">
             <div className="section-head">
@@ -794,12 +902,16 @@ export function Settings({ host, notify, onChanged }: Props) {
                   shares, pairing and history after index corruption. Both stay on this PC, so a
                   lost disk still takes them with it.
                 </div>
-                <div className="row" style={{ marginTop: 12, flexWrap: 'wrap' }}>
-                  <button className="btn btn-sm" onClick={() => void exportIndexBackup()} disabled={backupBusy}>
-                    Export index backup
+                <div className="small faint" style={{ marginTop: 10 }}>
+                  Advanced: an index-only backup preserves shares, pairing and history metadata, but
+                  neither version payload bytes nor document copies.
+                </div>
+                <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                  <button className="btn btn-ghost btn-sm" onClick={() => void exportIndexBackup()} disabled={backupBusy}>
+                    Export index only
                   </button>
                   <button className="btn btn-ghost btn-sm" onClick={() => void chooseIndexRestore()} disabled={backupBusy}>
-                    Restore index backup…
+                    Restore index only…
                   </button>
                 </div>
               </>
@@ -1009,6 +1121,55 @@ export function Settings({ host, notify, onChanged }: Props) {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {workspaceBackup ? (
+        <Dialog
+          title="Use this workspace backup?"
+          onClose={() => setWorkspaceBackup(null)}
+          actions={
+            <>
+              <button className="btn btn-ghost" onClick={() => setWorkspaceBackup(null)} disabled={backupBusy}>
+                Cancel
+              </button>
+              <button className="btn btn-ghost" onClick={() => void extractWorkspaceDocuments()} disabled={backupBusy}>
+                {backupBusy ? 'Working…' : 'Recover documents…'}
+              </button>
+              <button className="btn btn-primary" onClick={() => void stageWorkspaceRestore()} disabled={backupBusy}>
+                {backupBusy ? 'Preparing…' : 'Prepare workspace restore'}
+              </button>
+            </>
+          }
+        >
+          <dl className="detail-rows">
+            <div className="detail-row">
+              <dt>From</dt>
+              <dd>{workspaceBackup.host_name}</dd>
+            </div>
+            <div className="detail-row">
+              <dt>Created</dt>
+              <dd>{workspaceBackup.created_at ? timeAgo(workspaceBackup.created_at) : 'Unknown'}</dd>
+            </div>
+            <div className="detail-row">
+              <dt>Documents</dt>
+              <dd>
+                {plural(workspaceBackup.documents, 'document')} · {formatBytes(workspaceBackup.document_bytes)}
+              </dd>
+            </div>
+            <div className="detail-row">
+              <dt>Version history</dt>
+              <dd>
+                {plural(workspaceBackup.versions, 'revision')} · {formatBytes(workspaceBackup.version_bytes)}
+              </dd>
+            </div>
+          </dl>
+          <p className="small muted" style={{ marginTop: 12 }}>
+            Recover documents copies the backed-up current files into a fresh folder you choose;
+            nothing is overwritten. Prepare workspace restore stages shares, pairing metadata and
+            version history for the next start, preserving the current index and backups first. On a replacement PC, devices pair again because the private host key is not exported.
+          </p>
+          <p className="mono small" style={{ overflowWrap: 'anywhere' }}>{workspaceBackup.path}</p>
+        </Dialog>
       ) : null}
 
       {restoreCandidate ? (

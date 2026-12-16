@@ -19,6 +19,9 @@ import type {
   ScanSummary,
   ServerStatus,
   VersionInfo,
+  WorkspaceBackupExport,
+  WorkspaceBackupSummary,
+  WorkspaceDocumentRecovery,
   WorkspaceStats,
 } from './types';
 
@@ -212,3 +215,39 @@ export const exportIndexBackup = (directory: string) =>
   invoke<{ path: string; bytes: number }>('export_index_backup', { directory });
 export const stageIndexRestore = (path: string) =>
   invoke<{ path: string; restart_required: boolean }>('stage_index_restore', { path });
+
+export async function pickWorkspaceBackupFolder(): Promise<string | null> {
+  const result = await open({
+    directory: true,
+    multiple: false,
+    title: 'Choose a workspace backup or the folder holding it',
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export async function pickWorkspaceBackupDestination(): Promise<string | null> {
+  const result = await open({
+    directory: true,
+    multiple: false,
+    title: 'Choose where to save the workspace backup',
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export async function pickDocumentRecoveryDestination(): Promise<string | null> {
+  const result = await open({
+    directory: true,
+    multiple: false,
+    title: 'Choose where to recover backed-up documents',
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export const exportWorkspaceBackup = (directory: string) =>
+  invoke<WorkspaceBackupExport>('export_workspace_backup', { directory });
+export const inspectWorkspaceBackup = (path: string) =>
+  invoke<WorkspaceBackupSummary>('inspect_workspace_backup', { path });
+export const extractWorkspaceDocuments = (path: string, destination: string) =>
+  invoke<WorkspaceDocumentRecovery>('extract_workspace_documents', { path, destination });
+export const stageWorkspaceRestore = (path: string) =>
+  invoke<{ restart_required: boolean; versions: number }>('stage_workspace_restore', { path });
