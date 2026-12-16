@@ -25,6 +25,7 @@ import type {
   EntryChange,
   HostInfo,
   Root,
+  VersionInfo,
   WorkspaceStats,
 } from '../types';
 
@@ -146,6 +147,22 @@ export function Browse({
   } | null>(null);
   const [recoveryPreviewError, setRecoveryPreviewError] = useState<string | null>(null);
   const [recoveryPreviewLoading, setRecoveryPreviewLoading] = useState(false);
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [historyRows, setHistoryRows] = useState<VersionInfo[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyPreviewFor, setHistoryPreviewFor] = useState<string | null>(null);
+  const [historyPreview, setHistoryPreview] = useState<{
+    id: string;
+    text: string;
+    matches: boolean;
+  } | null>(null);
+  const [historyPreviewError, setHistoryPreviewError] = useState<string | null>(null);
+  const [historyPreviewLoading, setHistoryPreviewLoading] = useState(false);
+  const [confirmHistoryRestore, setConfirmHistoryRestore] = useState<{
+    entry: Entry;
+    version: VersionInfo;
+  } | null>(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('name');
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -412,6 +429,97 @@ export function Browse({
       }
     },
     [notify, purging],
+  );
+
+  const loadHistory = useCallback(async (entry: Entry) => {
+    if (!entry.file_id) return;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      setHistoryRows(await api.listVersions(entry.file_id));
+    } catch (e) {
+      setHistoryRows([]);
+      setHistoryError(api.errorText(e));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  const toggleHistory = useCallback(
+    async (entry: Entry) => {
+      if (!entry.file_id) return;
+      if (historyFor === entry.file_id) {
+        setHistoryFor(null);
+        return;
+      }
+      setHistoryFor(entry.file_id);
+      setHistoryRows([]);
+      setHistoryPreviewFor(null);
+      setHistoryPreview(null);
+      await loadHistory(entry);
+    },
+    [historyFor, loadHistory],
+  );
+
+  const loadHistoryPreview = useCallback(async (item: VersionInfo) => {
+    setHistoryPreviewLoading(true);
+    setHistoryPreviewError(null);
+    try {
+      const result = await api.readVersion(item.version_id);
+      setHistoryPreview({
+        id: item.version_id,
+        text: result.text,
+        matches: result.matches_recorded !== false,
+      });
+    } catch (e) {
+      setHistoryPreview(null);
+      setHistoryPreviewError(api.errorText(e));
+    } finally {
+      setHistoryPreviewLoading(false);
+    }
+  }, []);
+
+  const toggleHistoryPreview = useCallback(
+    async (item: VersionInfo) => {
+      if (historyPreviewFor === item.version_id) {
+        setHistoryPreviewFor(null);
+        return;
+      }
+      setHistoryPreviewFor(item.version_id);
+      if (historyPreview?.id !== item.version_id) await loadHistoryPreview(item);
+    },
+    [historyPreview?.id, historyPreviewFor, loadHistoryPreview],
+  );
+
+  const restoreHistory = useCallback(
+    async (entry: Entry, item: VersionInfo) => {
+      if (restoring) return;
+      setRestoring(item.version_id);
+      try {
+        const result = await api.restoreVersion(item.version_id);
+        if (result.outcome.status === 'APPLIED') {
+          notify(`${entry.name} restored from revision ${item.rev}`, 'success');
+          setReloadKey((value) => value + 1);
+          await loadHistory(entry);
+        } else if (result.outcome.status === 'UNKNOWN') {
+          setError(
+            result.outcome.detail ??
+              'The PC cannot prove whether the restore finished. Check the file before trying again.',
+          );
+        } else if (result.outcome.status === 'REJECTED') {
+          setError(result.outcome.detail || result.outcome.error);
+        } else if (result.outcome.status === 'CONFLICT') {
+          setError(`Could not restore ${entry.name}. Both versions were kept.`);
+        } else {
+          setError(`The PC is still applying the restore. Check ${entry.name} before trying again.`);
+        }
+      } catch (e) {
+        setError(api.errorText(e));
+      } finally {
+        setRestoring(null);
+      }
+    },
+    [loadHistory, notify, restoring],
   );
 
   const loadRecoveryPreview = useCallback(async (item: DeletedRecovery) => {
@@ -1616,6 +1724,15 @@ export function Browse({
                       Show in folder
                     </button>
                   ) : null}
+                  {primaryEntry.kind === 'file' && primaryEntry.file_id ? (
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => void toggleHistory(primaryEntry)}
+                      aria-expanded={historyFor === primaryEntry.file_id}
+                    >
+                      {historyFor === primaryEntry.file_id ? 'Hide history' : 'History'}
+                    </button>
+                  ) : null}
                   <button className="btn btn-sm" onClick={() => void copyPath(primaryEntry)}>
                     Copy path
                   </button>
@@ -1638,6 +1755,91 @@ export function Browse({
                     Delete
                   </button>
                 </div>
+                {historyFor === primaryEntry.file_id ? (
+                  <section
+                    className="details-history"
+                    aria-label={`Version history for ${primaryEntry.name}`}
+                  >
+                    <div className="details-history-head">
+                      <span className="eyebrow">Version history</span>
+                      <span className="small faint">
+                        {historyLoading ? 'Loading…' : plural(historyRows.length, 'saved copy', 'saved copies')}
+                      </span>
+                    </div>
+                    {historyError ? (
+                      <p className="small danger-text">{historyError}</p>
+                    ) : null}
+                    {!historyLoading && !historyError && historyRows.length === 0 ? (
+                      <p className="small muted">
+                        No earlier copy is saved yet. Versions appear before verified changes and
+                        deletion.
+                      </p>
+                    ) : null}
+                    {historyRows.map((item) => {
+                      const previewOpen = historyPreviewFor === item.version_id;
+                      return (
+                        <article className="history-row" key={item.version_id}>
+                          <div className="history-main">
+                            <span className="history-title">Revision {item.rev}</span>
+                            <span className="small faint">
+                              {timeAgo(item.created_at)} · {formatBytes(item.size)} ·{' '}
+                              {item.device_name || 'Unknown device'}
+                            </span>
+                          </div>
+                          <div className="history-actions">
+                            {canPreviewRecovery(primaryEntry.name) ? (
+                              <button
+                                className="btn btn-sm btn-ghost"
+                                onClick={() => void toggleHistoryPreview(item)}
+                              >
+                                {previewOpen ? 'Hide' : 'Preview'}
+                              </button>
+                            ) : null}
+                            <button
+                              className="btn btn-sm"
+                              disabled={
+                                !editableRoot ||
+                                restoring !== null ||
+                                (historyPreview?.id === item.version_id && !historyPreview.matches)
+                              }
+                              title={
+                                historyPreview?.id === item.version_id && !historyPreview.matches
+                                  ? 'This copy no longer matches its recorded hash'
+                                  : editableRoot
+                                    ? 'Restore this verified copy'
+                                    : 'This share is View only or paused'
+                              }
+                              onClick={() =>
+                                setConfirmHistoryRestore({ entry: primaryEntry, version: item })
+                              }
+                            >
+                              {restoring === item.version_id ? 'Restoring…' : 'Restore'}
+                            </button>
+                          </div>
+                          {previewOpen ? (
+                            <div className="history-preview">
+                              {historyPreviewLoading ? (
+                                <p className="small muted">Reading the saved copy…</p>
+                              ) : historyPreviewError ? (
+                                <p className="small danger-text">{historyPreviewError}</p>
+                              ) : historyPreview?.id === item.version_id ? (
+                                <>
+                                  {!historyPreview.matches ? (
+                                    <p className="small danger-text">
+                                      This copy no longer matches its recorded hash. Do not restore
+                                      it.
+                                    </p>
+                                  ) : null}
+                                  <pre>{historyPreview.text}</pre>
+                                </>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </article>
+                      );
+                    })}
+                  </section>
+                ) : null}
                 <p className="small faint details-hint">
                   Double-click a row or press Enter to open it. Right-click for more actions.
                 </p>
@@ -1750,6 +1952,36 @@ export function Browse({
             The verified copy kept as revision {confirmRecovery.version_rev} returns to{' '}
             <span className="mono">{confirmRecovery.rel_path}</span>. The restore is written as a
             new revision rather than rewinding history.
+          </p>
+        </Dialog>
+      ) : null}
+
+      {confirmHistoryRestore ? (
+        <Dialog
+          title={`Restore revision ${confirmHistoryRestore.version.rev}?`}
+          onClose={() => setConfirmHistoryRestore(null)}
+          actions={
+            <>
+              <button className="btn btn-ghost" onClick={() => setConfirmHistoryRestore(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  const pending = confirmHistoryRestore;
+                  setConfirmHistoryRestore(null);
+                  void restoreHistory(pending.entry, pending.version);
+                }}
+              >
+                Restore
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">
+            {confirmHistoryRestore.entry.name} returns to the verified contents of revision{' '}
+            {confirmHistoryRestore.version.rev}. The restore is written as a new revision, so the
+            current state is preserved in history rather than erased.
           </p>
         </Dialog>
       ) : null}

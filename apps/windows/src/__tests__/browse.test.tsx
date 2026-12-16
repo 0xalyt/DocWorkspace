@@ -225,6 +225,52 @@ describe('Files workspace', () => {
     expect(notify).toHaveBeenCalledWith('deleted.txt restored to deleted.txt', 'success');
   });
 
+  it('shows live-file history with preview and confirms restore', async () => {
+    api.listVersions.mockResolvedValue([
+      {
+        version_id: 'version-live-1',
+        rev: 2,
+        size: 18,
+        created_at: Date.now() - 120_000,
+        device_name: 'This PC',
+      },
+    ]);
+    api.readVersion.mockResolvedValue({
+      version_id: 'version-live-1',
+      rev: 2,
+      text: 'the earlier verified text',
+      matches_recorded: true,
+    });
+    api.restoreVersion.mockResolvedValue({
+      version_id: 'version-live-1',
+      outcome: {
+        status: 'APPLIED',
+        op_id: 'op-restore-live',
+        file_id: 'file-1',
+        new_rev: 4,
+        content_hash: 'def456',
+        size: 18,
+      },
+    });
+    const { notify } = renderBrowse();
+
+    fireEvent.click(await screen.findByRole('row', { name: /report\.txt/ }, FIND));
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }, FIND));
+    await waitFor(() => expect(api.listVersions).toHaveBeenCalledWith('file-1'));
+
+    const history = await screen.findByRole('region', { name: 'Version history for report.txt' }, FIND);
+    expect(within(history).getByText('Revision 2')).toBeTruthy();
+    fireEvent.click(within(history).getByRole('button', { name: 'Preview' }));
+    expect(await within(history).findByText('the earlier verified text', {}, FIND)).toBeTruthy();
+
+    fireEvent.click(within(history).getByRole('button', { name: 'Restore' }));
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+
+    await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith('version-live-1'));
+    expect(notify).toHaveBeenCalledWith('report.txt restored from revision 2', 'success');
+  });
+
   it('asks for confirmation before permanently removing a recovery copy', async () => {
     api.listDeletedRecovery.mockResolvedValue([
       {
