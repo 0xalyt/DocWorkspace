@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -63,6 +65,10 @@ fun ConflictsScreen(controller: AppController) {
     var busyId by remember { mutableStateOf<String?>(null) }
     var recoveryBusyId by remember { mutableStateOf<String?>(null) }
     var recoveryOpIds by remember { mutableStateOf(emptyMap<String, String>()) }
+    var recoveryPreviewExpanded by remember { mutableStateOf<String?>(null) }
+    var recoveryPreviews by remember { mutableStateOf(emptyMap<String, com.docworkspace.app.net.VersionContentDto>()) }
+    var recoveryPreviewErrors by remember { mutableStateOf(emptyMap<String, String>()) }
+    var recoveryPreviewLoading by remember { mutableStateOf(emptySet<String>()) }
     var phoneExpanded by remember { mutableStateOf<String?>(null) }
     var hostExpanded by remember { mutableStateOf<String?>(null) }
     var hostPreviews by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -169,6 +175,32 @@ fun ConflictsScreen(controller: AppController) {
                 controller.setNotice("Still unresolved", it.message ?: "Try again", Tone.DANGER)
             }
         }
+    }
+
+    fun loadRecoveryPreview(item: RecoveryItem) {
+        val versionId = item.entry.versionId
+        if (versionId in recoveryPreviewLoading) return
+        recoveryPreviewErrors = recoveryPreviewErrors - versionId
+        recoveryPreviewLoading = recoveryPreviewLoading + versionId
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.versionContent(versionId) }
+            recoveryPreviewLoading = recoveryPreviewLoading - versionId
+            result.onSuccess {
+                recoveryPreviews = recoveryPreviews + (versionId to it)
+            }.onFailure { error ->
+                recoveryPreviewErrors = recoveryPreviewErrors + (versionId to com.docworkspace.app.net.HostFailure.from(error).detail)
+            }
+        }
+    }
+
+    fun toggleRecoveryPreview(item: RecoveryItem) {
+        val versionId = item.entry.versionId
+        if (recoveryPreviewExpanded == versionId) {
+            recoveryPreviewExpanded = null
+            return
+        }
+        recoveryPreviewExpanded = versionId
+        if (!recoveryPreviews.containsKey(versionId)) loadRecoveryPreview(item)
     }
 
     fun restoreRecovery(item: RecoveryItem) {
@@ -319,6 +351,12 @@ fun ConflictsScreen(controller: AppController) {
                     RecoveryCard(
                         item = item,
                         busy = recoveryBusyId == item.entry.fileId,
+                        previewExpanded = recoveryPreviewExpanded == item.entry.versionId,
+                        preview = recoveryPreviews[item.entry.versionId],
+                        previewError = recoveryPreviewErrors[item.entry.versionId],
+                        previewLoading = item.entry.versionId in recoveryPreviewLoading,
+                        onTogglePreview = { toggleRecoveryPreview(item) },
+                        onRetryPreview = { loadRecoveryPreview(item) },
                         onRestore = { confirmRecovery = item },
                     )
                 }
@@ -381,11 +419,18 @@ private fun recoveryTime(at: Long): String =
 private fun RecoveryCard(
     item: RecoveryItem,
     busy: Boolean,
+    previewExpanded: Boolean,
+    preview: com.docworkspace.app.net.VersionContentDto?,
+    previewError: String?,
+    previewLoading: Boolean,
+    onTogglePreview: () -> Unit,
+    onRetryPreview: () -> Unit,
     onRestore: () -> Unit,
 ) {
     val entry = item.entry
     CardSurface(padding = 13) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
                     .size(34.dp)
@@ -462,6 +507,82 @@ private fun RecoveryCard(
                         .padding(horizontal = 10.dp, vertical = 9.dp),
                 )
             }
+        }
+
+        val canPreview = com.docworkspace.app.core.Capabilities.isText(
+            com.docworkspace.app.core.Capabilities.resolve("", entry.name),
+        )
+        if (canPreview) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (previewExpanded) "Hide preview" else "Preview copy",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DocColors.Accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .pressable(label = "Preview ${entry.name}", onClick = onTogglePreview)
+                        .padding(horizontal = 2.dp, vertical = 8.dp),
+                )
+                if (previewLoading) {
+                    Text(
+                        "Reading the PC copy…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Faint,
+                    )
+                }
+            }
+            if (previewExpanded) {
+                when {
+                    preview != null -> {
+                        if (!preview.matchesRecorded) {
+                            Text(
+                                "This copy does not match the PC's recorded checksum. Restore is blocked until the backup is repaired.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Warning,
+                            )
+                            Spacer(Modifier.height(5.dp))
+                        }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(DocColors.Inset)
+                                .verticalScroll(rememberScrollState())
+                                .padding(11.dp),
+                        ) {
+                            Text(
+                                preview.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = DocColors.Foreground,
+                            )
+                        }
+                    }
+                    previewError != null -> {
+                        Text(
+                            previewError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Warning,
+                        )
+                        Text(
+                            "Try again",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DocColors.Accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .pressable(label = "Retry preview", onClick = onRetryPreview)
+                                .padding(vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+        }
         }
     }
 }
