@@ -136,6 +136,8 @@ export function Browse({
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [confirmRecovery, setConfirmRecovery] = useState<DeletedRecovery | null>(null);
+  const [confirmPurge, setConfirmPurge] = useState<DeletedRecovery | null>(null);
+  const [purging, setPurging] = useState<string | null>(null);
   const [recoveryPreviewFor, setRecoveryPreviewFor] = useState<string | null>(null);
   const [recoveryPreview, setRecoveryPreview] = useState<{
     id: string;
@@ -388,6 +390,28 @@ export function Browse({
       }
     },
     [notify, restoring],
+  );
+
+  const purgeDeleted = useCallback(
+    async (item: DeletedRecovery) => {
+      if (purging) return;
+      setPurging(item.file_id);
+      try {
+        const result = await api.purgeDeletedRecovery(item.file_id);
+        notify(
+          `${item.name} is no longer recoverable; ${formatBytes(result.freed_bytes)} released`,
+          'success',
+        );
+        setRecoveryPreview(null);
+        setRecoveryPreviewFor(null);
+        setReloadKey((value) => value + 1);
+      } catch (e) {
+        setError(api.errorText(e));
+      } finally {
+        setPurging(null);
+      }
+    },
+    [notify, purging],
   );
 
   const loadRecoveryPreview = useCallback(async (item: DeletedRecovery) => {
@@ -1207,7 +1231,10 @@ export function Browse({
                             <button
                               className="btn btn-sm"
                               disabled={
-                                !item.backup_available || !editableRoot || restoring === item.file_id
+                                !item.backup_available ||
+                                  !editableRoot ||
+                                  restoring === item.file_id ||
+                                  purging === item.file_id
                               }
                               title={
                                 !editableRoot
@@ -1219,6 +1246,20 @@ export function Browse({
                               onClick={() => setConfirmRecovery(item)}
                             >
                               {restoring === item.file_id ? 'Restoring…' : 'Restore'}
+                            </button>
+                            <button
+                              className="btn btn-sm btn-ghost btn-danger-text"
+                              disabled={
+                                !editableRoot || purging === item.file_id || restoring === item.file_id
+                              }
+                              title={
+                                !editableRoot
+                                  ? 'This share is View only or paused'
+                                  : `Delete every preserved copy of ${item.name}`
+                              }
+                              onClick={() => setConfirmPurge(item)}
+                            >
+                              {purging === item.file_id ? 'Removing…' : 'Delete forever'}
                             </button>
                           </div>
                         </div>
@@ -1709,6 +1750,35 @@ export function Browse({
             The verified copy kept as revision {confirmRecovery.version_rev} returns to{' '}
             <span className="mono">{confirmRecovery.rel_path}</span>. The restore is written as a
             new revision rather than rewinding history.
+          </p>
+        </Dialog>
+      ) : null}
+
+      {confirmPurge ? (
+        <Dialog
+          title={`Delete “${confirmPurge.name}” forever?`}
+          onClose={() => setConfirmPurge(null)}
+          actions={
+            <>
+              <button className="btn btn-ghost" onClick={() => setConfirmPurge(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  const item = confirmPurge;
+                  setConfirmPurge(null);
+                  void purgeDeleted(item);
+                }}
+              >
+                Delete forever
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">
+            Every preserved copy of {confirmPurge.name} is removed from version history. The file is
+            already gone from its folder. This cannot be undone.
           </p>
         </Dialog>
       ) : null}

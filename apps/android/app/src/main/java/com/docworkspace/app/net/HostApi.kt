@@ -175,6 +175,14 @@ class HostApi(
         RestoreVersionResponse::class.java,
     )
 
+    /** Permanently clears every preserved copy of one already-deleted file. */
+    fun purgeDeletedRecovery(fileId: String): PurgeRecoveryResponse = ApiJson.decode(
+        "/v1/recovery/deleted/$fileId",
+        deleteJson("/v1/recovery/deleted/${encode(fileId)}"),
+        gson,
+        PurgeRecoveryResponse::class.java,
+    )
+
     /**
      * Streams a document into [target] (a temporary file owned by the caller).
      * Small files keep the original one-response path. Large files use ranged
@@ -609,6 +617,18 @@ class HostApi(
             if (!type.contains("json", ignoreCase = true)) {
                 throw ApiContractException(path, "a non-JSON reply ($type)")
             }
+            return body
+        }
+    }
+
+    private fun deleteJson(path: String): String {
+        val builder = Request.Builder()
+            .url(base + path)
+            .delete()
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        client.newCall(builder.build()).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, "DELETE $path failed", body)
             return body
         }
     }

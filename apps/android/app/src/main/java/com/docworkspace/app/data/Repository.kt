@@ -22,6 +22,7 @@ import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.OpResult
 import com.docworkspace.app.net.RecoverableDeleteDto
 import com.docworkspace.app.net.PROTO_VERSION
+import com.docworkspace.app.net.PurgeRecoveryResponse
 import com.docworkspace.app.net.RootDto
 import com.docworkspace.app.net.VersionContentDto
 import com.docworkspace.app.net.VersionDto
@@ -1031,6 +1032,10 @@ class Repository(
 
     suspend fun versionContent(versionId: String): Result<VersionContentDto> =
         routed("GET /v1/version") { client -> client.versionContent(versionId) }
+
+
+    suspend fun purgeDeletedRecovery(fileId: String): Result<PurgeRecoveryResponse> =
+        routed("DELETE /v1/recovery/deleted") { client -> client.purgeDeletedRecovery(fileId) }
 
     /**
      * Restores through the PC's verified snapshot path. A successful restore is

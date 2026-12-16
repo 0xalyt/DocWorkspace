@@ -162,6 +162,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/tree", get(tree))
         .route("/v1/files", get(all_files))
         .route("/v1/recovery/deleted", get(deleted_recovery))
+        .route("/v1/recovery/deleted/:file_id", delete(purge_deleted_recovery))
         .route("/v1/file/:file_id", get(file_meta))
         .route("/v1/file/:file_id/download-info", get(download_info))
         .route("/v1/file/:file_id/content", get(file_content))
@@ -547,6 +548,52 @@ async fn deleted_recovery(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Re
         "deleted": versions::deleted_with_snapshots(&q.root_id),
     }))
     .into_response()
+}
+
+/// Permanently clears every preserved copy of one already-deleted file. This
+/// is a write to recovery storage, so it requires the same edit authorization
+/// as restoring; it is never a side effect of deleting the original document.
+async fn purge_deleted_recovery(
+    headers: HeaderMap,
+    AxumPath(file_id): AxumPath<String>,
+) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    if !index::root_edit_allowed(&file.root_id) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "ok": false,
+                "error": "READ_ONLY",
+                "detail": "this resource is shared as View only",
+            })),
+        )
+            .into_response();
+    }
+    match versions::purge_deleted(&file_id) {
+        Ok(value) => Json(value).into_response(),
+        Err(detail) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "ok": false, "error": "PURGE_FAILED", "detail": detail })),
+        )
+            .into_response(),
+    }
 }
 
 async fn file_meta(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {

@@ -156,6 +156,75 @@ pub fn read(version_id: &str) -> Result<serde_json::Value, String> {
     }))
 }
 
+/// Permanently remove every preserved version of a file that is already
+/// deleted. This is intentionally explicit and narrow: it never touches a live
+/// file row, and the file's tombstone remains so operation history still has a
+/// stable identity. Backup bytes are removed before the version rows disappear;
+/// if removal fails, the rows stay visible so the user is not told storage was
+/// cleared when it was not.
+pub fn purge_deleted(file_id: &str) -> Result<serde_json::Value, String> {
+    let conn = db::db().conn();
+    let (rel_path, deleted): (String, i64) = conn
+        .query_row(
+            "SELECT rel_path, deleted FROM files WHERE id = ?1",
+            [file_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|_| "File not found.".to_string())?;
+    if deleted == 0 {
+        return Err("Only a file that is already deleted can be removed from recovery.".into());
+    }
+    let rows: Vec<(String, String, i64)> = conn
+        .prepare("SELECT id, path, size FROM versions WHERE file_id = ?1")
+        .map_err(|e| format!("{e:#}"))?
+        .query_map([file_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .map_err(|e| format!("{e:#}"))?
+        .filter_map(|row| row.ok())
+        .collect();
+    drop(conn);
+
+    let mut freed = 0i64;
+    let mut first_failure: Option<String> = None;
+    let mut seen_paths = std::collections::HashSet::new();
+    for (_id, path, _size) in &rows {
+        if !seen_paths.insert(path.clone()) {
+            continue;
+        }
+        let backup = std::path::Path::new(path);
+        if let Ok(meta) = std::fs::metadata(backup) {
+            freed += meta.len() as i64;
+        }
+        match std::fs::remove_file(backup) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                first_failure.get_or_insert_with(|| format!("{path}: {error}"));
+            }
+        }
+    }
+    if let Some(failure) = first_failure {
+        return Err(format!(
+            "Not every backup could be removed, so the recovery rows were kept. {failure}"
+        ));
+    }
+
+    let conn = db::db().conn();
+    conn.execute("DELETE FROM versions WHERE file_id = ?1", [file_id])
+        .map_err(|e| format!("{e:#}"))?;
+    if let Some(parent) = rows
+        .first()
+        .and_then(|(_, path, _)| std::path::Path::new(path).parent())
+    {
+        let _ = std::fs::remove_dir(parent);
+    }
+    Ok(json!({
+        "file_id": file_id,
+        "rel_path": rel_path,
+        "removed_versions": rows.len(),
+        "freed_bytes": freed.max(0),
+    }))
+}
+
 /// Restore one verified snapshot through the same durable operation path the
 /// host uses locally. The bytes on disk are preserved first when they exist,
 /// so restoring the wrong version is itself recoverable.

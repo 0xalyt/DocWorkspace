@@ -527,12 +527,13 @@ A document the phone already verified should not become artificially unavailable
 - Restore uses the existing verified version-restore operation and creates a new revision; it never rewinds history.
 - Ordinary edit/scan version snapshots remain bounded at 8 MiB. Deliberate deletion is different: the file's bytes are copied into verified recovery storage before the original is removed, whatever its size, because custody is moving rather than merely adding history. If that copy cannot be written, the delete is refused instead of proceeding unprotected.
 - A row whose backup file is missing may be shown as unrecoverable, but never offered as a normal restore.
+- Recovery copies are retained until the user explicitly removes them. Permanent removal is a separate authenticated edit action, never a hidden side effect of deleting the original file.
 
 ### Rationale
 Delete needs to feel decisive without becoming unrecoverable. Mixing deliberately deleted rows back into the folder makes the listing untruthful; hiding every trace makes recovery depend on memory of implementation details.
 
 ### Trade-offs
-- Deleting a very large file can temporarily need a second copy of its bytes while custody moves into recovery storage; failure must preserve the original and report the refusal.
+- Deleting a very large file can temporarily need a second copy of its bytes while custody moves into recovery storage; failure must preserve the original and report the refusal. Retention therefore costs disk until the user explicitly removes recovery copies.
 - The recovery inventory lists the newest snapshot first-class rather than exposing the whole history inline.
 
 

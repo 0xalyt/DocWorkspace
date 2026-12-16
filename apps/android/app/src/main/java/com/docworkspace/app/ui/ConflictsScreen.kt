@@ -76,6 +76,8 @@ fun ConflictsScreen(controller: AppController) {
     var hostPreviewLoading by remember { mutableStateOf(emptySet<String>()) }
     var confirmAction by remember { mutableStateOf<Pair<ConflictEntity, String>?>(null) }
     var confirmRecovery by remember { mutableStateOf<RecoveryItem?>(null) }
+    var confirmPurge by remember { mutableStateOf<RecoveryItem?>(null) }
+    var purgeBusyIds by remember { mutableStateOf(emptySet<String>()) }
 
     suspend fun reload() {
         conflicts = withContext(Dispatchers.IO) { repo.conflicts() }
@@ -255,6 +257,31 @@ fun ConflictsScreen(controller: AppController) {
         }
     }
 
+    fun purgeRecovery(item: RecoveryItem) {
+        val entry = item.entry
+        if (entry.fileId in purgeBusyIds || !item.canEdit) return
+        purgeBusyIds = purgeBusyIds + entry.fileId
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.purgeDeletedRecovery(entry.fileId) }
+            purgeBusyIds = purgeBusyIds - entry.fileId
+            result.onSuccess { response ->
+                controller.setNotice(
+                    "Recovery copy removed",
+                    "${entry.name} is no longer recoverable. " +
+                        "${com.docworkspace.app.core.StoragePolicy.formatBytes(response.freedBytes)} of backup storage was released.",
+                    Tone.SUCCESS,
+                )
+            }.onFailure {
+                controller.setNotice(
+                    "Recovery copy was not removed",
+                    com.docworkspace.app.net.HostFailure.from(it).detail,
+                    Tone.DANGER,
+                )
+            }
+            reload()
+        }
+    }
+
     val workCount = conflicts.size + recoveries.size
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -358,6 +385,8 @@ fun ConflictsScreen(controller: AppController) {
                         onTogglePreview = { toggleRecoveryPreview(item) },
                         onRetryPreview = { loadRecoveryPreview(item) },
                         onRestore = { confirmRecovery = item },
+                        purgeBusy = item.entry.fileId in purgeBusyIds,
+                        onPurge = { confirmPurge = item },
                     )
                 }
             }
@@ -406,6 +435,22 @@ fun ConflictsScreen(controller: AppController) {
             onDismiss = { confirmRecovery = null },
         )
     }
+
+    val purging = confirmPurge
+    if (purging != null) {
+        val entry = purging.entry
+        ConfirmDialog(
+            title = "Delete this copy forever?",
+            body = "Every preserved copy of ${entry.name} is removed from version history. The file is already gone from its Windows folder. This cannot be undone.",
+            confirmLabel = "Delete forever",
+            destructive = true,
+            onConfirm = {
+                confirmPurge = null
+                purgeRecovery(purging)
+            },
+            onDismiss = { confirmPurge = null },
+        )
+    }
 }
 
 private fun recoveryTime(at: Long): String =
@@ -426,6 +471,8 @@ private fun RecoveryCard(
     onTogglePreview: () -> Unit,
     onRetryPreview: () -> Unit,
     onRestore: () -> Unit,
+    purgeBusy: Boolean,
+    onPurge: () -> Unit,
 ) {
     val entry = item.entry
     CardSurface(padding = 13) {
@@ -496,11 +543,11 @@ private fun RecoveryCard(
                 Text(
                     "Restore",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (entry.backupAvailable && item.canEdit) DocColors.Accent else DocColors.Faint,
+                    color = if (entry.backupAvailable && item.canEdit && !purgeBusy) DocColors.Accent else DocColors.Faint,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .pressable(
-                            enabled = entry.backupAvailable && item.canEdit,
+                            enabled = entry.backupAvailable && item.canEdit && !purgeBusy,
                             label = "Restore ${entry.name}",
                             onClick = onRestore,
                         )
@@ -582,6 +629,22 @@ private fun RecoveryCard(
                     }
                 }
             }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Text(
+                if (purgeBusy) "Removing…" else "Delete forever",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (item.canEdit && !purgeBusy && !busy) DocColors.Danger else DocColors.Faint,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .pressable(
+                        enabled = item.canEdit && !purgeBusy && !busy,
+                        label = "Delete ${entry.name} forever",
+                        onClick = onPurge,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 7.dp),
+            )
         }
         }
     }

@@ -155,6 +155,13 @@ export interface DeletedRecovery {
   deleted_at: number;
 }
 
+export interface PurgeRecoveryResult {
+  file_id: string;
+  rel_path: string;
+  removed_versions: number;
+  freed_bytes: number;
+}
+
 export interface VersionInfo {
   version_id: string;
   rev: number;
