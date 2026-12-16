@@ -1,8 +1,10 @@
 package com.docworkspace.app.ui
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.docworkspace.app.core.Capabilities
+import com.docworkspace.app.core.CopyIntegrity
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.EntryRefresh
@@ -82,6 +85,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+private data class PendingExport(
+    val entry: EntryDto,
+    val localPath: String?,
+    val draftBytes: ByteArray?,
+    val expectedSha256: String,
+)
 
 /**
  * The daily screen. It always separates two things: what the PC is offering
@@ -124,6 +134,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var changeBusy by remember { mutableStateOf("") }
     var detailCached by remember { mutableStateOf<CacheEntry?>(null) }
     var detailState by remember { mutableStateOf<DocState?>(null) }
+    var detailHasDraft by remember { mutableStateOf(false) }
     // Version history is fetched only for the open document. Null means the PC
     // has not answered yet; an empty list is a true empty history.
     var detailVersions by remember { mutableStateOf<List<VersionDto>?>(null) }
@@ -166,6 +177,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var pendingCreates by remember { mutableStateOf<List<OutboxEntity>>(emptyList()) }
     var showCreate by remember { mutableStateOf(false) }
     var importBusy by remember { mutableStateOf("") }
+    var exportRequest by remember { mutableStateOf<PendingExport?>(null) }
+    var exportBusy by remember { mutableStateOf("") }
+    var exportPhase by remember { mutableStateOf("") }
     // Keeping the whole share on the phone: one durable job, shown as a strip
     // under the header so progress is visible without opening anything.
     var showShareSync by remember { mutableStateOf(false) }
@@ -435,6 +449,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         detail = entry
         detailCached = null
         detailState = null
+        detailHasDraft = false
         detailVersions = null
         detailVersionsError = null
         versionPreview = null
@@ -445,10 +460,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         scope.launch {
             val cached = withContext(Dispatchers.IO) { repo.cached(fileId) }
             val state = withContext(Dispatchers.IO) { repo.stateFor(fileId) }
+            val hasDraft = withContext(Dispatchers.IO) { repo.draft(fileId) != null }
             val history = withContext(Dispatchers.IO) { repo.versions(fileId) }
             if (detail?.fileId == fileId) {
                 detailCached = cached
                 detailState = state
+                detailHasDraft = hasDraft
                 history.onSuccess { detailVersions = it }
                     .onFailure {
                         detailVersions = emptyList()
@@ -670,10 +687,20 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
     }
 
-    suspend fun ensureLocal(entry: EntryDto, ownerRootId: String): CacheEntry? {
+    suspend fun ensureLocal(
+        entry: EntryDto,
+        ownerRootId: String,
+        failureTitle: String = "Could not open",
+        requireLocalProof: Boolean = false,
+    ): CacheEntry? {
         val fileId = entry.fileId ?: return null
         val cached = withContext(Dispatchers.IO) { repo.cached(fileId) }
-        if (cached != null && java.io.File(cached.localPath).isFile) return cached
+        if (
+            cached != null && java.io.File(cached.localPath).isFile &&
+            (!requireLocalProof || cached.localSha256.length == 64)
+        ) {
+            return cached
+        }
         progressReported.remove(fileId)
         progress = progress + (fileId to 0f)
         val result = withContext(Dispatchers.IO) {
@@ -697,13 +724,174 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         progress = progress - fileId
         if (!result.success) {
             controller.setNotice(
-                "Could not open",
+                failureTitle,
                 result.message ?: "The document could not be downloaded.",
                 Tone.DANGER,
             )
             return null
         }
         return withContext(Dispatchers.IO) { repo.cached(fileId) }
+    }
+
+    fun deleteExportDestination(uri: Uri): Boolean {
+        val documentDelete = runCatching {
+            DocumentsContract.deleteDocument(context.contentResolver, uri)
+        }.getOrDefault(false)
+        return documentDelete || runCatching {
+            context.contentResolver.delete(uri, null, null) > 0
+        }.getOrDefault(false)
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val request = exportRequest
+        exportRequest = null
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val uri = result.data?.data
+        if (request == null || uri == null) {
+            controller.setNotice(
+                "Copy was not saved",
+                "Android did not provide a destination for the file. Nothing was written.",
+                Tone.WARNING,
+            )
+            return@rememberLauncherForActivityResult
+        }
+        val entry = request.entry
+        exportBusy = entry.name
+        exportPhase = "saving"
+        scope.launch {
+            var cleanupFailed = false
+            val written = withContext(Dispatchers.IO) {
+                runCatching {
+                    val source = request.localPath?.let { java.io.File(it) }
+                    if (request.draftBytes == null && source?.isFile != true) {
+                        error("The verified copy is no longer on this phone.")
+                    }
+                    val output = context.contentResolver.openOutputStream(uri, "w")
+                        ?: error("Android would not open the destination for writing.")
+                    val copied = if (request.draftBytes != null) {
+                        java.io.ByteArrayInputStream(request.draftBytes).use { input ->
+                            output.use { out -> CopyIntegrity.copyAndHash(input, out) }
+                        }
+                    } else {
+                        source!!.inputStream().use { input ->
+                            output.use { out -> CopyIntegrity.copyAndHash(input, out) }
+                        }
+                    }
+                    if (!copied.sha256.equals(request.expectedSha256, ignoreCase = true)) {
+                        error("The export changed while it was being written.")
+                    }
+                    val readBackHash = context.contentResolver.openInputStream(uri)?.use { CopyIntegrity.hash(it) }
+                        ?: error("Android would not open the saved copy for verification.")
+                    if (!readBackHash.equals(request.expectedSha256, ignoreCase = true)) {
+                        error("The saved copy did not read back byte-for-byte.")
+                    }
+                    copied.bytes
+                }.onFailure {
+                    cleanupFailed = !deleteExportDestination(uri)
+                }
+            }
+            exportBusy = ""
+            exportPhase = ""
+            written.onSuccess { bytes ->
+                val draftNote = if (request.draftBytes != null) {
+                    " It includes the unsent phone edit exactly as it was when you chose Save a copy."
+                } else {
+                    ""
+                }
+                controller.setNotice(
+                    "Copy saved",
+                    "${entry.name} was written to the place you chose and read back byte-for-byte (${StoragePolicy.formatBytes(bytes)}).$draftNote The original PC file did not change.",
+                    Tone.SUCCESS,
+                )
+            }.onFailure { error ->
+                val cleanupNote = if (cleanupFailed) {
+                    " Android did not allow DocWorkspace to remove the incomplete destination, so check the place you chose."
+                } else {
+                    " Any incomplete destination copy was removed."
+                }
+                controller.setNotice(
+                    "Copy was not saved",
+                    (error.message ?: "The destination did not keep the file intact.") + cleanupNote,
+                    Tone.DANGER,
+                )
+            }
+        }
+    }
+
+    /**
+     * Verifies the source before a destination exists. That ordering matters:
+     * Android creates the destination document as soon as the picker confirms,
+     * so corruption must be refused here rather than cleaned up afterwards.
+     */
+    fun beginSaveCopy(entry: EntryDto) {
+        if (entry.isDir || entry.fileId == null || exportBusy.isNotEmpty() || exportRequest != null) return
+        val ownerRootId = rootId
+        if (ownerRootId == null) {
+            controller.setNotice("Choose a share first", "Open the share that contains this document before saving a copy.", Tone.WARNING)
+            return
+        }
+        exportBusy = entry.name
+        exportPhase = "preparing"
+        scope.launch {
+            val fileId = entry.fileId
+            val draft = withContext(Dispatchers.IO) { repo.draft(fileId) }
+            val draftBytes = draft?.content?.toByteArray(Charsets.UTF_8)
+            var localPath: String? = null
+            val expectedSha256 = if (draftBytes != null) {
+                withContext(Dispatchers.IO) { CopyIntegrity.hash(java.io.ByteArrayInputStream(draftBytes)) }
+            } else {
+                val cached = ensureLocal(entry, ownerRootId, failureTitle = "Copy was not saved", requireLocalProof = true)
+                if (cached == null) {
+                    exportBusy = ""
+                    exportPhase = ""
+                    return@launch
+                }
+                val source = java.io.File(cached.localPath)
+                if (!source.isFile) {
+                    exportBusy = ""
+                    exportPhase = ""
+                    controller.setNotice("Copy was not saved", "The verified copy is no longer on this phone.", Tone.DANGER)
+                    return@launch
+                }
+                val hash = withContext(Dispatchers.IO) { source.inputStream().use { CopyIntegrity.hash(it) } }
+                if (!hash.equals(cached.localSha256, ignoreCase = true)) {
+                    exportBusy = ""
+                    exportPhase = ""
+                    controller.setNotice(
+                        "Copy was not saved",
+                        "The copy on this phone no longer matches the bytes verified from the PC. Nothing was exported; download it again before saving a copy.",
+                        Tone.DANGER,
+                    )
+                    return@launch
+                }
+                localPath = cached.localPath
+                hash
+            }
+            exportBusy = ""
+            exportPhase = ""
+            val capability = Capabilities.resolve(entry.capability, entry.name)
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = Capabilities.externalMime(capability, entry.mime, entry.name)
+                putExtra(Intent.EXTRA_TITLE, entry.name)
+            }
+            exportRequest = PendingExport(
+                entry = entry,
+                localPath = localPath,
+                draftBytes = draftBytes,
+                expectedSha256 = expectedSha256,
+            )
+            runCatching { exportLauncher.launch(intent) }.onFailure {
+                exportRequest = null
+                controller.setNotice(
+                    "Copy was not saved",
+                    "Android could not open a document destination picker. Nothing was written.",
+                    Tone.WARNING,
+                )
+            }
+        }
     }
 
     /**
@@ -1064,6 +1252,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
         if (importBusy.isNotEmpty()) {
             ProgressLine(importBusy, null, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        }
+        if (exportBusy.isNotEmpty()) {
+            ProgressLine(
+                if (exportPhase == "preparing") {
+                    "Preparing a verified copy of $exportBusy…"
+                } else {
+                    "Saving a verified copy of $exportBusy…"
+                },
+                null,
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
         }
 
         if (currentRoot?.isFile == true && path.isEmpty()) {
@@ -1808,6 +2007,18 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         QuietButton("Keep offline") {
                             detail = null
                             pendingKeep = shown
+                        }
+                    }
+                }
+                if (!shown.missing && !shown.isDir && shown.fileId != null) {
+                    Row(Modifier.fillMaxWidth()) {
+                        QuietButton(
+                            if (detailHasDraft) "Save unsent copy" else "Save a copy",
+                            modifier = Modifier.weight(1f),
+                            enabled = exportBusy.isEmpty(),
+                        ) {
+                            detail = null
+                            beginSaveCopy(shown)
                         }
                     }
                 }

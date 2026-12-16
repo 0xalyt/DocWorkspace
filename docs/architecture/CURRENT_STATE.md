@@ -67,7 +67,7 @@ Phone (Room):
 | Table | Columns |
 | --- | --- |
 | `hosts` | id, name, baseUrl, routes, routeMeta, hiddenRoutes, manualRoutes, fingerprint, pairedAt |
-| `cache_entries` | fileId, hostId, rootId, relPath, name, size, rev, contentHash, localPath, cachedAt, lastAccess, pinned, pinReason, acknowledged, hostDeleted |
+| `cache_entries` | fileId, hostId, rootId, relPath, name, size, rev, contentHash, localPath, cachedAt, lastAccess, pinned, pinReason, acknowledged, hostDeleted, localSha256 |
 | `drafts` | fileId, baseRev, content, updatedAt |
 | `outbox` | opId, fileId, baseRev, content, hostHash, state, attempts, lastError, createdAt, lastAttemptAt, kind, rootId, dirPath, fileName |
 | `conflicts` | id, fileId, name, localContent, localBaseRev, hostRev, hostHash, reason, resolvedAt |
@@ -91,6 +91,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Paths: `paths::validate_rel` + canonicalisation; symlink escapes rejected in `protocol_tests`.
 - Diagnostics: both apps keep bounded local diagnostic events and export only user-reviewed redacted reports; nothing is telemetry or automatic upload.
 - Remote-access truth: Android treats routes as fallbacks, checks them on demand, and calls private-network reachability proven only after an authenticated pinned-certificate probe; saved routes alone are not proof.
+- Export truth: Android Save a copy uses the newest local draft snapshot or a SHA-256-proven cached copy, preflights corruption before destination creation, and requires the exported destination to read back byte-for-byte.
 - Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
 
 ## 6. What has been measured (this machine)
