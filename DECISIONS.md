@@ -789,3 +789,26 @@ Idempotency protects retries after lost responses; it is not a reason to weaken 
 ### Trade-offs
 - A first attempt cannot adopt a same-byte file that appears before the operation has a durable intent row. This is deliberate: the user is told the name is occupied rather than given a misleading success.
 - A tiny crash window around recording a rejection can still leave recovery dependent on operation state, but no committed or visible file is overwritten.
+
+---
+
+## A-31 — Batch Metadata Is A Transport Optimisation, Never A Lossy State Collapse
+
+**Status:** IMPLEMENTED IN BATCHED-METADATA-SYNC WORK
+
+**Category:** Android sync/Protocol correctness
+
+### Decision
+- A batch metadata response preserves the same meaning as the single-file metadata response. `OK` carries the full metadata shape plus an explicit status; it is not a reduced or approximate record.
+- `MISSING` means the host no longer has a live document with that id. The phone may mark its cached copy as removed on the PC, but it must keep local bytes available for recovery.
+- `UNAVAILABLE` means access is paused, revoked or otherwise unavailable to this device. It is not deletion and must never mark a file as removed on the PC.
+- An omitted file, malformed item, failed chunk or transport failure is a failed refresh for that file. Failure is uncertainty, not evidence of deletion.
+- Files with unsynced drafts, pending operations or open conflicts are not batch-refreshed at all; local work still wins over PC-side pulls.
+- The phone may fall back to one metadata request per file only when the host proves it does not know the batch endpoint. A network failure must not trigger a request storm.
+
+### Rationale
+Sync used to spend one network round trip per cached document before it could decide that nothing changed. Batching is necessary for a large workspace, but only if it preserves the distinction between deleted, unavailable and merely unreachable. Collapsing those states would turn a performance optimisation into silent data misrepresentation.
+
+### Trade-offs
+- A batch failure can leave some files unchecked even after earlier chunks succeeded. Those files are retried on a later sync rather than guessed at.
+- The host still reads metadata for each id inside one request. The saving is network round trips and TLS/HTTP overhead, not database work.

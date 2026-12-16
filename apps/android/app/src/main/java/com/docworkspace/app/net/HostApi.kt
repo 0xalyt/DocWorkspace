@@ -55,6 +55,19 @@ internal fun writeFileAsBase64(payload: File, sink: okio.BufferedSink) {
     }
 }
 
+/** The narrow surface sync refresh needs, so batching and fallback can be
+    tested without a TLS server. */
+interface MetadataRefreshClient {
+    fun meta(fileId: String): FileMetaDto
+    fun metaBatch(fileIds: List<String>): FileMetaBatchResponse
+    fun downloadTo(
+        fileId: String,
+        target: File,
+        expectedSize: Long,
+        onProgress: (written: Long, total: Long) -> Unit,
+    ): HostApi.DownloadResult
+}
+
 /**
  * Minimal HTTPS client: TLS 1.3/1.2, pinned to one certificate, Bearer token
  * auth. Every call is blocking; callers run it on Dispatchers.IO.
@@ -64,7 +77,7 @@ class HostApi(
     fingerprint: String,
     private val token: String? = null,
     connectTimeoutMs: Long = 8_000,
-) {
+) : MetadataRefreshClient {
     val baseUrl: String = baseUrl.trimEnd('/')
 
     private val gson = Gson()
@@ -156,8 +169,17 @@ class HostApi(
         DeletedRecoveryResponse::class.java,
     )
 
-    fun meta(fileId: String): FileMetaDto =
+    override fun meta(fileId: String): FileMetaDto =
         ApiJson.decode("/v1/file/$fileId", get("/v1/file/$fileId"), gson, FileMetaDto::class.java)
+
+    /** Batch metadata for files Android already caches. Missing, unavailable
+        and present files stay distinct in the host response. */
+    override fun metaBatch(fileIds: List<String>): FileMetaBatchResponse = ApiJson.decode(
+        "/v1/files/meta",
+        post("/v1/files/meta", gson.toJson(mapOf("file_ids" to fileIds))),
+        gson,
+        FileMetaBatchResponse::class.java,
+    )
 
     fun versions(fileId: String): List<VersionDto> = ApiJson.decode(
         "/v1/file/$fileId/versions",
@@ -199,11 +221,11 @@ class HostApi(
      * Nothing is promoted into place here: the caller verifies and moves the
      * file, so a failed download never destroys the previous verified copy.
      */
-    fun downloadTo(
+    override fun downloadTo(
         fileId: String,
         target: java.io.File,
-        expectedSize: Long = 0,
-        onProgress: (written: Long, total: Long) -> Unit = { _, _ -> },
+        expectedSize: Long,
+        onProgress: (written: Long, total: Long) -> Unit,
     ): DownloadResult {
         if (expectedSize <= WHOLE_RESPONSE_MAX_BYTES) {
             try {

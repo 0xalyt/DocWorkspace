@@ -38,6 +38,7 @@ machine. Nothing is described as working without a pointer to evidence.
 | GET | `/v1/tree?root_id&dir` | one folder's entries (live) |
 | GET | `/v1/files?root_id&dir` | flattened file list |
 | GET | `/v1/file/:id` | metadata |
+| POST | `/v1/files/meta` | batched metadata for up to 500 cached files; present, missing and unavailable stay distinct |
 | GET | `/v1/file/:id/download-info` | streaming integrity proof for ranged large download |
 | GET | `/v1/file/:id/content` | bytes, hash headers; whole response ≤64 MiB, bounded byte ranges above it |
 | POST | `/v1/ops` | replace_content / create_file / create_folder |

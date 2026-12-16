@@ -142,6 +142,40 @@ data class FileMetaDto(
     @SerializedName("access_mode") val accessMode: String = "EDIT",
 )
 
+data class FileMetaBatchItem(
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("status") val status: String = "MISSING",
+    @SerializedName("name") val name: String = "",
+    @SerializedName("rel_path") val relPath: String = "",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("content_hash") val contentHash: String = "",
+    @SerializedName("editable") val editable: Boolean = false,
+    @SerializedName("capability") val capability: String = "",
+    @SerializedName("mime") val mime: String = "",
+    @SerializedName("access_mode") val accessMode: String = "EDIT",
+) {
+    fun metaOrNull(): FileMetaDto? {
+        if (status != "OK") return null
+        return FileMetaDto(
+            fileId = fileId,
+            name = name,
+            relPath = relPath,
+            size = size,
+            rev = rev,
+            contentHash = contentHash,
+            editable = editable,
+            capability = capability,
+            mime = mime,
+            accessMode = accessMode,
+        )
+    }
+}
+
+data class FileMetaBatchResponse(
+    @SerializedName("files") val files: List<FileMetaBatchItem> = emptyList(),
+)
+
 data class DownloadInfoDto(
     @SerializedName("ok") val ok: Boolean = false,
     @SerializedName("file_id") val fileId: String = "",

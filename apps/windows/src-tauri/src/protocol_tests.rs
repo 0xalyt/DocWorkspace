@@ -2074,6 +2074,78 @@ async fn host_protocol_end_to_end() {
         b"# hello\n"
     );
 
+    // Batch metadata preserves the single-file meanings while costing one
+    // network request for a sync cohort: present, deleted/missing and paused
+    // are different states, and their order follows the request.
+    let older_deleted_id = recovery_rows
+        .iter()
+        .find(|row| row["rel_path"] == "older-delete.txt")
+        .and_then(|row| row["file_id"].as_str())
+        .expect("older deleted file id")
+        .to_string();
+    let (status, batch) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/files/meta",
+            Some(&token),
+            Some(json!({ "file_ids": [file_id, older_deleted_id, "never-existed"] })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let batch_rows = batch["files"].as_array().expect("batch rows");
+    assert_eq!(batch_rows.len(), 3);
+    assert_eq!(batch_rows[0]["file_id"], file_id);
+    assert_eq!(batch_rows[0]["status"], "OK");
+    assert_eq!(batch_rows[0]["rev"], 3);
+    assert_eq!(batch_rows[1]["file_id"], older_deleted_id);
+    assert_eq!(batch_rows[1]["status"], "MISSING");
+    assert!(batch_rows[1].get("content_hash").is_none());
+    assert_eq!(batch_rows[2]["file_id"], "never-existed");
+    assert_eq!(batch_rows[2]["status"], "MISSING");
+
+    index::set_paused(&root.root_id, true).unwrap();
+    let (status, paused_batch) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/files/meta",
+            Some(&token),
+            Some(json!({ "file_ids": [file_id] })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(paused_batch["files"][0]["status"], "UNAVAILABLE");
+    assert!(paused_batch["files"][0].get("content_hash").is_none());
+    index::set_paused(&root.root_id, false).unwrap();
+
+    let too_many: Vec<String> = (0..501).map(|index| format!("file-{index}")).collect();
+    let (status, too_many_body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/files/meta",
+            Some(&token),
+            Some(json!({ "file_ids": too_many })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(too_many_body["error"], "TOO_MANY_FILES");
+    let (status, _) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/files/meta",
+            None,
+            Some(json!({ "file_ids": [file_id] })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
     // The Windows window uses the same collision-refusing creation operation
     // as a phone, including its View-only guard. It is not a privileged local
     // shortcut around shared-folder rules.
@@ -2163,6 +2235,50 @@ fn empty_roots_is_an_object_with_an_empty_list() {
     assert!(body.is_object(), "root token must be an object");
     assert_eq!(body["roots"], json!([]));
     assert_eq!(body.as_object().unwrap().len(), 1);
+}
+
+/// The batch metadata fixture must be exactly the single-file metadata body
+/// plus a status, so the optimisation cannot drift into a different contract.
+#[test]
+fn shared_meta_batch_fixture_matches_host_metadata_shape() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../android/app/src/test/resources/fixtures/meta_batch_response.json"
+    ))
+    .expect("metadata batch fixture must be valid JSON");
+    let row = crate::index::FileRow {
+        id: "file-live".into(),
+        root_id: "root".into(),
+        rel_path: "notes.md".into(),
+        name: "notes.md".into(),
+        size: 128,
+        rev: 3,
+        content_hash: "abc123".into(),
+        deleted: false,
+    };
+    // This comparison fixes the editable/access fields independently of a
+    // database by checking every non-permission field exactly.
+    let mut expected = crate::server::file_meta_body(&row);
+    expected["status"] = json!("OK");
+    let fixture_live = fixture["files"][0].clone();
+    for key in [
+        "file_id",
+        "status",
+        "name",
+        "rel_path",
+        "size",
+        "rev",
+        "content_hash",
+        "capability",
+        "mime",
+    ] {
+        assert_eq!(fixture_live[key], expected[key], "field {key} drifted");
+    }
+    assert!(fixture_live["editable"].is_boolean());
+    assert!(fixture_live["access_mode"].is_string());
+    assert_eq!(fixture["files"][1]["status"], "MISSING");
+    assert!(fixture["files"][1].get("content_hash").is_none());
+    assert_eq!(fixture["files"][2]["status"], "UNAVAILABLE");
+    assert!(fixture["files"][2].get("content_hash").is_none());
 }
 
 /// The tree fixture must carry exactly the fields the host serialises, so a
