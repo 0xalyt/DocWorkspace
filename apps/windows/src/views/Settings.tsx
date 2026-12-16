@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, SkeletonRows } from '../components';
-import { formatBytes, plural, timeAgo } from '../format';
+import { formatBytes, formatTime, plural, timeAgo } from '../format';
 import { getAppearance, setAppearance, type Appearance } from '../theme';
-import type { HostInfo, ResourceDevice, Root, WorkspaceBackupSummary, WorkspaceStats } from '../types';
+import type { AutoBackupState, HostInfo, ResourceDevice, Root, WorkspaceBackupSummary, WorkspaceStats } from '../types';
 import fontLicense from '../assets/fonts/OFL.txt?raw';
 
 interface Props {
@@ -189,6 +189,8 @@ export function Settings({ host, notify, onChanged }: Props) {
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupActivity, setBackupActivity] = useState<string | null>(null);
   const [backupOutcome, setBackupOutcome] = useState<string | null>(null);
+  const [backupProblem, setBackupProblem] = useState<string | null>(null);
+  const [autoBackup, setAutoBackup] = useState<AutoBackupState | null>(null);
   const [appearance, setAppearanceState] = useState<Appearance>(() => getAppearance());
 
   const chooseAppearance = (next: Appearance) => {
@@ -212,11 +214,93 @@ export function Settings({ host, notify, onChanged }: Props) {
     void load();
   }, [load]);
 
+  const loadAutoBackup = useCallback(async () => {
+    try {
+      setAutoBackup(await api.automaticBackupState());
+    } catch {
+      // Backup status must not make the rest of Settings unavailable.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAutoBackup();
+    const timer = window.setInterval(() => void loadAutoBackup(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [loadAutoBackup]);
+
+  const configureAutomaticBackup = async () => {
+    try {
+      const directory = await api.pickWorkspaceBackupDestination();
+      if (!directory) return;
+      setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
+      const state = await api.configureAutomaticBackup(directory);
+      setAutoBackup(state);
+      notify('Automatic backups are on. The first backup starts shortly.', 'success');
+    } catch (e) {
+      setBackupProblem(api.errorText(e));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const toggleAutomaticBackup = async () => {
+    if (!autoBackup) return;
+    try {
+      setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
+      const state = await api.setAutomaticBackupEnabled(!autoBackup.enabled);
+      setAutoBackup(state);
+      notify(state.enabled ? 'Automatic backups resumed' : 'Automatic backups paused', 'success');
+    } catch (e) {
+      setBackupProblem(api.errorText(e));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const changeAutomaticBackupRetention = async (retentionCount: number) => {
+    try {
+      setBackupProblem(null);
+      setBackupOutcome(null);
+      const state = await api.setAutomaticBackupRetention(retentionCount);
+      setAutoBackup(state);
+    } catch (e) {
+      setBackupProblem(api.errorText(e));
+    }
+  };
+
+  const runAutomaticBackupNow = async () => {
+    try {
+      setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
+      setBackupActivity('Copying and verifying the workspace backup…');
+      const result = await api.runAutomaticBackupNow();
+      await loadAutoBackup();
+      setBackupOutcome(`Workspace backup saved to ${result.path}`);
+      notify(
+        `Workspace backup saved · ${plural(result.documents, 'document')} · ${plural(result.versions, 'revision')} · ${formatBytes(result.bytes)}`,
+        'success',
+      );
+    } catch (e) {
+      setBackupProblem(api.errorText(e));
+      await loadAutoBackup();
+    } finally {
+      setBackupBusy(false);
+      setBackupActivity(null);
+    }
+  };
+
   const exportWorkspaceBackup = async () => {
     try {
       const directory = await api.pickWorkspaceBackupDestination();
       if (!directory) return;
       setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
       setBackupActivity('Copying and verifying the workspace backup…');
       const result = await api.exportWorkspaceBackup(directory);
       setBackupOutcome(`Workspace backup saved to ${result.path}`);
@@ -225,7 +309,7 @@ export function Settings({ host, notify, onChanged }: Props) {
         'success',
       );
     } catch (e) {
-      setError(api.errorText(e));
+      setBackupProblem(api.errorText(e));
     } finally {
       setBackupBusy(false);
       setBackupActivity(null);
@@ -237,11 +321,13 @@ export function Settings({ host, notify, onChanged }: Props) {
       const path = await api.pickWorkspaceBackupFolder();
       if (!path) return;
       setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
       setBackupActivity('Checking every document and revision in the backup…');
       const summary = await api.inspectWorkspaceBackup(path);
       setWorkspaceBackup(summary);
     } catch (e) {
-      setError(api.errorText(e));
+      setBackupProblem(api.errorText(e));
     } finally {
       setBackupBusy(false);
       setBackupActivity(null);
@@ -252,12 +338,14 @@ export function Settings({ host, notify, onChanged }: Props) {
     if (!workspaceBackup) return;
     try {
       setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
       setBackupActivity('Preparing the verified workspace restore…');
       await api.stageWorkspaceRestore(workspaceBackup.path);
       setWorkspaceBackup(null);
       notify('Workspace restore ready. Restart DocWorkspace to use it.', 'success');
     } catch (e) {
-      setError(api.errorText(e));
+      setBackupProblem(api.errorText(e));
     } finally {
       setBackupBusy(false);
       setBackupActivity(null);
@@ -270,6 +358,8 @@ export function Settings({ host, notify, onChanged }: Props) {
       const destination = await api.pickDocumentRecoveryDestination();
       if (!destination) return;
       setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
       setBackupActivity('Recovering verified document copies…');
       const result = await api.extractWorkspaceDocuments(workspaceBackup.path, destination);
       setBackupOutcome(`Documents recovered to ${result.path}`);
@@ -279,7 +369,7 @@ export function Settings({ host, notify, onChanged }: Props) {
         'success',
       );
     } catch (e) {
-      setError(api.errorText(e));
+      setBackupProblem(api.errorText(e));
     } finally {
       setBackupBusy(false);
       setBackupActivity(null);
@@ -291,10 +381,12 @@ export function Settings({ host, notify, onChanged }: Props) {
       const directory = await api.pickBackupFolder();
       if (!directory) return;
       setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
       const result = await api.exportIndexBackup(directory);
       notify(`Index backup saved · ${formatBytes(result.bytes)}`, 'success');
     } catch (e) {
-      setError(api.errorText(e));
+      setBackupProblem(api.errorText(e));
     } finally {
       setBackupBusy(false);
     }
@@ -302,10 +394,12 @@ export function Settings({ host, notify, onChanged }: Props) {
 
   const chooseIndexRestore = async () => {
     try {
+      setBackupProblem(null);
+      setBackupOutcome(null);
       const path = await api.pickIndexBackupFile();
       if (path) setRestoreCandidate(path);
     } catch (e) {
-      setError(api.errorText(e));
+      setBackupProblem(api.errorText(e));
     }
   };
 
@@ -313,11 +407,13 @@ export function Settings({ host, notify, onChanged }: Props) {
     if (!restoreCandidate) return;
     try {
       setBackupBusy(true);
+      setBackupProblem(null);
+      setBackupOutcome(null);
       await api.stageIndexRestore(restoreCandidate);
       setRestoreCandidate(null);
       notify('Index restore ready. Restart DocWorkspace to use it.', 'success');
     } catch (e) {
-      setError(api.errorText(e));
+      setBackupProblem(api.errorText(e));
     } finally {
       setBackupBusy(false);
     }
@@ -799,8 +895,134 @@ export function Settings({ host, notify, onChanged }: Props) {
             A workspace backup contains the index, version history and a verified copy of every
             current shared document. It is not encrypted: keep it on a private drive. Restoring
             metadata never moves or deletes live documents; document copies are recovered explicitly
-            into a fresh folder. The private host key is not exported, so devices pair again on a replacement PC.
+            into a fresh folder. Backups must live outside approved folders, so a later scan cannot copy
+            older backups into a newer one. The private host key is not exported, so devices pair again on a replacement PC.
           </div>
+          <div style={{ marginTop: 14, paddingTop: 13, borderTop: '1px solid var(--line)' }}>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div>
+                <h3 style={{ margin: 0 }}>Automatic backups</h3>
+                <div className="small faint" style={{ marginTop: 3 }}>
+                  Once a day, in a private folder outside every shared folder.
+                </div>
+              </div>
+              {!autoBackup ? (
+                <Badge>Checking…</Badge>
+              ) : autoBackup.settings_error ? (
+                <Badge tone="danger">Needs attention</Badge>
+              ) : !autoBackup.directory ? (
+                <Badge tone="warning">Not set up</Badge>
+              ) : autoBackup.running ? (
+                <Badge>Running now</Badge>
+              ) : autoBackup.enabled ? (
+                <Badge tone="success">On</Badge>
+              ) : (
+                <Badge tone="warning">Paused</Badge>
+              )}
+            </div>
+
+            {!autoBackup ? (
+              <div className="small faint" style={{ marginTop: 9 }}>Checking automatic backup settings…</div>
+            ) : !autoBackup.directory ? (
+              <>
+                <p className="small muted" style={{ marginTop: 9, maxWidth: '68ch' }}>
+                  Choose where DocWorkspace keeps its own rolling disaster-recovery copies. Only backups
+                  made by this automatic system count toward retention; manual exports are never removed.
+                </p>
+                {autoBackup?.settings_error ? (
+                  <div className="small" style={{ color: 'var(--danger)', marginTop: 8, overflowWrap: 'anywhere' }}>
+                    {autoBackup.settings_error}. Choose the backup folder again to repair the local settings.
+                  </div>
+                ) : null}
+                <button className="btn btn-primary btn-sm" onClick={() => void configureAutomaticBackup()} disabled={backupBusy}>
+                  Set up automatic backups…
+                </button>
+              </>
+            ) : (
+              <>
+                <dl className="detail-rows" style={{ marginTop: 10 }}>
+                  <div className="detail-row">
+                    <dt>Destination</dt>
+                    <dd className="mono small" style={{ overflowWrap: 'anywhere' }}>{autoBackup.directory}</dd>
+                  </div>
+                  <div className="detail-row">
+                    <dt>Latest backup</dt>
+                    <dd>
+                      {autoBackup.last_success_at
+                        ? `${timeAgo(autoBackup.last_success_at)} · ${plural(autoBackup.documents, 'document')} · ${formatBytes(autoBackup.last_bytes)}`
+                        : 'Not completed yet'}
+                    </dd>
+                  </div>
+                  <div className="detail-row">
+                    <dt>Next backup</dt>
+                    <dd>
+                      {autoBackup.running
+                        ? 'Running now'
+                        : autoBackup.enabled
+                          ? autoBackup.next_due_at
+                            ? formatTime(autoBackup.next_due_at)
+                            : 'Soon'
+                          : 'Paused'}
+                    </dd>
+                  </div>
+                </dl>
+                {autoBackup.settings_error ? (
+                  <div className="small" style={{ color: 'var(--danger)', marginTop: 8, overflowWrap: 'anywhere' }}>
+                    {autoBackup.settings_error}. Choose the backup folder again to repair the local settings.
+                  </div>
+                ) : null}
+                {autoBackup.last_error ? (
+                  <div className="small" style={{ color: 'var(--danger)', marginTop: 8, overflowWrap: 'anywhere' }}>
+                    Last automatic backup failed{autoBackup.last_error_at ? ` ${timeAgo(autoBackup.last_error_at)}` : ''}: {autoBackup.last_error}
+                  </div>
+                ) : null}
+                {autoBackup.last_warning ? (
+                  <div className="small" style={{ color: 'var(--warning)', marginTop: 8, overflowWrap: 'anywhere' }}>
+                    {autoBackup.last_warning}
+                  </div>
+                ) : null}
+                {autoBackup.last_path ? (
+                  <div className="small faint" style={{ marginTop: 8, overflowWrap: 'anywhere' }}>
+                    Latest copy: <span className="mono">{autoBackup.last_path}</span>
+                  </div>
+                ) : null}
+                <div className="row" style={{ marginTop: 11, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button className="btn btn-sm" onClick={() => void runAutomaticBackupNow()} disabled={backupBusy || !autoBackup.enabled || autoBackup.running}>
+                    {autoBackup.running ? 'Backing up…' : 'Back up now'}
+                  </button>
+                  <button className="btn btn-ghost btn-sm" onClick={() => void configureAutomaticBackup()} disabled={backupBusy}>
+                    Change folder…
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void toggleAutomaticBackup()}
+                    disabled={backupBusy}
+                    aria-pressed={autoBackup.enabled}
+                  >
+                    {autoBackup.enabled ? 'Pause future backups' : 'Resume automatic backups'}
+                  </button>
+                  <label className="small faint" style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                    Keep
+                    <select
+                      className="access-select"
+                      value={autoBackup.retention_count}
+                      onChange={(event) => void changeAutomaticBackupRetention(Number(event.target.value))}
+                      aria-label="Automatic backups to keep"
+                      disabled={backupBusy}
+                    >
+                      {[1, 2, 3, 5, 7, 10].map((count) => (
+                        <option key={count} value={count}>{count}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="small faint" style={{ marginTop: 8 }}>
+                  Older automatic backups from this PC are removed only after a newer verified backup exists.
+                </div>
+              </>
+            )}
+          </div>
+
           <div className="row" style={{ marginTop: 12, flexWrap: 'wrap' }}>
             <button className="btn btn-sm" onClick={() => void exportWorkspaceBackup()} disabled={backupBusy}>
               {backupBusy ? 'Working…' : 'Export workspace backup'}
@@ -812,6 +1034,9 @@ export function Settings({ host, notify, onChanged }: Props) {
           {backupActivity ? <div className="small muted" style={{ marginTop: 10 }}>{backupActivity}</div> : null}
           {backupOutcome ? (
             <div className="small muted" style={{ marginTop: 10, overflowWrap: 'anywhere' }}>{backupOutcome}</div>
+          ) : null}
+          {backupProblem ? (
+            <div className="small" style={{ color: 'var(--danger)', marginTop: 10, overflowWrap: 'anywhere' }}>{backupProblem}</div>
           ) : null}
           <div className="small faint" style={{ marginTop: 10 }}>
             Every document and revision is checked against its recorded hash while exporting and

@@ -502,6 +502,38 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       return { running: true, port: host.port, url: host.url, proto_version: host.proto_version };
     case 'workspace_stats':
       return stats;
+    case 'automatic_backup_state':
+      return {
+        enabled: true,
+        directory: 'D:\\DocWorkspace Backups',
+        interval_hours: 24,
+        retention_count: 3,
+        running: false,
+        next_due_at: now + 7 * 60 * 60 * 1000,
+        last_attempt_at: now - 5 * 60 * 60 * 1000,
+        last_success_at: now - 5 * 60 * 60 * 1000,
+        last_error_at: 0,
+        last_error: null,
+        last_warning: null,
+        last_path: 'D:\\DocWorkspace Backups\\DocWorkspace-backup-2026-12-16-083000',
+        last_bytes: 42 * 1024 * 1024,
+        documents: 48,
+        versions: 137,
+        settings_error: null,
+      };
+    case 'configure_automatic_backup':
+    case 'set_automatic_backup_enabled':
+    case 'set_automatic_backup_retention':
+      return reply('automatic_backup_state', args);
+    case 'run_automatic_backup_now':
+      return {
+        path: 'D:\\DocWorkspace Backups\\DocWorkspace-backup-2026-12-16-110000',
+        bytes: 42 * 1024 * 1024,
+        documents: 48,
+        document_bytes: 31 * 1024 * 1024,
+        versions: 137,
+        version_bytes: 11 * 1024 * 1024,
+      };
     case 'export_workspace_backup':
       return {
         path: `${String(args.directory)}\\DocWorkspace-backup-20261216`,

@@ -211,9 +211,22 @@ fn read_manifest(path: &Path) -> Result<serde_json::Value> {
 /// hash recorded in that snapshot, so a race with a writer fails the export
 /// rather than producing a comforting but inconsistent backup.
 pub fn export_workspace_backup(directory: &Path) -> Result<serde_json::Value> {
+    export_workspace_backup_mode(directory, false)
+}
+
+/// A managed backup is one DocWorkspace may prune under the retention count
+/// the person chose for that backup destination. Manual exports are never
+/// pruned automatically.
+pub fn export_workspace_backup_mode(
+    directory: &Path,
+    automatic: bool,
+) -> Result<serde_json::Value> {
     let created_at = db::now_ms();
     let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
-    let final_dir = directory.join(format!("DocWorkspace-backup-{stamp}"));
+    let mut final_dir = directory.join(format!("DocWorkspace-backup-{stamp}"));
+    if final_dir.exists() {
+        final_dir = directory.join(format!("DocWorkspace-backup-{stamp}-{created_at}"));
+    }
     if final_dir.exists() {
         anyhow::bail!("a backup with this timestamp already exists; try again");
     }
@@ -289,6 +302,7 @@ pub fn export_workspace_backup(directory: &Path) -> Result<serde_json::Value> {
             "documents": { "count": document_count, "bytes": document_bytes },
             "versions": { "count": version_count, "bytes": version_bytes },
             "complete": true,
+            "automatic": automatic,
         });
         let manifest_text = serde_json::to_string_pretty(&manifest)?;
         util::atomic_write(&temp_dir.join("manifest.json"), manifest_text.as_bytes())

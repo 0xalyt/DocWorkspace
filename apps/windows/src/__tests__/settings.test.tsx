@@ -1,0 +1,102 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AutoBackupState } from '../types';
+
+const api = vi.hoisted(() => ({
+  addFiles: vi.fn(),
+  addFolder: vi.fn(),
+  automaticBackupState: vi.fn(),
+  autostartEnabled: vi.fn(),
+  configureAutomaticBackup: vi.fn(),
+  errorText: (error: unknown) => String(error),
+  exportIndexBackup: vi.fn(),
+  exportWorkspaceBackup: vi.fn(),
+  extractWorkspaceDocuments: vi.fn(),
+  indexRoots: vi.fn(),
+  inspectWorkspaceBackup: vi.fn(),
+  listResourceDevices: vi.fn(),
+  listRoots: vi.fn(),
+  pickBackupFolder: vi.fn(),
+  pickDocumentRecoveryDestination: vi.fn(),
+  pickFiles: vi.fn(),
+  pickFolders: vi.fn(),
+  pickIndexBackupFile: vi.fn(),
+  pickWorkspaceBackupDestination: vi.fn(),
+  pickWorkspaceBackupFolder: vi.fn(),
+  removeRoots: vi.fn(),
+  runAutomaticBackupNow: vi.fn(),
+  setAutomaticBackupEnabled: vi.fn(),
+  setAutomaticBackupRetention: vi.fn(),
+  setAutostart: vi.fn(),
+  setResourceDevice: vi.fn(),
+  setRootAccess: vi.fn(),
+  setRootPaused: vi.fn(),
+  stageIndexRestore: vi.fn(),
+  stageWorkspaceRestore: vi.fn(),
+  workspaceStats: vi.fn(),
+}));
+
+vi.mock('../api', () => api);
+
+import { Settings } from '../views/Settings';
+
+const state: AutoBackupState = {
+  enabled: true,
+  directory: 'D:\\DocWorkspace Backups',
+  interval_hours: 24,
+  retention_count: 3,
+  running: false,
+  next_due_at: Date.now() + 60_000,
+  last_attempt_at: Date.now() - 60_000,
+  last_success_at: Date.now() - 60_000,
+  last_error_at: 0,
+  last_error: null,
+  last_warning: null,
+  last_path: 'D:\\DocWorkspace Backups\\DocWorkspace-backup-2026-12-16-083000',
+  last_bytes: 42 * 1024 * 1024,
+  documents: 48,
+  versions: 137,
+  settings_error: null,
+};
+
+afterEach(cleanup);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.listRoots.mockResolvedValue([]);
+  api.workspaceStats.mockResolvedValue({
+    roots: 0,
+    files: 0,
+    total_bytes: 0,
+    pending_ops: 0,
+    conflicts: 0,
+    versions: 0,
+    backups_bytes: 0,
+    db_bytes: 0,
+    index_snapshot_bytes: 0,
+    index_snapshot_mtime: null,
+    data_dir: 'C:\\Data',
+  });
+  api.automaticBackupState.mockResolvedValue(state);
+  api.autostartEnabled.mockResolvedValue(false);
+  api.setAutomaticBackupEnabled.mockImplementation(async (enabled: boolean) => ({ ...state, enabled }));
+});
+
+describe('Settings automatic backup surface', () => {
+  it('shows the configured destination, latest backup and retention honestly', async () => {
+    render(<Settings host={null} notify={vi.fn()} onChanged={vi.fn()} />);
+
+    expect(await screen.findByText('Automatic backups')).toBeTruthy();
+    expect(screen.getByText('D:\\DocWorkspace Backups')).toBeTruthy();
+    expect(screen.getByText(/48 documents · 42(?:\.0)? MB/)).toBeTruthy();
+    expect((screen.getByLabelText('Automatic backups to keep') as HTMLSelectElement).value).toBe('3');
+    expect(screen.getByText(/Older automatic backups from this PC are removed only after a newer verified backup exists/)).toBeTruthy();
+  });
+
+  it('pauses automatic backups through the explicit control', async () => {
+    render(<Settings host={null} notify={vi.fn()} onChanged={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause future backups' }));
+    expect(api.setAutomaticBackupEnabled).toHaveBeenCalledWith(false);
+  });
+});

@@ -1,3 +1,4 @@
+mod auto_backup;
 mod backup;
 mod commands;
 mod db;
@@ -97,6 +98,7 @@ pub fn run() {
     }
     identity::get();
     watch::start();
+    auto_backup::start();
 
     tauri::async_runtime::spawn(async move {
         // A port can be held briefly by a crashed instance or the stack can be
@@ -208,6 +210,11 @@ pub fn run() {
             commands::restore_version,
             commands::purge_deleted_recovery,
             commands::workspace_stats,
+            commands::automatic_backup_state,
+            commands::configure_automatic_backup,
+            commands::set_automatic_backup_enabled,
+            commands::set_automatic_backup_retention,
+            commands::run_automatic_backup_now,
             commands::export_workspace_backup,
             commands::inspect_workspace_backup,
             commands::extract_workspace_documents,
