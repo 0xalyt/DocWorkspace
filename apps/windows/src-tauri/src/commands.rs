@@ -458,6 +458,21 @@ pub fn restore_version(version_id: String) -> Result<serde_json::Value, String> 
 }
 
 #[tauri::command]
+pub fn export_index_backup(directory: String) -> Result<serde_json::Value, String> {
+    let snapshot = db::snapshot_index().map_err(|e| format!("{e:#}"))?;
+    let name = format!("docworkspace-index-backup-{}.db", db::now_ms());
+    let target = std::path::PathBuf::from(directory).join(name);
+    std::fs::copy(&snapshot, &target).map_err(|e| format!("Could not copy the index backup: {e}"))?;
+    Ok(json!({ "path": target.to_string_lossy(), "bytes": std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0) }))
+}
+
+#[tauri::command]
+pub fn stage_index_restore(path: String) -> Result<serde_json::Value, String> {
+    let staged = db::stage_index_restore(std::path::Path::new(&path)).map_err(|e| format!("{e:#}"))?;
+    Ok(json!({ "path": staged.to_string_lossy(), "restart_required": true }))
+}
+
+#[tauri::command]
 pub fn workspace_stats() -> serde_json::Value {
     let conn = db::db().conn();
     // Every count is scoped to shares that still exist. A database written by an

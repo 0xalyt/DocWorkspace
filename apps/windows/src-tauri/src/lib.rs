@@ -77,6 +77,9 @@ fn show_main_window(app: &tauri::AppHandle) {
 }
 
 pub fn run() {
+    if let Err(e) = db::apply_staged_index_restore() {
+        eprintln!("[db] staged index restore was not applied: {e:#}");
+    }
     let _ = db::db();
     let report = recovery::run_startup_recovery();
     if let Ok(text) = serde_json::to_string(&report) {
@@ -193,6 +196,8 @@ pub fn run() {
             commands::restore_version,
             commands::purge_deleted_recovery,
             commands::workspace_stats,
+            commands::export_index_backup,
+            commands::stage_index_restore,
             commands::recent_files,
             commands::activity,
             commands::acknowledge_conflict,

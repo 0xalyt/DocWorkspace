@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api';
-import { Badge, Banner, Empty, Icon, SkeletonRows } from '../components';
+import { Badge, Banner, Dialog, Empty, Icon, SkeletonRows } from '../components';
 import { formatBytes, plural, timeAgo } from '../format';
 import { getAppearance, setAppearance, type Appearance } from '../theme';
 import type { HostInfo, ResourceDevice, Root, WorkspaceStats } from '../types';
@@ -184,6 +184,8 @@ export function Settings({ host, notify, onChanged }: Props) {
   const [devices, setDevices] = useState<ResourceDevice[] | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showLicenses, setShowLicenses] = useState(false);
+  const [restoreCandidate, setRestoreCandidate] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
   const [appearance, setAppearanceState] = useState<Appearance>(() => getAppearance());
 
   const chooseAppearance = (next: Appearance) => {
@@ -206,6 +208,43 @@ export function Settings({ host, notify, onChanged }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const exportIndexBackup = async () => {
+    try {
+      const directory = await api.pickBackupFolder();
+      if (!directory) return;
+      setBackupBusy(true);
+      const result = await api.exportIndexBackup(directory);
+      notify(`Index backup saved · ${formatBytes(result.bytes)}`, 'success');
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const chooseIndexRestore = async () => {
+    try {
+      const path = await api.pickIndexBackupFile();
+      if (path) setRestoreCandidate(path);
+    } catch (e) {
+      setError(api.errorText(e));
+    }
+  };
+
+  const stageIndexRestore = async () => {
+    if (!restoreCandidate) return;
+    try {
+      setBackupBusy(true);
+      await api.stageIndexRestore(restoreCandidate);
+      setRestoreCandidate(null);
+      notify('Index restore ready. Restart DocWorkspace to use it.', 'success');
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
 
   const reportGrants = useCallback(
     (added: number, skipped: { path: string; reason: string }[], label: string) => {
@@ -755,6 +794,14 @@ export function Settings({ host, notify, onChanged }: Props) {
                   shares, pairing and history after index corruption. Both stay on this PC, so a
                   lost disk still takes them with it.
                 </div>
+                <div className="row" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+                  <button className="btn btn-sm" onClick={() => void exportIndexBackup()} disabled={backupBusy}>
+                    Export index backup
+                  </button>
+                  <button className="btn btn-ghost btn-sm" onClick={() => void chooseIndexRestore()} disabled={backupBusy}>
+                    Restore index backup…
+                  </button>
+                </div>
               </>
             )}
           </section>
@@ -962,6 +1009,29 @@ export function Settings({ host, notify, onChanged }: Props) {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {restoreCandidate ? (
+        <Dialog
+          title="Restore this index backup?"
+          onClose={() => setRestoreCandidate(null)}
+          actions={
+            <>
+              <button className="btn btn-ghost" onClick={() => setRestoreCandidate(null)} disabled={backupBusy}>
+                Cancel
+              </button>
+              <button className="btn btn-primary" onClick={() => void stageIndexRestore()} disabled={backupBusy}>
+                {backupBusy ? 'Preparing…' : 'Prepare restore'}
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">
+            The backup is checked before use, then applied the next time DocWorkspace starts. The
+            current index is preserved first. Documents are not moved or deleted.
+          </p>
+          <p className="mono small" style={{ overflowWrap: 'anywhere' }}>{restoreCandidate}</p>
+        </Dialog>
       ) : null}
 
       {deviceRoot ? (

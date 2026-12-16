@@ -542,7 +542,7 @@ Delete needs to feel decisive without becoming unrecoverable. Mixing deliberatel
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary.
 
 
 ---
@@ -587,3 +587,25 @@ WireGuard commonly uses ordinary private IP ranges, so address-only classificati
 ### Trade-offs
 - Interface naming is not perfectly uniform across operating systems, so unknown names still fall back to conservative address classification.
 - Route metadata must be migrated and kept fresh on Android, adding a small amount of protocol and storage complexity.
+
+
+---
+
+## A-22 — An Exported Index Backup Protects Metadata, Not Document Bytes
+
+**Status:** IMPLEMENTED IN PORTABLE INDEX-BACKUP WORK
+
+**Category:** Data protection/Recovery UX
+
+### Decision
+- The user may export the rolling SQLite index snapshot to a folder they choose, including a folder on another drive.
+- The user may choose an exported index backup for restore. The file must pass SQLite integrity and schema checks, then it is staged and applied only on the next application start; the pre-restore index is preserved first.
+- An exported index backup contains workspace metadata such as approved roots, file index rows, version references, operations and device records. It does not contain the document bytes or the separate version-backup files.
+- The interface must describe this boundary plainly and must never call the export a complete workspace backup.
+
+### Rationale
+Metadata loss can strand pairing and history even when documents survive. A portable metadata copy is useful and small, but presenting it as full disaster recovery would be false because documents and version payload bytes live outside the SQLite file.
+
+### Trade-offs
+- Restore requires an application restart, because replacing a live SQLite database in place would risk corruption and inconsistent state.
+- A complete disaster-recovery archive would need a larger explicit format including selected payload data.
