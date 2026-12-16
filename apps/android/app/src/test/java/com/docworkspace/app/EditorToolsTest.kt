@@ -131,7 +131,7 @@ class EditorToolsTest {
         val result = EditorTools.replaceAll("a a a", "a", "aa")
         assertEquals("aa aa aa", result.text)
         assertEquals(3, result.replacements)
-        assertEquals(6, result.selectionStart)
+        assertEquals(8, result.selectionStart)
     }
 
     @Test
@@ -216,6 +216,12 @@ class EditorToolsTest {
             "{\n  \"a\": 1,\n  \"b\": [\n    true,\n    null\n  ],\n  \"c\": \"x\\ny\"\n}",
             result.formatted,
         )
+    }
+
+    @Test
+    fun jsonFormattingKeepsWhetherTheSourceEndedInANewline() {
+        assertEquals("{\n  \"a\": 1\n}\n", EditorTools.formatJson("{\"a\":1}\n").formatted)
+        assertEquals("{\n  \"a\": 1\n}", EditorTools.formatJson("{\"a\":1}").formatted)
     }
 
     @Test

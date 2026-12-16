@@ -227,7 +227,7 @@ object EditorTools {
             out.append(text, cursor, match.first)
             out.append(replacement)
             cursor = match.last + 1
-            lastEnd = cursor - query.length + replacement.length
+            lastEnd = out.length
         }
         out.append(text, cursor, text.length)
         return ReplaceResult(out.toString(), matches.size, lastEnd, lastEnd)
@@ -373,7 +373,8 @@ object EditorTools {
         val (value, issue) = parseJson(text)
         if (value == null) return JsonFormatResult(null, issue ?: JsonIssue("Not valid JSON", 0, 1, 1))
         if (text.isBlank()) return JsonFormatResult(null, JsonIssue("There is nothing to format", 0, 1, 1))
-        return JsonFormatResult(renderJson(value), null)
+        val trailingNewline = text.endsWith("\n") || text.endsWith('\r')
+        return JsonFormatResult(renderJson(value) + if (trailingNewline) "\n" else "", null)
     }
 
     /**

@@ -4,6 +4,7 @@ import {
   useDeferredValue,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,14 @@ import {
 import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
 import { formatBytes, formatTime, textStats } from '../format';
+import {
+  findMatches,
+  formatJson,
+  jsonIssueLabel,
+  replaceAllMatches,
+  replaceRange,
+  validateJson,
+} from '../editorTools';
 import { mergeTextareaEdit, preferredLineEnding, textareaValue } from '../lineEndings';
 import { MarkdownView } from '../markdown';
 import type { DocumentView, VersionInfo } from '../types';
@@ -18,6 +27,10 @@ import type { DocumentView, VersionInfo } from '../types';
 /** Past this size the built-in textarea is the wrong instrument, and the
  *  editor says so rather than stalling on every keystroke. */
 const LARGE_DOCUMENT_BYTES = 2 * 1024 * 1024;
+/* Painting every match in a very repetitive document would create thousands
+   of DOM nodes. Past this point the active match remains truthful and the
+   count still reports every match. */
+const MAX_PAINTED_MATCHES = 200;
 
 interface Props {
   doc: DocumentView | null;
@@ -72,6 +85,16 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmConflict, setConfirmConflict] = useState<'reload' | 'mine' | null>(null);
   const [closing, setClosing] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replacement, setReplacement] = useState('');
+  const [matchCase, setMatchCase] = useState(false);
+  const [findIndex, setFindIndex] = useState(0);
+  const [replaceNote, setReplaceNote] = useState<string | null>(null);
+  const [jsonNote, setJsonNote] = useState<string | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const highlightRef = useRef<HTMLPreElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
 
   const docId = doc?.file_id ?? null;
 
@@ -87,6 +110,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     setMarkdownPreview(false);
     setConfirmClose(false);
     setConfirmConflict(null);
+    setFindOpen(false);
+    setFindQuery('');
+    setReplacement('');
+    setMatchCase(false);
+    setFindIndex(0);
+    setReplaceNote(null);
+    setJsonNote(null);
   }, [docId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Looking before restoring. The old button restored blind, which made version
@@ -138,6 +168,156 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   // HTML textareas canonicalise CRLF to LF. The model keeps the document's
   // bytes; only this derived value is allowed to be LF-only.
   const editorValue = useMemo(() => textareaValue(text), [text]);
+  const json = doc?.name.toLowerCase().endsWith('.json') ?? false;
+  const matches = useMemo(
+    () => (findOpen ? findMatches(editorValue, findQuery, matchCase) : []),
+    [editorValue, findOpen, findQuery, matchCase],
+  );
+  const activeMatchIndex = matches.length === 0 ? 0 : Math.min(findIndex, matches.length - 1);
+  const highlightSegments = useMemo(() => {
+    if (!findOpen || matches.length === 0) return [];
+    const parts: Array<{ key: string; text: string; match: boolean; active: boolean }> = [];
+    const activeMatch = matches[activeMatchIndex];
+    const painted = matches.length <= MAX_PAINTED_MATCHES ? matches : activeMatch ? [activeMatch] : [];
+    let cursor = 0;
+    painted.forEach((match, index) => {
+      if (match.start > cursor) {
+        parts.push({ key: `plain-${index}`, text: editorValue.slice(cursor, match.start), match: false, active: false });
+      }
+      parts.push({
+        key: `match-${index}`,
+        text: editorValue.slice(match.start, match.end),
+        match: true,
+        active: match === activeMatch,
+      });
+      cursor = match.end;
+    });
+    // A zero-width tail keeps the mirror height honest when the document ends
+    // in a newline; it is invisible and starts after every real match.
+    parts.push({ key: 'tail', text: `${editorValue.slice(cursor)}\u200b`, match: false, active: false });
+    return parts;
+  }, [activeMatchIndex, editorValue, findOpen, matches]);
+  const jsonIssue = useMemo(() => (json ? validateJson(counted) : null), [counted, json]);
+  const jsonChecking = json && counted !== text;
+
+  const applyTextareaValue = useCallback((nextValue: string) => {
+    setText((current) => mergeTextareaEdit(current, nextValue, preferredLineEnding(current)));
+  }, []);
+
+  const selectMatchWithoutStealingFocus = useCallback((match: { start: number; end: number }) => {
+    const area = textareaRef.current;
+    if (!area) return;
+    // The visible highlight is painted by the mirror layer below; this DOM
+    // selection remains the editing target when the user returns to the text.
+    area.setSelectionRange(match.start, match.end);
+  }, []);
+
+  const selectMatch = useCallback(
+    (index: number) => {
+      const match = matches[index];
+      if (!match) return;
+      selectMatchWithoutStealingFocus(match);
+    },
+    [matches, selectMatchWithoutStealingFocus],
+  );
+
+  const showMatch = useCallback(
+    (index: number) => {
+      if (matches.length === 0) return;
+      const wrapped = (index + matches.length) % matches.length;
+      setFindIndex(wrapped);
+      selectMatch(wrapped);
+    },
+    [matches.length, selectMatch],
+  );
+
+  const updateFindQuery = useCallback(
+    (value: string) => {
+      setFindQuery(value);
+      setFindIndex(0);
+      const first = findMatches(editorValue, value, matchCase)[0];
+      if (first) selectMatchWithoutStealingFocus(first);
+    },
+    [editorValue, matchCase, selectMatchWithoutStealingFocus],
+  );
+
+  const updateMatchCase = useCallback(
+    (next: boolean) => {
+      setMatchCase(next);
+      setFindIndex(0);
+      const first = findMatches(editorValue, findQuery, next)[0];
+      if (first) selectMatchWithoutStealingFocus(first);
+    },
+    [editorValue, findQuery, selectMatchWithoutStealingFocus],
+  );
+
+  const replaceCurrent = useCallback(() => {
+    const match = matches[activeMatchIndex];
+    if (!match || readOnly) return;
+    const replaced = replaceRange(editorValue, match, replacement);
+    applyTextareaValue(replaced.text);
+    setReplaceNote('Replaced 1');
+    setFindIndex(0);
+    window.requestAnimationFrame(() => {
+      const area = textareaRef.current;
+      if (!area) return;
+      area.focus();
+      area.setSelectionRange(replaced.caret, replaced.caret);
+    });
+  }, [activeMatchIndex, applyTextareaValue, editorValue, matches, readOnly, replacement]);
+
+  const replaceEveryMatch = useCallback(() => {
+    if (readOnly || !findQuery) return;
+    const result = replaceAllMatches(editorValue, findQuery, replacement, matchCase);
+    if (result.replacements === 0) {
+      setReplaceNote('No matches');
+      return;
+    }
+    applyTextareaValue(result.text);
+    setReplaceNote(`${result.replacements} replaced`);
+    setFindIndex(0);
+    window.requestAnimationFrame(() => {
+      const area = textareaRef.current;
+      if (!area) return;
+      area.focus();
+      area.setSelectionRange(result.caret, result.caret);
+    });
+  }, [applyTextareaValue, editorValue, findQuery, matchCase, readOnly, replacement]);
+
+  const syncHighlight = useCallback(() => {
+    const area = textareaRef.current;
+    const layer = highlightRef.current;
+    if (!area || !layer) return;
+    layer.style.width = `${area.clientWidth}px`;
+    layer.style.height = `${area.clientHeight}px`;
+    layer.scrollTop = area.scrollTop;
+    layer.scrollLeft = area.scrollLeft;
+  }, []);
+
+  useLayoutEffect(() => {
+    syncHighlight();
+    const area = textareaRef.current;
+    if (!area || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(syncHighlight);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [docId, markdownPreview, syncHighlight, tooLarge]);
+
+  useLayoutEffect(() => {
+    syncHighlight();
+  }, [editorValue, findOpen, findIndex, matches, syncHighlight]);
+
+  const formatDocumentJson = useCallback(() => {
+    if (!json || readOnly) return;
+    const result = formatJson(text);
+    if (!result.formatted) {
+      setJsonNote('Fix the JSON before formatting');
+      return;
+    }
+    const newline = preferredLineEnding(text);
+    setText(result.formatted.replace(/\n/g, newline));
+    setJsonNote('Formatted');
+  }, [json, readOnly, text]);
 
   const save = useCallback(
     async (baseRevOverride?: number): Promise<boolean> => {
@@ -192,14 +372,38 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && key === 's') {
         event.preventDefault();
         void saveRef.current();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && (key === 'f' || key === 'h') && !tooLarge && !markdownPreview) {
+        event.preventDefault();
+        setFindOpen(true);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [markdownPreview, tooLarge]);
+
+  useEffect(() => {
+    if (!findOpen) return;
+    findInputRef.current?.focus();
+    findInputRef.current?.select();
+  }, [findOpen]);
+
+  useEffect(() => {
+    if (replaceNote === null) return;
+    const timer = window.setTimeout(() => setReplaceNote(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [replaceNote]);
+
+  useEffect(() => {
+    if (jsonNote === null) return;
+    const timer = window.setTimeout(() => setJsonNote(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [jsonNote]);
 
   const requestClose = () => {
     if (dirty) {
@@ -323,6 +527,26 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               </button>
             </div>
           ) : null}
+          {!tooLarge && !(markdown && markdownPreview) ? (
+            <button
+              className="btn"
+              onClick={() => setFindOpen((open) => !open)}
+              aria-pressed={findOpen}
+              title="Find and replace (Ctrl+F)"
+            >
+              Find
+            </button>
+          ) : null}
+          {json && !tooLarge ? (
+            <button
+              className="btn"
+              onClick={formatDocumentJson}
+              disabled={readOnly}
+              title="Validate and format this JSON with two-space indentation"
+            >
+              Format JSON
+            </button>
+          ) : null}
           <button className="btn" onClick={() => void loadVersions()} disabled={saving}>
             History
           </button>
@@ -422,6 +646,91 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
         ) : null}
 
         <div className="card editor-wrap">
+          {findOpen && !tooLarge ? (
+            <div className="editor-find" role="search" aria-label="Find and replace">
+              <label className="editor-find-field">
+                <span>Find</span>
+                <input
+                  ref={findInputRef}
+                  value={findQuery}
+                  onChange={(event) => updateFindQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      showMatch(activeMatchIndex + (event.shiftKey ? -1 : 1));
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault();
+                      setFindOpen(false);
+                      textareaRef.current?.focus();
+                    }
+                  }}
+                  aria-label="Find in document"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <span className="small faint editor-find-count" aria-live="polite">
+                {findQuery
+                  ? matches.length > 0
+                    ? `${activeMatchIndex + 1} of ${matches.length}`
+                    : 'No matches'
+                  : 'Type to find'}
+              </span>
+              <button className="btn btn-sm" onClick={() => showMatch(activeMatchIndex - 1)} disabled={matches.length === 0}>
+                Previous
+              </button>
+              <button className="btn btn-sm" onClick={() => showMatch(activeMatchIndex + 1)} disabled={matches.length === 0}>
+                Next
+              </button>
+              <button
+                className="btn btn-sm"
+                aria-pressed={matchCase}
+                aria-label="Match case"
+                onClick={() => updateMatchCase(!matchCase)}
+                title="Match case"
+              >
+                Aa
+              </button>
+              <label className="editor-find-field editor-replace-field">
+                <span>Replace</span>
+                <input
+                  value={replacement}
+                  onChange={(event) => setReplacement(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      replaceCurrent();
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault();
+                      setFindOpen(false);
+                      textareaRef.current?.focus();
+                    }
+                  }}
+                  aria-label="Replace with"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={readOnly}
+                />
+              </label>
+              <button className="btn btn-sm" onClick={replaceCurrent} disabled={readOnly || matches.length === 0}>
+                Replace
+              </button>
+              <button className="btn btn-sm" onClick={replaceEveryMatch} disabled={readOnly || matches.length === 0}>
+                Replace all
+              </button>
+              {replaceNote ? <span className="small muted">{replaceNote}</span> : null}
+              <button
+                className="btn btn-sm btn-ghost editor-find-close"
+                onClick={() => {
+                  setFindOpen(false);
+                  textareaRef.current?.focus();
+                }}
+                aria-label="Close find and replace"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
           {tooLarge ? (
             <div className="card-pad">
               <Banner tone="warning">
@@ -446,20 +755,42 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               {markdown && markdownPreview ? (
                 <MarkdownView source={text} />
               ) : (
-                <textarea
-                  className={`editor ${data ? 'editor-mono' : 'editor-prose'}`}
-                  value={editorValue}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setText((current) =>
-                      mergeTextareaEdit(current, next, preferredLineEnding(current)),
-                    );
-                  }}
-                  readOnly={readOnly}
-                  spellCheck={!data}
-                  placeholder="Start typing…"
-                  aria-label={`Contents of ${doc.name}`}
-                />
+                <div className="editor-shell">
+                  {highlightSegments.length > 0 ? (
+                    <pre
+                      ref={highlightRef}
+                      className={`editor editor-highlight ${data ? 'editor-mono' : 'editor-prose'}`}
+                      aria-hidden="true"
+                    >
+                      {highlightSegments.map((part) =>
+                        part.match ? (
+                          <mark key={part.key} className={part.active ? 'is-active' : undefined}>
+                            {part.text}
+                          </mark>
+                        ) : (
+                          <span key={part.key}>{part.text}</span>
+                        ),
+                      )}
+                    </pre>
+                  ) : null}
+                  <textarea
+                    ref={textareaRef}
+                    className={`editor ${data ? 'editor-mono' : 'editor-prose'}`}
+                    value={editorValue}
+                    onChange={(event) => applyTextareaValue(event.target.value)}
+                    onScroll={syncHighlight}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape' && findOpen) {
+                        event.preventDefault();
+                        setFindOpen(false);
+                      }
+                    }}
+                    readOnly={readOnly}
+                    spellCheck={!data}
+                    placeholder="Start typing…"
+                    aria-label={`Contents of ${doc.name}`}
+                  />
+                </div>
               )}
             </div>
           )}
@@ -472,6 +803,15 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               {lines} {lines === 1 ? 'line' : 'lines'} · {words} {words === 1 ? 'word' : 'words'} ·{' '}
               UTF-8
             </span>
+            {json ? (
+              <span
+                className={`small json-state ${jsonChecking ? '' : jsonIssue ? 'is-invalid' : 'is-valid'}`}
+                title={jsonIssue ? jsonIssueLabel(jsonIssue) : undefined}
+              >
+                {jsonChecking ? 'Checking JSON…' : jsonIssue ? `JSON · ${jsonIssueLabel(jsonIssue)}` : 'Valid JSON'}
+              </span>
+            ) : null}
+            {jsonNote ? <span className="small muted">{jsonNote}</span> : null}
             <div className="spacer" />
             <span className={`save-state ${saveTone}`}>
               <span className="dot" aria-hidden />
