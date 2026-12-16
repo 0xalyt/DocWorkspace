@@ -91,8 +91,11 @@ class FileStore(context: Context) {
     }
 
     /**
-     * Promotes a fully verified temporary download into place. Same-directory
-     * rename first, with a copy fallback for filesystems without atomic moves.
+     * Promotes a fully verified temporary download into place. Temporary files
+     * are always siblings of their target, so replacement can stay a same-disk
+     * rename. If the filesystem refuses both atomic and ordinary replacement,
+     * the verified temp and existing target are left intact for the caller to
+     * clean up or retry; this method never partially overwrites a good document.
      */
     fun promote(temp: File, target: File) {
         target.parentFile?.mkdirs()
@@ -105,11 +108,16 @@ class FileStore(context: Context) {
             )
             return
         } catch (_: Exception) {
-            // fall through to the portable path
+            // Some filesystems can replace without promising atomicity.
         }
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
+        try {
+            java.nio.file.Files.move(
+                temp.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (error: Exception) {
+            throw java.io.IOException("the verified file could not replace its target", error)
         }
     }
 
