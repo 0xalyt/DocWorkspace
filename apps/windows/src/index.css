@@ -2162,7 +2162,8 @@ button.status-pill {
 .details {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   animation: reveal 200ms var(--ease) both;
 }
 
@@ -2222,6 +2223,7 @@ button.status-pill {
 
 .details-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 14px 16px 0;
 }
@@ -2229,6 +2231,64 @@ button.status-pill {
 .details-hint {
   padding: 10px 16px 16px;
 }
+
+.danger-text {
+  color: var(--danger);
+}
+
+.details-history {
+  margin: 14px 12px 0;
+  padding: 11px 10px 10px;
+  border-top: 1px solid var(--line);
+}
+
+.details-history-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.history-row {
+  padding: 8px 0;
+}
+
+.history-row + .history-row {
+  border-top: 1px solid var(--line);
+}
+
+.history-main {
+  min-width: 0;
+}
+
+.history-title {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.history-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.history-preview pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 
 .details-blank {
   display: flex;
