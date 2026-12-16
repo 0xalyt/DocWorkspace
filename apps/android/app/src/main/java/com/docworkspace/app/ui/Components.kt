@@ -451,6 +451,7 @@ fun QuietButton(
     text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    destructive: Boolean = false,
     onClick: () -> Unit,
 ) {
     TextButton(
@@ -461,7 +462,7 @@ fun QuietButton(
         Text(
             text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (enabled) DocColors.Accent else DocColors.Faint,
+            color = if (!enabled) DocColors.Faint else if (destructive) DocColors.Danger else DocColors.Accent,
         )
     }
 }
