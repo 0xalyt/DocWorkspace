@@ -178,6 +178,7 @@ pub fn run() {
             commands::read_document,
             commands::save_document,
             commands::list_versions,
+            commands::deleted_recovery,
             commands::read_version,
             commands::restore_version,
             commands::workspace_stats,

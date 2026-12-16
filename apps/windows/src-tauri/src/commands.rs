@@ -384,6 +384,14 @@ pub fn list_versions(file_id: String) -> Vec<serde_json::Value> {
 /// The bytes behind a history row, so a restore is a choice made after seeing
 /// what comes back rather than a guess. Small enough to look at, and verified
 /// against the recorded hash so a damaged backup is reported as damaged.
+/// Recovery rows for files deleted from one approved share. The local host
+/// interface is already trusted; network clients use the authenticated server
+/// route instead of this command.
+#[tauri::command]
+pub fn deleted_recovery(root_id: String) -> Vec<serde_json::Value> {
+    versions::deleted_with_snapshots(&root_id)
+}
+
 #[tauri::command]
 pub fn read_version(version_id: String) -> Result<serde_json::Value, String> {
     versions::read(&version_id)

@@ -94,6 +94,7 @@ export type SaveResult =
       conflict_name: string;
     }
   | { status: 'REJECTED'; op_id: string; error: string; detail: string }
+  | { status: 'UNKNOWN'; op_id: string; detail?: string }
   | { status: 'IN_PROGRESS'; op_id: string };
 
 export interface ScanSummary {
@@ -136,6 +137,21 @@ export interface DeleteResult {
   name: string;
   kind: string;
   restorable: boolean;
+}
+
+export interface DeletedRecovery {
+  file_id: string;
+  rel_path: string;
+  name: string;
+  size: number;
+  rev: number;
+  deleted_kind: string;
+  version_id: string;
+  version_rev: number;
+  version_size: number;
+  created_at: number;
+  device_name: string;
+  backup_available: boolean;
 }
 
 export interface VersionInfo {
