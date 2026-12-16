@@ -40,6 +40,20 @@ class PairingPayloadTest {
     }
 
     @Test
+    fun wireguardInterfaceEvidenceMakesAnRfc1918RoutePrivate() {
+        val payload = PairingPayloadParser.parse(
+            """
+            {"v":1,"url":"https://192.168.1.20:47821","code":"123456","fp":"$fingerprint",
+             "urls":["https://10.8.0.2:47821"],
+             "route_info":[{"url":"https://10.8.0.2:47821","interface":"wg0"}]}
+            """.trimIndent(),
+        )
+
+        assertEquals("wg0", payload?.routeInterfaces?.get("https://10.8.0.2:47821"))
+        assertEquals("https://10.8.0.2:47821", payload?.routes?.get(1))
+    }
+
+    @Test
     fun rejectsPlainHttpAsThePrimaryRoute() {
         assertNull(
             PairingPayloadParser.parse(

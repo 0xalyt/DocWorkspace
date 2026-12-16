@@ -18,6 +18,13 @@ pub struct DocumentView {
     pub editable: bool,
 }
 
+fn route_info(port: u16) -> Vec<serde_json::Value> {
+    identity::reachable_routes(port)
+        .into_iter()
+        .map(|(url, interface)| json!({ "url": url, "interface": interface }))
+        .collect()
+}
+
 #[tauri::command]
 pub fn host_info() -> serde_json::Value {
     let ident = identity::get();
@@ -30,6 +37,7 @@ pub fn host_info() -> serde_json::Value {
         // Every interface the PC answers on, so a user on another network can
         // copy the overlay address instead of guessing it.
         "urls": identity::reachable_urls(port),
+        "route_info": route_info(port),
         "fingerprint": ident.fingerprint,
         "proto_version": crate::server::PROTO_VERSION,
         "app_version": env!("CARGO_PKG_VERSION"),
@@ -41,6 +49,7 @@ pub fn host_info() -> serde_json::Value {
 fn pairing_qr_payload(
     url: &str,
     urls: &[String],
+    routes: &[serde_json::Value],
     code: &str,
     fingerprint: &str,
     host_name: &str,
@@ -52,6 +61,10 @@ fn pairing_qr_payload(
         // Every interface the PC answers on. The phone still pins the
         // certificate; these are only candidate routes to that same identity.
         "urls": urls,
+        // Optional interface evidence. Identity is still the pinned
+        // certificate; this only lets the phone describe WireGuard/Tailscale
+        // honestly when the IP range alone is ambiguous.
+        "route_info": routes,
         "code": code,
         "fp": fingerprint,
         "host": host_name,
@@ -102,9 +115,11 @@ pub fn create_pairing_session() -> Result<serde_json::Value, String> {
 
     let url = identity::local_url(port);
     let urls = identity::reachable_urls(port);
+    let routes = route_info(port);
     let qr_payload = pairing_qr_payload(
         &url,
         &urls,
+        &routes,
         &code,
         &ident.fingerprint,
         &ident.host_name,
@@ -117,6 +132,7 @@ pub fn create_pairing_session() -> Result<serde_json::Value, String> {
         "expires_at": expires_at,
         "url": url,
         "urls": urls,
+        "route_info": routes,
         "fingerprint": ident.fingerprint,
         "host_name": ident.host_name,
         "qr_payload": qr_payload,
@@ -165,7 +181,7 @@ pub fn list_devices() -> Vec<serde_json::Value> {
                 .query_map([&device_id], |row| row.get::<_, String>(0))
                 .map(|rows| rows.filter_map(|r| r.ok()).collect())
                 .unwrap_or_default();
-            json!({
+            serde_json::json!({
                 "device_id": device_id,
                 "name": name,
                 "paired_at": paired_at,
@@ -686,9 +702,14 @@ mod tests {
             "https://192.168.1.20:47821".to_string(),
             "https://100.64.0.2:47821".to_string(),
         ];
+        let route_info = vec![
+            serde_json::json!({"url": urls[0], "interface": "Ethernet"}),
+            serde_json::json!({"url": urls[1], "interface": "Tailscale"}),
+        ];
         let payload = super::pairing_qr_payload(
             &urls[0],
             &urls,
+            &route_info,
             "123456",
             &"a".repeat(64),
             "PC",
@@ -698,6 +719,7 @@ mod tests {
         assert_eq!(json["url"], urls[0]);
         assert_eq!(json["urls"][0], urls[0]);
         assert_eq!(json["urls"][1], urls[1]);
+        assert_eq!(json["route_info"][1]["interface"], "Tailscale");
         assert_eq!(json["fp"], "a".repeat(64));
     }
 }

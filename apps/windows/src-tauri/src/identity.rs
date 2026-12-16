@@ -199,26 +199,37 @@ pub fn local_url(port: u16) -> String {
 /// what lets the phone reach the same PC from another network. The phone pins
 /// the certificate, not the name, so any of these URLs pairs the same way.
 pub fn reachable_urls(port: u16) -> Vec<String> {
-    let mut out = Vec::new();
+    reachable_routes(port).into_iter().map(|route| route.0).collect()
+}
+
+/// Every route with the OS interface name that produced it. WireGuard often
+/// uses ordinary RFC-1918 addresses, so the phone cannot infer the network
+/// kind honestly from the address alone; the interface name is evidence, not
+/// identity, and is safe to advertise.
+pub fn reachable_routes(port: u16) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
     if port == 0 {
         return out;
     }
-    if let Ok(ip) = local_ip_address::local_ip() {
-        out.push(format!("https://{ip}:{port}"));
-    }
     if let Ok(list) = local_ip_address::list_afinet_netifas() {
-        for (_, ip) in list {
+        for (interface, ip) in list {
             if !ip.is_ipv4() || ip.is_loopback() {
                 continue;
             }
             let url = format!("https://{ip}:{port}");
-            if !out.contains(&url) {
-                out.push(url);
+            if !out.iter().any(|(existing, _)| existing == &url) {
+                out.push((url, interface));
             }
         }
     }
+    if let Ok(ip) = local_ip_address::local_ip() {
+        let url = format!("https://{ip}:{port}");
+        if !out.iter().any(|(existing, _)| existing == &url) {
+            out.insert(0, (url, String::new()));
+        }
+    }
     if out.is_empty() {
-        out.push(format!("https://127.0.0.1:{port}"));
+        out.push((format!("https://127.0.0.1:{port}"), String::new()));
     }
     out
 }

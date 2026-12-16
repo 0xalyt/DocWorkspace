@@ -258,6 +258,10 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         // list as its routes, so a network change falls back to the next
         // address instead of going dark until the user edits it.
         "urls": identity::reachable_urls(state.port),
+        "route_info": identity::reachable_routes(state.port)
+            .into_iter()
+            .map(|(url, interface)| json!({ "url": url, "interface": interface }))
+            .collect::<Vec<_>>(),
     }))
 }
 

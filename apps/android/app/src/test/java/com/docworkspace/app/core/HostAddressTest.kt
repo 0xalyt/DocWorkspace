@@ -157,4 +157,34 @@ class HostAddressTest {
             HostAddress.routeKind("https://pc.example.com:47821"),
         )
     }
+
+    @Test
+    fun interfaceEvidenceCanIdentifyWireguardWithoutChangingIdentityRules() {
+        assertEquals(
+            HostAddress.RouteKind.LOCAL_NETWORK,
+            HostAddress.routeKind("https://10.8.0.2:47821"),
+        )
+        assertEquals(
+            HostAddress.RouteKind.PRIVATE_OVERLAY,
+            HostAddress.routeKind("https://10.8.0.2:47821", "wg0"),
+        )
+        assertEquals(
+            HostAddress.RouteKind.PRIVATE_OVERLAY,
+            HostAddress.routeKind("https://10.8.0.2:47821", "Tailscale"),
+        )
+    }
+
+    @Test
+    fun routeMetaRoundTripsOnlyUsableUrls() {
+        val encoded = HostAddress.encodeRouteMeta(
+            mapOf(
+                "https://10.8.0.2:47821" to "wg0",
+                "not a url" to "bad",
+            ),
+        )
+        assertEquals(
+            mapOf("https://10.8.0.2:47821" to "wg0"),
+            HostAddress.decodeRouteMeta(encoded),
+        )
+    }
 }

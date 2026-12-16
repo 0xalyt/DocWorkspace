@@ -125,8 +125,10 @@ export function Devices({ host }: Props) {
   const remaining = session ? Math.max(0, Math.floor((session.expires_at - now) / 1000)) : 0;
   const expired = session !== null && remaining === 0;
   const advertisedRoutes = host?.urls?.length ? host.urls : host?.url ? [host.url] : [];
-  const privateRoutes = advertisedRoutes.filter((url) => routeKind(url) === 'private');
-  const customRoutes = advertisedRoutes.filter((url) => routeKind(url) === 'custom');
+  const routeInterfaces = new Map((host?.route_info ?? []).map((route) => [route.url, route.interface]));
+  const kindOf = (url: string) => routeKind(url, routeInterfaces.get(url) ?? '');
+  const privateRoutes = advertisedRoutes.filter((url) => kindOf(url) === 'private');
+  const customRoutes = advertisedRoutes.filter((url) => kindOf(url) === 'custom');
   const remoteRoutes = [...privateRoutes, ...customRoutes];
   const active = devices.filter((d) => !d.revoked);
   const revoked = devices.filter((d) => d.revoked);
@@ -274,7 +276,7 @@ export function Devices({ host }: Props) {
                         ?.filter((url) => url !== session.url)
                         .map((url) => (
                           <div className="pair-hand-row" key={url}>
-                            <span className="pair-hand-label">{routeKindLabel(routeKind(url))}</span>
+                            <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
                             <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
                             <button
                               className="btn btn-sm btn-ghost"
@@ -386,7 +388,7 @@ export function Devices({ host }: Props) {
                   <div className="stack" style={{ gap: 6, marginTop: 9 }}>
                     {remoteRoutes.slice(0, 3).map((url) => (
                       <div className="pair-hand-row" key={url}>
-                        <span className="pair-hand-label">{routeKindLabel(routeKind(url))}</span>
+                        <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
                         <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
                         <button className="btn btn-sm btn-ghost" onClick={() => void copy(url)}>
                           {copied === url ? 'Copied' : 'Copy'}

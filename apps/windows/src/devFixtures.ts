@@ -32,6 +32,11 @@ const host: HostInfo = {
   host_name: 'STUDIO-PC',
   port: 53317,
   url: 'https://192.168.1.24:53317',
+  urls: ['https://192.168.1.24:53317', 'https://10.8.0.2:53317'],
+  route_info: [
+    { url: 'https://192.168.1.24:53317', interface: 'Ethernet' },
+    { url: 'https://10.8.0.2:53317', interface: 'wg0' },
+  ],
   fingerprint: 'A4:9F:2C:71:8E:5B:36:D0:12:9C:7A:4E:B8:65:10:F3',
   proto_version: '1',
   app_version: '1.1.0',

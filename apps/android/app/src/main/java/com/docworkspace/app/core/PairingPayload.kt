@@ -6,6 +6,7 @@ import com.google.gson.JsonParser
 data class PairingPayload(
     val url: String,
     val routes: List<String>,
+    val routeInterfaces: Map<String, String>,
     val code: String,
     val fingerprint: String,
     val hostName: String,
@@ -45,20 +46,30 @@ object PairingPayloadParser {
             .lowercase()
         if (fingerprint.length != 64) return null
 
+        val routeInterfaces = mutableMapOf<String, String>()
+        json.get("route_info")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { element ->
+            if (!element.isJsonObject) return@forEach
+            val obj = element.asJsonObject
+            val route = HostAddress.parse(obj.get("url")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty())
+            val interfaceName = obj.get("interface")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+            if (route != null && interfaceName.isNotBlank()) routeInterfaces[route] = interfaceName
+        }
+
         // Keep the PC's primary LAN route first, then any private overlay,
         // then the remaining LAN/custom addresses. Away from home the first
         // miss therefore leads directly to the route most likely to work,
         // instead of walking every stale interface on the PC.
         val ordered = mutableListOf(primary)
         ordered += routes.drop(1).filter {
-            HostAddress.routeKind(it) == HostAddress.RouteKind.PRIVATE_OVERLAY
+            HostAddress.routeKind(it, routeInterfaces[it]) == HostAddress.RouteKind.PRIVATE_OVERLAY
         }
         ordered += routes.drop(1).filter {
-            HostAddress.routeKind(it) != HostAddress.RouteKind.PRIVATE_OVERLAY
+            HostAddress.routeKind(it, routeInterfaces[it]) != HostAddress.RouteKind.PRIVATE_OVERLAY
         }
         return PairingPayload(
             url = primary,
             routes = ordered,
+            routeInterfaces = routeInterfaces,
             code = code,
             fingerprint = fingerprint,
             hostName = text("host"),

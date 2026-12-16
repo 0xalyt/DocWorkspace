@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DatabaseMigrationTest {
     @Test
-    fun migration6To9KeepsQueuedWorkAndAddsPayloadShareAndResumeFields() {
+    fun migration6To10KeepsQueuedWorkAndAddsHostRouteEvidence() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(TEST_DB)
         val callback = object : SupportSQLiteOpenHelper.Callback(6) {
@@ -24,6 +24,11 @@ class DatabaseMigrationTest {
                 // The v6 outbox shape, copied from exported schema 6.json. The
                 // migration itself is then executed against real SQLite rather
                 // than asserted from source text.
+                db.execSQL(
+                    "CREATE TABLE hosts (" +
+                        "id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, baseUrl TEXT NOT NULL, " +
+                        "routes TEXT NOT NULL DEFAULT '', fingerprint TEXT NOT NULL, pairedAt INTEGER NOT NULL)",
+                )
                 db.execSQL(
                     "CREATE TABLE outbox (" +
                         "opId TEXT NOT NULL PRIMARY KEY, fileId TEXT NOT NULL, baseRev INTEGER NOT NULL, " +
@@ -53,7 +58,7 @@ class DatabaseMigrationTest {
         )
 
         com.docworkspace.app.data.AppDatabase.MIGRATIONS
-            .filter { it.startVersion >= 6 && it.endVersion <= 9 }
+            .filter { it.startVersion >= 6 && it.endVersion <= 10 }
             .sortedBy { it.startVersion }
             .forEach { it.migrate(raw) }
 
@@ -68,6 +73,13 @@ class DatabaseMigrationTest {
         }
         raw.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shares'").use { cursor ->
             assertEquals(true, cursor.moveToFirst())
+        }
+        raw.query("PRAGMA table_info(hosts)").use { cursor ->
+            var sawRouteMeta = false
+            while (cursor.moveToNext()) {
+                if (cursor.getString(1) == "routeMeta") sawRouteMeta = true
+            }
+            assertEquals(true, sawRouteMeta)
         }
         raw.close()
         helper.close()
