@@ -499,6 +499,20 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       return roots;
     case 'list_dir':
       return entries[`${String(args.rootId)}::${String(args.dir ?? '')}`] ?? [];
+    case 'share_files': {
+      const prefix = `${String(args.rootId)}::`;
+      const files = Object.entries(entries)
+        .filter(([key]) => key.startsWith(prefix))
+        .flatMap(([, value]) => value)
+        .filter((entry) => entry.kind === 'file');
+      return {
+        root_id: String(args.rootId),
+        total: files.length,
+        total_bytes: files.reduce((sum, entry) => sum + entry.size, 0),
+        truncated: false,
+        files,
+      };
+    }
     case 'index_roots':
       return scan;
     case 'recent_files':

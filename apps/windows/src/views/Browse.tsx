@@ -164,6 +164,14 @@ export function Browse({
     version: VersionInfo;
   } | null>(null);
   const [query, setQuery] = useState('');
+  const [searchScope, setSearchScope] = useState<'folder' | 'share'>('folder');
+  const [shareInventory, setShareInventory] = useState<{
+    rootId: string;
+    files: Entry[];
+    truncated: boolean;
+  } | null>(null);
+  const [shareInventoryLoading, setShareInventoryLoading] = useState(false);
+  const [shareInventoryError, setShareInventoryError] = useState<string | null>(null);
   const [sort, setSort] = useState<SortKey>('name');
   const [filter, setFilter] = useState<FilterKey>('all');
   const [selected, setSelected] = useState<string[]>([]);
@@ -264,6 +272,40 @@ export function Browse({
       cancelled = true;
     };
   }, [rootId, dir, lastScan, reloadKey]);
+
+  useEffect(() => {
+    setShareInventory(null);
+    setShareInventoryError(null);
+  }, [rootId, lastScan, reloadKey]);
+
+  const shareSearching = searchScope === 'share' && query.trim().length > 0;
+
+  useEffect(() => {
+    if (!shareSearching || !rootId || shareInventory?.rootId === rootId) return;
+    let cancelled = false;
+    setShareInventoryLoading(true);
+    api
+      .shareFiles(rootId)
+      .then((inventory) => {
+        if (!cancelled) {
+          setShareInventory({
+            rootId,
+            files: inventory.files,
+            truncated: inventory.truncated,
+          });
+          setShareInventoryError(null);
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setShareInventoryError(api.errorText(e));
+      })
+      .finally(() => {
+        if (!cancelled) setShareInventoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rootId, shareInventory?.rootId, shareSearching]);
 
   useEffect(() => {
     if (!rootId) {
@@ -616,10 +658,16 @@ export function Browse({
     rememberRowCount('files', entries.length);
   }, [entries.length]);
 
+  const searchEntries = shareSearching ? shareInventory?.files ?? [] : entries;
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return entries
-      .filter((entry) => !needle || entry.name.toLowerCase().includes(needle))
+    return searchEntries
+      .filter(
+        (entry) =>
+          !needle ||
+          entry.name.toLowerCase().includes(needle) ||
+          (shareSearching && entry.rel_path.toLowerCase().includes(needle)),
+      )
       .filter((entry) => matchesFilter(entry, filter))
       .slice()
       .sort((a, b) => {
@@ -628,7 +676,7 @@ export function Browse({
         if (sort === 'size') return b.size - a.size;
         return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
       });
-  }, [entries, filter, query, sort]);
+  }, [searchEntries, filter, query, shareSearching, sort]);
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedEntries = useMemo(
@@ -1172,8 +1220,24 @@ export function Browse({
               onClick={() => setReloadKey((value) => value + 1)}
               disabled={loading}
             />
+            <div className="scope-switch" role="group" aria-label="Search scope">
+              <button
+                className="filter-chip"
+                aria-pressed={searchScope === 'folder'}
+                onClick={() => setSearchScope('folder')}
+              >
+                Folder
+              </button>
+              <button
+                className="filter-chip"
+                aria-pressed={searchScope === 'share'}
+                onClick={() => setSearchScope('share')}
+              >
+                Entire share
+              </button>
+            </div>
             <SearchField
-              label="Search this folder"
+              label={searchScope === 'share' ? 'Search this share' : 'Search this folder'}
               value={query}
               onChange={setQuery}
               hotkey="Ctrl F"
@@ -1267,10 +1331,19 @@ export function Browse({
               ))}
               {filtered ? (
                 <span className="small faint filter-count" role="status" aria-live="polite">
-                  {visible.length} of {entries.length}
+                  {visible.length} of {searchEntries.length}
                 </span>
               ) : null}
             </div>
+          ) : null}
+
+          {shareSearching && shareInventoryError ? (
+            <Banner tone="warning">The whole share could not be searched. {shareInventoryError}</Banner>
+          ) : null}
+          {shareSearching && !shareInventoryLoading && shareInventory?.truncated ? (
+            <Banner tone="warning">
+              This share is large, so search is limited to the first {plural(shareInventory.files.length, 'indexed file')}.
+            </Banner>
           ) : null}
 
           {recoveryError ? (
@@ -1478,11 +1551,11 @@ export function Browse({
               }
             >
               {filtered
-                ? 'Try a different word or type, or clear the filters to see everything in this folder.'
+                ? 'Try a different word or type, or clear the filters to see everything here.'
                 : 'Documents added here appear after a scan. Hidden files and dependency folders are skipped.'}
             </Empty>
           ) : (
-            <div role="table" aria-label="Documents in this folder" aria-rowcount={visible.length}>
+            <div role="table" aria-label={shareSearching ? "Documents in this share" : "Documents in this folder"} aria-rowcount={visible.length}>
               <div className="doc-head" role="row">
                 <span role="columnheader">Name</span>
                 <span className="num" role="columnheader">
@@ -1528,8 +1601,8 @@ export function Browse({
                       onRowKey(event, index);
                     }}
                     aria-selected={isSelected}
-                    aria-label={`${entry.name}, ${kindLabel(entry)}${isSelected ? ', selected' : ''}`}
-                    title="Double-click or press Enter to open · Right-click for actions"
+                    aria-label={`${entry.name}${shareSearching && parentOf(entry.rel_path) ? `, in ${parentOf(entry.rel_path)}` : ''}, ${kindLabel(entry)}${isSelected ? ', selected' : ''}`}
+                    title={shareSearching ? `${entry.rel_path} · double-click or press Enter to open` : 'Double-click or press Enter to open · Right-click for actions'}
                   >
                     <span className="doc-name" role="cell">
                       <span className={`row-check ${isSelected ? 'is-on' : ''}`} aria-hidden>
@@ -1549,7 +1622,10 @@ export function Browse({
                         ) : entry.kind === 'file' && !entry.file_id ? (
                           <span className="item-sub">Waiting for a scan</span>
                         ) : (
-                          <span className="item-sub row-purpose">
+                          <span className={`item-sub row-purpose ${shareSearching ? 'share-path' : ''}`}>
+                            {shareSearching && parentOf(entry.rel_path)
+                              ? `${parentOf(entry.rel_path)} · `
+                              : ''}
                             {kindLabel(entry)} · {timeAgo(entry.mtime)}
                           </span>
                         )}
