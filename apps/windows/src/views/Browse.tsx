@@ -17,7 +17,7 @@ import {
 import { FILTERS, matchesFilter } from '../fileFilters';
 import type { FilterKey } from '../fileFilters';
 import { formatBytes, plural, timeAgo } from '../format';
-import { canPreviewRecovery, snapshotEligible } from '../recovery';
+import { canPreviewRecovery } from '../recovery';
 import type {
   DeleteResult,
   DeletedRecovery,
@@ -1995,9 +1995,6 @@ function DeleteDialog({
   const [busy, setBusy] = useState(false);
   const folders = entries.filter((entry) => entry.kind === 'folder').length;
   const files = entries.length - folders;
-  const hasUnrestorableFile = entries.some(
-    (entry) => entry.kind === 'file' && !snapshotEligible(entry.size),
-  );
 
   const submit = async () => {
     if (busy) return;
@@ -2038,9 +2035,7 @@ function DeleteDialog({
     >
       <p className="small muted">
         {files > 0
-          ? hasUnrestorableFile
-            ? 'Deleted files leave this folder. Files up to 8 MB keep a restorable copy; larger files will not.'
-            : 'Deleted files leave this folder. Each selected file keeps a restorable copy in version history.'
+          ? 'Deleted files leave this folder. Each selected file keeps a restorable copy in version history; if that copy cannot be written, the delete is refused instead.'
           : 'This removes the selected folders.'}
         {folders > 0 ? ' Folders are only removed when they are empty.' : ''}
       </p>

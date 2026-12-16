@@ -58,7 +58,6 @@ import androidx.core.content.FileProvider
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.EntryRefresh
-import com.docworkspace.app.core.RecoveryPolicy
 import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
@@ -585,7 +584,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             controller.setNotice(
                 if (failedPaths.isEmpty()) "Deleted on the PC" else "Some documents were not deleted",
                 if (failedPaths.isEmpty()) {
-                    "$succeeded document${if (succeeded == 1) "" else "s"} removed from the Windows folder. Restorable copies stay in version history where available."
+                    "$succeeded document${if (succeeded == 1) "" else "s"} removed from the Windows folder. Deleted files keep restorable copies in version history."
                 } else {
                     "$succeeded deleted; ${failedPaths.size} failed. Rows that failed stay selected; nothing else was changed."
                 },
@@ -1941,10 +1940,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 append(
                     when {
                         deleteTarget.isDir -> "A folder must be empty first, and removing it does not create a restorable copy."
-                        RecoveryPolicy.snapshotEligible(deleteTarget.size) ->
-                            "This file keeps a restorable copy in version history."
                         else ->
-                            "This file is too large for version history, so deleting it will not leave a restorable copy."
+                            "This file keeps a restorable copy in version history. If that copy cannot be written, the delete is refused instead."
                     },
                 )
                 if (hasUnreconciledLocalWork(deleteTarget.fileId?.let { states[it] })) {
@@ -1972,7 +1969,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         if (searchScope == "share") loadShareInventory(root, force = true)
                         controller.setNotice(
                             "Deleted on the PC",
-                            "${deleteTarget.name} is gone from its Windows folder.",
+                            "${deleteTarget.name} is gone from its Windows folder." +
+                                (if (!deleteTarget.isDir && deleteTarget.fileId != null) {
+                                    " A verified copy remains in Review."
+                                } else {
+                                    ""
+                                }),
                             Tone.INFO,
                         )
                     }.onFailure { error ->

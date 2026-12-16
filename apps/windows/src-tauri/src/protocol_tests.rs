@@ -35,6 +35,26 @@ fn request(
     }
 }
 
+fn restore_bytes(
+    op_id: String,
+    device_id: &str,
+    file_id: String,
+    bytes: &[u8],
+) -> anyhow::Result<ops::Outcome> {
+    let path = std::env::temp_dir().join(format!("dw-restore-test-{}", uuid::Uuid::now_v7()));
+    std::fs::write(&path, bytes).unwrap();
+    let result = ops::restore_content(
+        op_id,
+        device_id.to_string(),
+        file_id,
+        &path,
+        util::blake3_hex(bytes),
+        bytes.len() as i64,
+    );
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
 async fn send(router: &axum::Router, request: Request<Body>) -> (StatusCode, serde_json::Value) {
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();
@@ -1576,12 +1596,11 @@ async fn host_protocol_end_to_end() {
 
     // Roll back to the snapshot: the file comes back, verified.
     let bytes = std::fs::read(&snapshot.1).unwrap();
-    let outcome = ops::restore_content(
+    let outcome = restore_bytes(
         uuid::Uuid::now_v7().to_string(),
-        "windows-host".to_string(),
+        "windows-host",
         solo_id.clone(),
-        bytes.clone(),
-        util::blake3_hex(&bytes),
+        &bytes,
     )
     .unwrap();
     match outcome {
@@ -1594,12 +1613,11 @@ async fn host_protocol_end_to_end() {
 
     // A restore never clobbers an edit made outside the app.
     std::fs::write(&solo, b"edited outside the app\n").unwrap();
-    let refused = ops::restore_content(
+    let refused = restore_bytes(
         uuid::Uuid::now_v7().to_string(),
-        "windows-host".to_string(),
+        "windows-host",
         solo_id.clone(),
-        bytes.clone(),
-        util::blake3_hex(&bytes),
+        &bytes,
     )
     .unwrap();
     match refused {
@@ -1733,12 +1751,11 @@ async fn host_protocol_end_to_end() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    ops::restore_content(
+    restore_bytes(
         uuid::Uuid::now_v7().to_string(),
-        "windows-host".to_string(),
+        "windows-host",
         report_id.clone(),
-        kept.clone(),
-        util::blake3_hex(&kept),
+        &kept,
     )
     .unwrap();
     assert_eq!(
@@ -1776,6 +1793,88 @@ async fn host_protocol_end_to_end() {
     .expect("empty snapshot restores");
     assert_eq!(empty_restore["outcome"]["status"], "APPLIED");
     assert_eq!(std::fs::read(fileops_dir.join("empty.txt")).unwrap(), b"");
+
+    // A deliberate delete is a move of custody, not a small-file-only feature:
+    // the bytes leave the shared folder and live in verified recovery storage,
+    // so recovery must not stop at the ordinary edit-history cap.
+    let large_size = index::SNAPSHOT_MAX_BYTES as usize + 123;
+    let large_bytes: Vec<u8> = (0..large_size).map(|i| (i % 251) as u8).collect();
+    std::fs::write(fileops_dir.join("large-video.bin"), &large_bytes).unwrap();
+    index::scan_roots().unwrap();
+    let large = index::list_dir(&fileops_root.root_id, "")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == "large-video.bin")
+        .expect("large file is indexed");
+    let large_id = large.file_id.clone().expect("indexed large file");
+    let large_deleted = index::delete_entry(&fileops_root.root_id, "large-video.bin").unwrap();
+    assert!(large_deleted.restorable, "a large file delete is restorable");
+    let large_recovery = versions::deleted_with_snapshots(&fileops_root.root_id)
+        .into_iter()
+        .find(|row| row["file_id"] == large_id)
+        .expect("large file appears in recovery");
+    assert_eq!(large_recovery["version_size"], large_size as i64);
+    let large_version = large_recovery["version_id"].as_str().unwrap().to_string();
+    let large_restore = versions::restore(
+        &large_version,
+        "windows-host",
+        uuid::Uuid::now_v7().to_string(),
+    )
+    .expect("large snapshot restores without loading through the API boundary");
+    assert_eq!(large_restore["outcome"]["status"], "APPLIED");
+    assert_eq!(
+        std::fs::read(fileops_dir.join("large-video.bin")).unwrap(),
+        large_bytes,
+        "large restored bytes match exactly"
+    );
+
+    // If the scan was stale, the delete snapshot still describes the bytes that
+    // were actually on disk and carries the file forward instead of mislabeling
+    // those bytes as the older indexed revision.
+    std::fs::write(fileops_dir.join("drift.txt"), b"indexed bytes").unwrap();
+    index::scan_roots().unwrap();
+    let drift = index::list_dir(&fileops_root.root_id, "")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == "drift.txt")
+        .expect("drift file is indexed");
+    let drift_id = drift.file_id.clone().expect("indexed drift file");
+    std::fs::write(fileops_dir.join("drift.txt"), b"changed after the scan").unwrap();
+    index::delete_entry(&fileops_root.root_id, "drift.txt").unwrap();
+    let drift_recovery = versions::deleted_with_snapshots(&fileops_root.root_id)
+        .into_iter()
+        .find(|row| row["file_id"] == drift_id)
+        .expect("externally changed deleted file appears in recovery");
+    assert_eq!(drift_recovery["version_rev"], drift.rev + 1);
+    let drift_version = drift_recovery["version_id"].as_str().unwrap().to_string();
+
+    // A deleted file never silently overwrites a different file that appeared
+    // at its old path. The user must move that newcomer first.
+    std::fs::write(fileops_dir.join("drift.txt"), b"somebody else's new file").unwrap();
+    let occupied = versions::restore(
+        &drift_version,
+        "windows-host",
+        uuid::Uuid::now_v7().to_string(),
+    )
+    .expect("occupied restore is reported");
+    assert_eq!(occupied["outcome"]["status"], "REJECTED");
+    assert_eq!(occupied["outcome"]["error"], "FILE_EXISTS");
+    assert_eq!(
+        std::fs::read(fileops_dir.join("drift.txt")).unwrap(),
+        b"somebody else's new file"
+    );
+    std::fs::remove_file(fileops_dir.join("drift.txt")).unwrap();
+    let drift_restore = versions::restore(
+        &drift_version,
+        "windows-host",
+        uuid::Uuid::now_v7().to_string(),
+    )
+    .expect("drift snapshot restores");
+    assert_eq!(drift_restore["outcome"]["status"], "APPLIED");
+    assert_eq!(
+        std::fs::read(fileops_dir.join("drift.txt")).unwrap(),
+        b"changed after the scan"
+    );
 
     // Devices name their identity and the shares they may actually read.
     let devices = crate::commands::list_devices();
