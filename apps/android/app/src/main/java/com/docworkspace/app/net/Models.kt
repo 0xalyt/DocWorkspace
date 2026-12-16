@@ -160,6 +160,7 @@ data class RecoverableDeleteDto(
     @SerializedName("created_at") val createdAt: Long = 0,
     @SerializedName("device_name") val deviceName: String = "",
     @SerializedName("backup_available") val backupAvailable: Boolean = false,
+    @SerializedName("deleted_at") val deletedAt: Long = 0,
 )
 
 data class DeletedRecoveryResponse(

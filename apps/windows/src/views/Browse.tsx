@@ -1184,7 +1184,7 @@ export function Browse({
                           <div className="recovery-main">
                             <strong>{item.name}</strong>
                             <span className="small faint">
-                              Revision {item.version_rev} · {timeAgo(item.created_at)} ·{' '}
+                              Revision {item.version_rev} · {timeAgo(item.deleted_at)} ·{' '}
                               {formatBytes(item.version_size)}
                             </span>
                             <span className="small faint mono recovery-path">{item.rel_path}</span>

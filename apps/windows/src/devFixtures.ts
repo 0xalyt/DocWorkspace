@@ -563,6 +563,7 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
           created_at: now - 34 * MIN,
           device_name: 'This PC',
           backup_available: true,
+          deleted_at: now - 35 * MIN,
         },
       ];
     case 'read_version':

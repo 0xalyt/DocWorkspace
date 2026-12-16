@@ -152,6 +152,7 @@ export interface DeletedRecovery {
   created_at: number;
   device_name: string;
   backup_available: boolean;
+  deleted_at: number;
 }
 
 export interface VersionInfo {

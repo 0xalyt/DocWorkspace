@@ -97,7 +97,7 @@ fun ConflictsScreen(controller: AppController) {
                     failedRoots += root.name
                 }
             }
-            recoveries = items.sortedBy { it.entry.relPath.lowercase() }
+            recoveries = items.sortedByDescending { it.entry.deletedAt }
             recoveryError = if (failedRoots.isEmpty()) {
                 null
             } else {
@@ -456,7 +456,7 @@ private fun RecoveryCard(
                 Text(
                     listOf(
                         "revision ${entry.versionRev}",
-                        recoveryTime(entry.createdAt),
+                        recoveryTime(entry.deletedAt),
                         com.docworkspace.app.core.StoragePolicy.formatBytes(entry.versionSize),
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
