@@ -1,6 +1,3 @@
-/** Host snapshot boundary mirrored for honest delete/recovery copy. */
-export const SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
-
 const TEXT_PREVIEW_EXTENSIONS = new Set([
   'txt',
   'md',
@@ -40,10 +37,6 @@ const TEXT_PREVIEW_EXTENSIONS = new Set([
   'tex',
   'rst',
 ]);
-
-export function snapshotEligible(sizeBytes: number): boolean {
-  return sizeBytes >= 0 && sizeBytes <= SNAPSHOT_MAX_BYTES;
-}
 
 export function canPreviewRecovery(name: string): boolean {
   const dot = name.lastIndexOf('.');

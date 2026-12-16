@@ -661,12 +661,30 @@ fn external_change_conflict(
 ///
 /// This used to copy unconditionally, so twenty saves of a 500 MB document
 /// could cost 10 GB while a scan of the same document stored nothing at all.
-/// One policy now applies to every path that keeps a version.
+/// Ordinary writes keep this bound; restore uses the stricter rollback rule below.
 fn backup_version(file: &index::FileRow, source: &Path) -> Result<Option<PathBuf>> {
+    backup_version_with_policy(file, source, true)
+}
+
+/// A restore is the one write where keeping the replaced bytes is not optional:
+/// the user chose to roll back, so the thing being replaced must itself be
+/// recoverable even when it is larger than ordinary edit history allows.
+fn backup_version_before_restore(file: &index::FileRow, source: &Path) -> Result<Option<PathBuf>> {
+    backup_version_with_policy(file, source, false)
+}
+
+fn backup_version_with_policy(
+    file: &index::FileRow,
+    source: &Path,
+    enforce_snapshot_cap: bool,
+) -> Result<Option<PathBuf>> {
     let size = std::fs::metadata(source)
         .map(|meta| meta.len() as i64)
         .unwrap_or(file.size);
-    if size < 0 || size > index::SNAPSHOT_MAX_BYTES || file.content_hash.is_empty() {
+    if size < 0
+        || (enforce_snapshot_cap && size > index::SNAPSHOT_MAX_BYTES)
+        || file.content_hash.is_empty()
+    {
         return Ok(None);
     }
 
@@ -809,8 +827,9 @@ pub fn restore_content(
     op_id: String,
     device_id: String,
     file_id: String,
-    content: Vec<u8>,
+    content_path: &Path,
     content_hash: String,
+    content_size: i64,
 ) -> Result<Outcome> {
     let conn = db::db().conn();
 
@@ -846,7 +865,7 @@ pub fn restore_content(
                     file_id,
                     new_rev: new_rev.unwrap_or(0),
                     content_hash: new_hash.unwrap_or_else(|| content_hash.clone()),
-                    size: content.len() as i64,
+                    size: content_size,
                 });
             }
             "REJECTED" => {
@@ -868,14 +887,6 @@ pub fn restore_content(
             }
             _ => return Ok(Outcome::InProgress { op_id }),
         }
-    }
-
-    if util::blake3_hex(&content) != content_hash {
-        return Ok(Outcome::Rejected {
-            op_id,
-            error: "HASH_MISMATCH".into(),
-            detail: "the preserved copy does not match its recorded hash".into(),
-        });
     }
 
     let file = match index::file_row(&file_id) {
@@ -914,27 +925,63 @@ pub fn restore_content(
         }
     }
 
+    if file.deleted && target.exists() {
+        return Ok(Outcome::Rejected {
+            op_id,
+            error: "FILE_EXISTS".into(),
+            detail: "another file now exists at the original location; move or rename it before restoring the deleted copy".into(),
+        });
+    }
+
     conn.execute(
         "INSERT INTO ops (op_id, device_id, file_id, base_rev, state, intent_hash, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, 'INTENT_RECEIVED', ?5, ?6, ?6)",
         params![op_id, device_id, file_id, file.rev, content_hash, db::now_ms()],
     )?;
 
-    // Keep what is on disk now, so a rollback is itself reversible.
+    // Keep what is on disk now, so a rollback is itself reversible. If that
+    // protection cannot be written, the restore must refuse rather than destroy
+    // the only current copy.
     let backup_path = if on_disk.is_some() {
-        backup_version(&file, &target).ok().flatten()
+        match backup_version_before_restore(&file, &target) {
+            Ok(path) => path,
+            Err(error) => {
+                let detail = format!("the current file could not be preserved first: {error:#}");
+                conn.execute(
+                    "UPDATE ops SET state = 'REJECTED', error = 'BACKUP_FAILED', detail = ?1, updated_at = ?2 WHERE op_id = ?3",
+                    params![detail, db::now_ms(), op_id],
+                )?;
+                return Ok(Outcome::Rejected {
+                    op_id,
+                    error: "BACKUP_FAILED".into(),
+                    detail,
+                });
+            }
+        }
     } else {
         None
     };
 
     let dir = target.parent().context("restore target has no parent")?;
     let temp_path = dir.join(format!(".dw-{}.tmp", op_id));
-    {
-        let mut temp = std::fs::File::create(&temp_path).context("creating temp file")?;
-        temp.write_all(&content).context("writing temp file")?;
-        temp.sync_all().context("flushing temp file")?;
-    }
-    if util::blake3_file(&temp_path).context("verifying temp file")? != content_hash {
+    let copy_result = util::copy_file_and_blake3(content_path, &temp_path);
+    let (copied_size, copied_hash) = match copy_result {
+        Ok(result) => result,
+        Err(error) => {
+            let _ = std::fs::remove_file(&temp_path);
+            let detail = format!("{error:#}");
+            conn.execute(
+                "UPDATE ops SET state = 'REJECTED', error = 'RESTORE_COPY_FAILED', detail = ?1, updated_at = ?2 WHERE op_id = ?3",
+                params![detail, db::now_ms(), op_id],
+            )?;
+            return Ok(Outcome::Rejected {
+                op_id,
+                error: "RESTORE_COPY_FAILED".into(),
+                detail,
+            });
+        }
+    };
+    if copied_size as i64 != content_size || copied_hash != content_hash {
         let _ = std::fs::remove_file(&temp_path);
         conn.execute(
             "UPDATE ops SET state = 'REJECTED', error = 'HASH_MISMATCH', updated_at = ?1 WHERE op_id = ?2",
@@ -966,7 +1013,7 @@ pub fn restore_content(
     }
 
     let new_rev = file.rev + 1;
-    let size = content.len() as i64;
+    let size = content_size;
     conn.execute(
         "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, deleted_kind = '', updated_at = ?5 WHERE id = ?6",
         params![size, new_rev, content_hash, db::now_ms(), db::now_ms(), file.id],

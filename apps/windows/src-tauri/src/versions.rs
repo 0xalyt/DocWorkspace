@@ -108,6 +108,7 @@ pub fn deleted_with_snapshots(root_id: &str) -> Vec<serde_json::Value> {
 /// A snapshot may be restored only if it is still the bytes the ledger recorded.
 /// Size is checked as well as the hash so a truncated file is caught even if a
 /// hash comparison is ever loosened.
+#[cfg(test)]
 pub(crate) fn snapshot_matches(bytes: &[u8], expected_hash: &str, expected_size: i64) -> bool {
     bytes.len() as i64 == expected_size && util::blake3_hex(bytes) == expected_hash
 }
@@ -168,14 +169,18 @@ pub fn restore(version_id: &str, device_id: &str, op_id: String) -> Result<serde
         .map_err(|_| "Version not found.".to_string())?;
     drop(conn);
     index::file_row(&file_id).ok_or_else(|| "File not found.".to_string())?;
-    let bytes =
-        std::fs::read(&path).map_err(|_| "The backup for this version is gone.".to_string())?;
-    let hash = util::blake3_hex(&bytes);
+    let backup_path = std::path::Path::new(&path);
+    let actual_size = std::fs::metadata(backup_path)
+        .map(|meta| meta.len() as i64)
+        .map_err(|_| "The backup for this version is gone.".to_string())?;
+    let hash = util::blake3_file(backup_path)
+        .map_err(|_| "The backup for this version cannot be read.".to_string())?;
     // Verify the snapshot is still the snapshot before touching the document.
     // Hashing whatever the file now contains and calling that the restore would
     // bless a damaged or replaced backup as a real revision — the one failure a
-    // version history exists to prevent.
-    if !snapshot_matches(&bytes, &expected_hash, expected_size) {
+    // version history exists to prevent. This is deliberately streaming: a large
+    // deleted document must be recoverable without loading it into memory.
+    if actual_size != expected_size || hash != expected_hash {
         return Err(
             "This version\u{2019}s backup no longer matches what was recorded, so nothing was restored and the document is unchanged. Choose another version."
                 .into(),
@@ -186,8 +191,9 @@ pub fn restore(version_id: &str, device_id: &str, op_id: String) -> Result<serde
         op_id,
         device_id.to_string(),
         file_id,
-        bytes,
+        backup_path,
         hash,
+        expected_size,
     )
     .map_err(|e| format!("{e:#}"))?;
     Ok(json!({

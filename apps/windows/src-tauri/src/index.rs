@@ -30,9 +30,9 @@ fn unchanged_by_metadata(
         && (has_version || size > SNAPSHOT_MAX_BYTES)
 }
 
-/// Snapshots are capped so version history can never silently eat the disk.
-/// One value, used by every write path: the save path used to copy a file of
-/// any size while the scan path refused anything above this.
+/// Ordinary edit/scan snapshots are capped so version history cannot silently
+/// eat the disk. Deliberate deletion uses a separate full-size custody copy:
+/// those bytes already existed, and refusing the delete is safer than losing them.
 pub(crate) const SNAPSHOT_MAX_BYTES: i64 = 8 * 1024 * 1024;
 
 /// How many restorable versions are kept per document.
@@ -968,7 +968,7 @@ pub fn delete_entry(root_id: &str, rel_path: &str) -> Result<DeleteResult> {
     let row = file_at_path(root_id, &rel);
     let restorable = match &row {
         Some(file) => {
-            store_version_file(&file.id, file.rev, &file.content_hash, file.size, &source)
+            store_delete_version_file(&file.id, file.rev, &file.content_hash, file.size, &source)?
         }
         None => false,
     };
@@ -1526,69 +1526,115 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
     Ok((files, changed, removed))
 }
 
-/// Keep one restorable copy of a file's current content, so a file that is
-/// later deleted outside DocWorkspace can still be rolled back. Bounded by
-/// size and count so protection never silently eats the disk.
-/// Store one file version on its own connection. Used before a delete, where
-/// the caller is not already inside the scan's transaction.
-fn store_version_file(file_id: &str, rev: i64, hash: &str, size: i64, source: &Path) -> bool {
-    if size < 0 || size > SNAPSHOT_MAX_BYTES || hash.is_empty() {
-        return false;
+/// Store the complete bytes of a file being deliberately deleted. Unlike an
+/// ordinary edit snapshot this is not size-capped: custody of bytes that already
+/// existed is moving into recovery storage, and a failure must stop the delete.
+fn store_delete_version_file(
+    file_id: &str,
+    rev: i64,
+    hash: &str,
+    size: i64,
+    source: &Path,
+) -> Result<bool> {
+    if size < 0 || hash.is_empty() {
+        return Ok(false);
     }
     let conn = db::db().conn();
-    let newest: Option<String> = conn
+    let newest: Option<(String, String)> = conn
         .query_row(
-            "SELECT content_hash FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            "SELECT content_hash, path FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
             [file_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .ok();
-    if newest.as_deref() == Some(hash) {
-        return true;
-    }
     let dir = db::backups_dir().join(file_id);
-    if std::fs::create_dir_all(&dir).is_err() {
-        return false;
-    }
+    std::fs::create_dir_all(&dir)?;
     let target = dir.join(format!("{rev}-{}.bak", db::now_ms()));
-    if std::fs::copy(source, &target).is_err() {
+    let copied = util::copy_file_and_blake3(source, &target);
+    let (copied_size, copied_hash) = match copied {
+        Ok(result) => result,
+        Err(error) => {
+            let _ = std::fs::remove_file(&target);
+            return Err(error).context("copying the file before delete");
+        }
+    };
+    util::flush_dir(&dir);
+
+    // Copying a large file is not instantaneous. Before custody moves, prove
+    // the source still has the bytes that were preserved; otherwise deleting it
+    // could lose a write that raced the copy. The original stays in place and
+    // the caller is asked to try again.
+    let source_still_matches = std::fs::metadata(source)
+        .map(|meta| meta.len() == copied_size)
+        .unwrap_or(false)
+        && util::blake3_file(source)
+            .map(|source_hash| source_hash == copied_hash)
+            .unwrap_or(false);
+    if !source_still_matches {
         let _ = std::fs::remove_file(&target);
-        return false;
+        anyhow::bail!("The file changed while its recovery copy was being written. Nothing was deleted; try again when it is not being written.");
     }
-    if let Ok(handle) = std::fs::File::open(&target) {
-        let _ = handle.sync_all();
-    }
-    let stored = conn
-        .execute(
-            "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                uuid::Uuid::now_v7().to_string(),
-                file_id,
-                rev,
-                hash,
-                size,
-                target.to_string_lossy().to_string(),
-                db::now_ms()
-            ],
-        )
-        .is_ok();
-    if stored {
-        let rows: Vec<(String, String)> = match conn
-            .prepare("SELECT id, path FROM versions WHERE file_id = ?1 ORDER BY created_at DESC")
-        {
-            Ok(mut stmt) => stmt
-                .query_map([file_id], |row| Ok((row.get(0)?, row.get(1)?)))
-                .map(|r| r.filter_map(|x| x.ok()).collect())
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
-        for (id, path) in rows.into_iter().skip(SNAPSHOT_KEEP) {
-            let _ = conn.execute("DELETE FROM versions WHERE id = ?1", [&id]);
-            let _ = std::fs::remove_file(&path);
+
+    if let Some((newest_hash, newest_path)) = newest {
+        if newest_hash == copied_hash && std::path::Path::new(&newest_path).is_file() {
+            let _ = std::fs::remove_file(&target);
+            return Ok(true);
         }
     }
-    stored
+
+    // The index may be a little behind a file changed outside DocWorkspace. A
+    // delete snapshot must describe the bytes it actually preserved, not the
+    // bytes the last scan remembered. When those differ, the delete first
+    // carries the file forward one revision so history does not mislabel the
+    // external bytes as the older revision.
+    let snapshot_rev = if copied_size as i64 != size || copied_hash != hash {
+        rev + 1
+    } else {
+        rev
+    };
+    let stored = conn.execute(
+        "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            uuid::Uuid::now_v7().to_string(),
+            file_id,
+            snapshot_rev,
+            copied_hash,
+            copied_size as i64,
+            target.to_string_lossy().to_string(),
+            db::now_ms()
+        ],
+    );
+    if let Err(error) = stored {
+        let _ = std::fs::remove_file(&target);
+        return Err(error).context("recording the delete snapshot");
+    }
+    if snapshot_rev != rev {
+        let mtime = std::fs::metadata(source)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or_else(db::now_ms);
+        conn.execute(
+            "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, updated_at = ?5 WHERE id = ?6",
+            params![copied_size as i64, snapshot_rev, copied_hash, mtime, db::now_ms(), file_id],
+        )?;
+    }
+    let rows: Vec<(String, String)> = match conn
+        .prepare("SELECT id, path FROM versions WHERE file_id = ?1 ORDER BY created_at DESC")
+    {
+        Ok(mut stmt) => stmt
+            .query_map([file_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map(|r| r.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    for (id, path) in rows.into_iter().skip(SNAPSHOT_KEEP) {
+        let _ = conn.execute("DELETE FROM versions WHERE id = ?1", [&id]);
+        let _ = std::fs::remove_file(&path);
+    }
+    Ok(true)
 }
 
 /// Copy the current bytes into version history before they are replaced or

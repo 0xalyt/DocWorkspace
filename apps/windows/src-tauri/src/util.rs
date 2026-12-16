@@ -16,6 +16,30 @@ pub fn blake3_file(path: &Path) -> std::io::Result<String> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
+
+/// Copy a file in bounded memory while proving the bytes that actually landed.
+/// The size/hash pair describes the destination, not merely the bytes the
+/// caller hoped to copy.
+pub fn copy_file_and_blake3(source: &Path, target: &Path) -> std::io::Result<(u64, String)> {
+    let mut reader = File::open(source)?;
+    let mut writer = OpenOptions::new().write(true).create_new(true).open(target)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut total = 0u64;
+    let mut buffer = [0u8; 128 * 1024];
+    use std::io::Read;
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        writer.write_all(&buffer[..read])?;
+        hasher.update(&buffer[..read]);
+        total += read as u64;
+    }
+    writer.sync_all()?;
+    Ok((total, hasher.finalize().to_hex().to_string()))
+}
+
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
