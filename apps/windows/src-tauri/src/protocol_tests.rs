@@ -102,6 +102,28 @@ async fn host_protocol_end_to_end() {
         .clone();
     let file_id = file.file_id.clone().expect("indexed file id");
 
+    // Diagnostics export refuses to become readable through the very share it
+    // describes, but succeeds in a private folder with redacted event text.
+    let shared_export = root_dir.join("diagnostics-export");
+    std::fs::create_dir_all(&shared_export).unwrap();
+    let refusal = crate::diagnostics::export(&shared_export).unwrap_err();
+    assert!(
+        format!("{refusal:#}").contains("shared folder"),
+        "shared-folder refusal must be explicit: {refusal:#}"
+    );
+    crate::diagnostics::record(
+        "test",
+        r"protocol test copied C:\Users\Garv\Documents\secret file.txt with token=abc123456789",
+    );
+    let private_export = test_data_dir("diagnostics-export");
+    let exported = crate::diagnostics::export(&private_export).unwrap();
+    let report_path = std::path::PathBuf::from(exported["path"].as_str().unwrap());
+    let report = std::fs::read_to_string(report_path).unwrap();
+    assert!(report.contains("DocWorkspace diagnostics"));
+    assert!(!report.contains("Garv"));
+    assert!(!report.contains("secret file.txt"));
+    assert!(!report.contains("abc123456789"));
+
     // Pairing session, as created by the Windows UI.
     let code = "424242";
     db::db()

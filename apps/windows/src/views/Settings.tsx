@@ -190,6 +190,9 @@ export function Settings({ host, notify, onChanged }: Props) {
   const [backupActivity, setBackupActivity] = useState<string | null>(null);
   const [backupOutcome, setBackupOutcome] = useState<string | null>(null);
   const [backupProblem, setBackupProblem] = useState<string | null>(null);
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
+  const [diagnosticsOutcome, setDiagnosticsOutcome] = useState<string | null>(null);
+  const [diagnosticsProblem, setDiagnosticsProblem] = useState<string | null>(null);
   const [autoBackup, setAutoBackup] = useState<AutoBackupState | null>(null);
   const [appearance, setAppearanceState] = useState<Appearance>(() => getAppearance());
 
@@ -227,6 +230,23 @@ export function Settings({ host, notify, onChanged }: Props) {
     const timer = window.setInterval(() => void loadAutoBackup(), 5_000);
     return () => window.clearInterval(timer);
   }, [loadAutoBackup]);
+
+  const exportDiagnosticsFile = async () => {
+    try {
+      const directory = await api.pickDiagnosticsDestination();
+      if (!directory) return;
+      setDiagnosticsBusy(true);
+      setDiagnosticsProblem(null);
+      setDiagnosticsOutcome(null);
+      const result = await api.exportDiagnostics(directory);
+      setDiagnosticsOutcome(`Diagnostics saved to ${result.path}`);
+      notify(`Diagnostics exported · ${plural(result.events, 'event')} · ${formatBytes(result.bytes)}`, 'success');
+    } catch (e) {
+      setDiagnosticsProblem(api.errorText(e));
+    } finally {
+      setDiagnosticsBusy(false);
+    }
+  };
 
   const configureAutomaticBackup = async () => {
     try {
@@ -883,6 +903,35 @@ export function Settings({ host, notify, onChanged }: Props) {
         <AppearanceCard mode={appearance} onChange={chooseAppearance} />
 
         <AvailabilityCard notify={notify} />
+
+        <section className="card card-pad" aria-label="Diagnostics">
+          <div className="section-head">
+            <div>
+              <h2>Diagnostics</h2>
+              <div className="small faint">Local evidence you choose to share.</div>
+            </div>
+          </div>
+          <div className="small muted" style={{ lineHeight: 1.55 }}>
+            Export a plain-text support report with recent host events, workspace counts, backup state,
+            server routes and version information. It never includes document contents, file listings,
+            device tokens, private keys or pairing codes. Text that looks like a user path is redacted;
+            the PC name and network routes remain because connectivity cannot be diagnosed without them.
+          </div>
+          <div className="row" style={{ marginTop: 12 }}>
+            <button className="btn btn-sm" onClick={() => void exportDiagnosticsFile()} disabled={diagnosticsBusy}>
+              {diagnosticsBusy ? 'Exporting…' : 'Export diagnostics…'}
+            </button>
+          </div>
+          {diagnosticsOutcome ? (
+            <div className="small muted" style={{ marginTop: 10, overflowWrap: 'anywhere' }}>{diagnosticsOutcome}</div>
+          ) : null}
+          {diagnosticsProblem ? (
+            <div className="small" style={{ color: 'var(--danger)', marginTop: 10, overflowWrap: 'anywhere' }}>{diagnosticsProblem}</div>
+          ) : null}
+          <div className="small faint" style={{ marginTop: 10 }}>
+            Nothing is sent automatically. Open the report and review it before sending it to anyone.
+          </div>
+        </section>
 
         <section className="card card-pad">
           <div className="section-head">

@@ -251,6 +251,12 @@ export interface AutoBackupState {
   settings_error: string | null;
 }
 
+export interface DiagnosticsExport {
+  path: string;
+  bytes: number;
+  events: number;
+}
+
 export interface WorkspaceBackupExport {
   path: string;
   bytes: number;

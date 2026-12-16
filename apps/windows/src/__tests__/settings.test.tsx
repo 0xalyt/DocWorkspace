@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutoBackupState } from '../types';
 
@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   autostartEnabled: vi.fn(),
   configureAutomaticBackup: vi.fn(),
   errorText: (error: unknown) => String(error),
+  exportDiagnostics: vi.fn(),
   exportIndexBackup: vi.fn(),
   exportWorkspaceBackup: vi.fn(),
   extractWorkspaceDocuments: vi.fn(),
@@ -17,6 +18,7 @@ const api = vi.hoisted(() => ({
   listResourceDevices: vi.fn(),
   listRoots: vi.fn(),
   pickBackupFolder: vi.fn(),
+  pickDiagnosticsDestination: vi.fn(),
   pickDocumentRecoveryDestination: vi.fn(),
   pickFiles: vi.fn(),
   pickFolders: vi.fn(),
@@ -98,5 +100,30 @@ describe('Settings automatic backup surface', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Pause future backups' }));
     expect(api.setAutomaticBackupEnabled).toHaveBeenCalledWith(false);
+  });
+});
+
+
+describe('Settings diagnostics export', () => {
+  it('exports diagnostics only after the user chooses a folder', async () => {
+    const notify = vi.fn();
+    api.pickDiagnosticsDestination.mockResolvedValue('D:\Support');
+    api.exportDiagnostics.mockResolvedValue({ path: 'D:\Support\docworkspace-diagnostics.txt', bytes: 18_432, events: 37 });
+    render(<Settings host={null} notify={notify} onChanged={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Export diagnostics…' }));
+    await waitFor(() => expect(api.exportDiagnostics).toHaveBeenCalledWith('D:\Support'));
+    expect(await screen.findByText('Diagnostics saved to D:\Support\docworkspace-diagnostics.txt')).toBeTruthy();
+    expect(screen.getByText(/never includes document contents, file listings, device tokens/)).toBeTruthy();
+    expect(notify).toHaveBeenCalledWith('Diagnostics exported · 37 events · 18 KB', 'success');
+  });
+
+  it('does not export when the folder choice is cancelled', async () => {
+    api.pickDiagnosticsDestination.mockResolvedValue(null);
+    render(<Settings host={null} notify={vi.fn()} onChanged={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Export diagnostics…' }));
+    await waitFor(() => expect(api.pickDiagnosticsDestination).toHaveBeenCalled());
+    expect(api.exportDiagnostics).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,7 @@ mod auto_backup;
 mod backup;
 mod commands;
 mod db;
+mod diagnostics;
 mod discovery;
 mod identity;
 mod index;
@@ -80,17 +81,19 @@ fn show_main_window(app: &tauri::AppHandle) {
 }
 
 pub fn run() {
+    diagnostics::install_panic_hook();
+    diagnostics::record("startup", "DocWorkspace host starting");
     if let Err(e) = backup::apply_staged_workspace_restore() {
-        eprintln!("[backup] staged workspace restore was not applied: {e:#}");
+        crate::diag_eprintln!("[backup] staged workspace restore was not applied: {e:#}");
     }
     if let Err(e) = db::apply_staged_index_restore() {
-        eprintln!("[db] staged index restore was not applied: {e:#}");
+        crate::diag_eprintln!("[db] staged index restore was not applied: {e:#}");
     }
     let _ = db::db();
     match backup::heal_restored_version_paths() {
-        Ok(count) if count > 0 => println!("[backup] relocated {count} restored version backups"),
+        Ok(count) if count > 0 => crate::diag_println!("[backup] relocated {count} restored version backups"),
         Ok(_) => {}
-        Err(e) => eprintln!("[backup] restored version relocation failed: {e:#}"),
+        Err(e) => crate::diag_eprintln!("[backup] restored version relocation failed: {e:#}"),
     }
     let report = recovery::run_startup_recovery();
     if let Ok(text) = serde_json::to_string(&report) {
@@ -109,11 +112,11 @@ pub fn run() {
             match server::start().await {
                 Ok(port) => {
                     let _ = SERVER_PORT.set(port);
-                    println!("[server] listening on {}", identity::local_url(port));
+                    crate::diag_println!("[server] listening on {}", identity::local_url(port));
                     break;
                 }
                 Err(e) => {
-                    eprintln!("[server] failed to start: {e:#}; retrying in {delay:?}");
+                    crate::diag_eprintln!("[server] failed to start: {e:#}; retrying in {delay:?}");
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(std::time::Duration::from_secs(30));
                 }
@@ -131,7 +134,7 @@ pub fn run() {
     tauri::async_runtime::spawn(async move {
         loop {
             if let Err(e) = db::snapshot_index() {
-                eprintln!("[db] index snapshot failed: {e:#}");
+                crate::diag_eprintln!("[db] index snapshot failed: {e:#}");
             }
             tokio::time::sleep(std::time::Duration::from_secs(10 * 60)).await;
         }
@@ -143,13 +146,13 @@ pub fn run() {
             if let Some(result) = index::scan_roots_if_idle() {
                 match result {
                     Ok(summary) if summary.changed > 0 || summary.removed > 0 => {
-                        println!(
+                        crate::diag_println!(
                             "[reconcile] {} changed, {} removed",
                             summary.changed, summary.removed
                         );
                     }
                     Ok(_) => {}
-                    Err(e) => eprintln!("[reconcile] scan failed: {e:#}"),
+                    Err(e) => crate::diag_eprintln!("[reconcile] scan failed: {e:#}"),
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -174,7 +177,7 @@ pub fn run() {
             // A failure here must not stop the app from running, so it is
             // reported and ignored rather than propagated.
             if let Err(e) = build_tray(app.handle()) {
-                eprintln!("[tray] could not create the tray icon: {e}");
+                crate::diag_eprintln!("[tray] could not create the tray icon: {e}");
             }
             Ok(())
         })
@@ -212,6 +215,7 @@ pub fn run() {
             commands::purge_deleted_recovery,
             commands::workspace_stats,
             commands::automatic_backup_state,
+            commands::export_diagnostics,
             commands::configure_automatic_backup,
             commands::set_automatic_backup_enabled,
             commands::set_automatic_backup_retention,

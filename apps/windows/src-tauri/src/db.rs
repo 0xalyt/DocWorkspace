@@ -277,7 +277,7 @@ impl Db {
             Err(error) if is_corruption(&error) => {
                 let stamp = now_ms();
                 let quarantine = path.with_file_name(format!("docworkspace.db.corrupt-{stamp}"));
-                eprintln!(
+                crate::diag_eprintln!(
                     "[db] {error:#}; moving unreadable database to {} and starting a fresh index",
                     quarantine.display()
                 );
@@ -294,24 +294,24 @@ impl Db {
                 let snapshot = index_snapshot_path_for(path);
                 if snapshot.exists() {
                     if let Err(copy_error) = std::fs::copy(&snapshot, path) {
-                        eprintln!("[db] could not restore index snapshot: {copy_error:#}");
+                        crate::diag_eprintln!("[db] could not restore index snapshot: {copy_error:#}");
                     } else {
                         match Self::open(path) {
                             Ok(db) => {
-                                eprintln!(
+                                crate::diag_eprintln!(
                                     "[db] recovered the index from {}. Files on disk were not changed.",
                                     snapshot.display()
                                 );
                                 return Ok(db);
                             }
                             Err(open_error) => {
-                                eprintln!("[db] index snapshot was not usable: {open_error:#}");
+                                crate::diag_eprintln!("[db] index snapshot was not usable: {open_error:#}");
                                 let _ = std::fs::remove_file(path);
                             }
                         }
                     }
                 }
-                eprintln!(
+                crate::diag_eprintln!(
                     "[db] fresh index created; approved shares, version history and paired \
                      devices must be set up again. Files on disk were not changed."
                 );
@@ -403,6 +403,10 @@ pub fn db() -> &'static Db {
     })
 }
 
+pub fn try_db() -> Option<&'static Db> {
+    DB.get()
+}
+
 pub fn data_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("DOCWORKSPACE_DATA_DIR") {
         let dir = PathBuf::from(custom);
@@ -477,7 +481,7 @@ pub fn apply_staged_index_restore() -> Result<bool> {
     }
     std::fs::copy(&staged, &live).context("restoring staged index backup")?;
     std::fs::remove_file(&staged).context("removing applied staged index backup")?;
-    eprintln!("[db] restored index backup; previous index preserved at {}", preserved.display());
+    crate::diag_eprintln!("[db] restored index backup; previous index preserved at {}", preserved.display());
     Ok(true)
 }
 

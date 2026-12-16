@@ -93,7 +93,7 @@ pub async fn start() -> Result<u16> {
             let (tcp, _peer) = match listener.accept().await {
                 Ok(pair) => pair,
                 Err(e) => {
-                    eprintln!("[server] accept failed: {e}");
+                    crate::diag_eprintln!("[server] accept failed: {e}");
                     continue;
                 }
             };
@@ -118,12 +118,12 @@ pub async fn start() -> Result<u16> {
                             // protocol errors are worth a log line.
                             let text = e.to_string();
                             if !text.contains("connection closed") && !text.contains("reset") {
-                                eprintln!("[server] connection error: {text}");
+                                crate::diag_eprintln!("[server] connection error: {text}");
                             }
                         }
                     }
-                    Ok(Err(e)) => eprintln!("[server] TLS handshake failed: {e}"),
-                    Err(_) => eprintln!("[server] TLS handshake timed out"),
+                    Ok(Err(e)) => crate::diag_eprintln!("[server] TLS handshake failed: {e}"),
+                    Err(_) => crate::diag_eprintln!("[server] TLS handshake timed out"),
                 }
             });
         }
@@ -132,7 +132,7 @@ pub async fn start() -> Result<u16> {
     if let Err(e) = crate::discovery::advertise(port) {
         // Discovery is a reconnection aid, not the service itself. A multicast
         // failure must not take down a host the user can still reach by address.
-        eprintln!("[discovery] mDNS advertisement unavailable: {e:#}");
+        crate::diag_eprintln!("[discovery] mDNS advertisement unavailable: {e:#}");
     }
 
     Ok(port)
@@ -411,7 +411,7 @@ async fn roots(headers: HeaderMap) -> Response {
             Json(json!({ "roots": items })).into_response()
         }
         Err(e) => {
-            eprintln!("[server] roots failed: {e:#}");
+            crate::diag_eprintln!("[server] roots failed: {e:#}");
             ApiError::internal("the PC could not list its shares").into_response()
         }
     }
@@ -1575,7 +1575,7 @@ async fn complete_upload(
         return match ops::query(&op_id) {
             Ok(value) => Json(value).into_response(),
             Err(error) => {
-                eprintln!("[server] completed upload query failed: {error:#}");
+                crate::diag_eprintln!("[server] completed upload query failed: {error:#}");
                 ApiError::internal("the PC could not read that upload's operation").into_response()
             }
         };
@@ -1642,7 +1642,7 @@ async fn complete_upload(
     }) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("[server] completing upload failed: {error:#}");
+            crate::diag_eprintln!("[server] completing upload failed: {error:#}");
             return ApiError::internal("the PC could not create the uploaded file").into_response();
         }
     };
@@ -1748,7 +1748,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
         }) {
             Ok(value) => Json(value).into_response(),
             Err(e) => {
-                eprintln!("[server] entry change failed: {e:#}");
+                crate::diag_eprintln!("[server] entry change failed: {e:#}");
                 Json(json!({
                     "status": "REJECTED",
                     "error": "INTERNAL",
@@ -1836,7 +1836,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
         }) {
             Ok(value) => Json(value).into_response(),
             Err(e) => {
-                eprintln!("[server] create failed: {e:#}");
+                crate::diag_eprintln!("[server] create failed: {e:#}");
                 Json(json!({
                     "status": "REJECTED",
                     "error": "INTERNAL",
@@ -1927,7 +1927,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
     }) {
         Ok(outcome) => Json(outcome).into_response(),
         Err(e) => {
-            eprintln!("[server] apply failed: {e:#}");
+            crate::diag_eprintln!("[server] apply failed: {e:#}");
             Json(json!({
                 "status": "REJECTED",
                 "error": "INTERNAL",
@@ -1951,7 +1951,7 @@ async fn query_op(headers: HeaderMap, Json(body): Json<OpQueryBody>) -> Response
     match ops::query_for_device(&body.op_id, &device) {
         Ok(value) => Json(value).into_response(),
         Err(e) => {
-            eprintln!("[server] op query failed: {e:#}");
+            crate::diag_eprintln!("[server] op query failed: {e:#}");
             ApiError::internal("the PC could not read that operation").into_response()
         }
     }

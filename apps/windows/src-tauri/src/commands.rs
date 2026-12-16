@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{auto_backup, backup, db, identity, index, ops, recovery, util, versions, SERVER_PORT};
+use crate::{auto_backup, backup, db, diagnostics, identity, index, ops, recovery, util, versions, SERVER_PORT};
 
 pub const HOST_DEVICE_ID: &str = "windows-host";
 
@@ -492,6 +492,11 @@ pub fn purge_deleted_recovery(file_id: String) -> Result<serde_json::Value, Stri
 #[tauri::command]
 pub fn restore_version(version_id: String) -> Result<serde_json::Value, String> {
     versions::restore(&version_id, HOST_DEVICE_ID, uuid::Uuid::now_v7().to_string())
+}
+
+#[tauri::command]
+pub fn export_diagnostics(directory: String) -> Result<serde_json::Value, String> {
+    diagnostics::export(std::path::Path::new(&directory)).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]

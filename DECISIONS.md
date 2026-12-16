@@ -834,3 +834,27 @@ A document editor is trusted with user data. Convenience transformations are not
 ### Trade-offs
 - Strict JSON rejects comments and trailing commas even when users may think of the file as "JSON-like"; the editor must say so plainly rather than guessing.
 - Very repetitive documents do not paint every inactive match beyond a bounded number; the active match and total count remain truthful while the DOM stays responsive.
+
+---
+
+## A-33 — Diagnostics Are Local, User-Exported, And Redacted By Default
+
+**Status:** IMPLEMENTED IN WINDOWS-DIAGNOSTICS WORK
+
+**Category:** Supportability/Privacy
+
+### Decision
+- Diagnostic logging is local only. DocWorkspace does not send telemetry, crash reports or support bundles automatically.
+- Host diagnostic events are bounded rotating files. Logging must never make document access fail; a diagnostics write failure is ignored rather than cascading into the product.
+- A support report is written only after the user chooses **Export diagnostics** and chooses a destination.
+- The report never includes document contents, file listings, device tokens, private keys or pairing codes. Text resembling user paths is redacted conservatively; losing some surrounding prose is preferable to exposing a folder structure.
+- PC name, host id, protocol version, certificate fingerprint and network routes may remain because connectivity cannot be diagnosed without them. The user is told to review the file before sending it.
+- The report may not be written inside an approved shared folder, because that would make it readable to paired devices without a deliberate sharing decision.
+
+### Rationale
+Supportability cannot come at the cost of silent surveillance or accidental disclosure. A user-controlled redacted artifact is compatible with the no-cloud trust model; automatic telemetry is not.
+
+### Trade-offs
+- Conservative redaction can remove some useful prose around paths.
+- Bounded logs mean very old events disappear. They are for recent diagnosis, not an audit archive.
+- Android logcat remains separate until the Android diagnostic surface is implemented.

@@ -7,6 +7,7 @@ import type {
   CreateResult,
   DeleteResult,
   DeletedRecovery,
+  DiagnosticsExport,
   PurgeRecoveryResult,
   DocumentView,
   Entry,
@@ -253,6 +254,18 @@ export async function pickDocumentRecoveryDestination(): Promise<string | null> 
   return typeof result === 'string' ? result : null;
 }
 
+
+export async function pickDiagnosticsDestination(): Promise<string | null> {
+  const result = await open({
+    directory: true,
+    multiple: false,
+    title: 'Choose where to save diagnostics',
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export const exportDiagnostics = (directory: string) =>
+  invoke<DiagnosticsExport>('export_diagnostics', { directory });
 
 export const automaticBackupState = () => invoke<AutoBackupState>('automatic_backup_state');
 export const configureAutomaticBackup = (directory: string) =>
