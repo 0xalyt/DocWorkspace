@@ -542,4 +542,26 @@ Delete needs to feel decisive without becoming unrecoverable. Mixing deliberatel
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule.
+
+
+---
+
+## A-20 — The Index Has A Rolling Safety Copy, But It Is Not Off-Device Backup
+
+**Status:** IMPLEMENTED IN INDEX-RECOVERY WORK
+
+**Category:** Data protection/Release readiness
+
+### Decision
+- The host keeps a rolling SQLite safety copy of the workspace index, refreshed periodically while the app runs and written through the SQLite backup API rather than by copying bytes under WAL.
+- If the live index is corrupt at startup, the host first tries this safety copy. Only if no usable copy exists does it create a fresh index and require shares, history metadata and devices to be set up again.
+- The safety copy protects workspace metadata from index corruption. It is stored on the same PC and is not represented as protection against disk loss, theft or device destruction.
+- Version-history file bytes remain separate from index metadata; the safety copy protects the rows that describe them, not the files themselves.
+
+### Rationale
+Losing the SQLite index used to mean losing approved shares, version metadata and paired-device trust even when every document on disk was intact. A rolling database snapshot is small compared with the damage it prevents, but calling it a backup would be dishonest because it remains on the same machine.
+
+### Trade-offs
+- Metadata changes made after the latest refresh can still be absent after corruption recovery.
+- A true disaster-recovery backup requires an explicit off-device/export design and is not claimed here.

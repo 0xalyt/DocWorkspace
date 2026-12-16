@@ -113,6 +113,15 @@ pub fn run() {
     // `scan_roots_if_idle` skips a pass instead of stacking scans when a large
     // root is still being hashed.
     tauri::async_runtime::spawn(async move {
+        loop {
+            if let Err(e) = db::snapshot_index() {
+                eprintln!("[db] index snapshot failed: {e:#}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(10 * 60)).await;
+        }
+    });
+
+    tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         loop {
             if let Some(result) = index::scan_roots_if_idle() {

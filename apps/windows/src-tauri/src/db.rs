@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use rusqlite::Connection;
+use rusqlite::{backup::Backup, Connection};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -291,6 +291,26 @@ impl Db {
                         let _ = std::fs::rename(&sibling, &archived);
                     }
                 }
+                let snapshot = index_snapshot_path_for(path);
+                if snapshot.exists() {
+                    if let Err(copy_error) = std::fs::copy(&snapshot, path) {
+                        eprintln!("[db] could not restore index snapshot: {copy_error:#}");
+                    } else {
+                        match Self::open(path) {
+                            Ok(db) => {
+                                eprintln!(
+                                    "[db] recovered the index from {}. Files on disk were not changed.",
+                                    snapshot.display()
+                                );
+                                return Ok(db);
+                            }
+                            Err(open_error) => {
+                                eprintln!("[db] index snapshot was not usable: {open_error:#}");
+                                let _ = std::fs::remove_file(path);
+                            }
+                        }
+                    }
+                }
                 eprintln!(
                     "[db] fresh index created; approved shares, version history and paired \
                      devices must be set up again. Files on disk were not changed."
@@ -307,6 +327,48 @@ impl Db {
         self.conn
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Write a consistent SQLite snapshot beside the live database. The live
+    /// connection stays authoritative; the copy exists so a corrupt index does
+    /// not also erase approved shares and paired-device metadata.
+    pub fn snapshot_to(&self, destination: &PathBuf) -> Result<()> {
+        let temp = destination.with_file_name(format!(
+            "{}.tmp-{}",
+            destination
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("docworkspace-index"),
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&temp);
+        {
+            let conn = self.conn();
+            let mut target = Connection::open(&temp)
+                .with_context(|| format!("opening index snapshot {}", temp.display()))?;
+            let backup = Backup::new(&conn, &mut target).context("starting index snapshot")?;
+            backup
+                .run_to_completion(128, std::time::Duration::from_millis(20), None)
+                .context("writing index snapshot")?;
+        }
+        std::fs::File::open(&temp)
+            .and_then(|file| file.sync_all())
+            .with_context(|| format!("flushing index snapshot {}", temp.display()))?;
+        if let Some(parent) = destination.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        // `rename` does not reliably replace an existing file on Windows. The
+        // complete replacement is already fsynced at `temp`; remove only the
+        // old copy at the final instant, then atomically move the new one in.
+        if destination.exists() {
+            std::fs::remove_file(destination).with_context(|| {
+                format!("replacing index snapshot {}", destination.display())
+            })?;
+        }
+        std::fs::rename(&temp, destination).with_context(|| {
+            format!("placing index snapshot at {}", destination.display())
+        })?;
+        Ok(())
     }
 
     /// A short-lived extra connection, used by helpers that may be called
@@ -357,6 +419,23 @@ pub fn db_path() -> PathBuf {
     data_dir().join("docworkspace.db")
 }
 
+
+fn index_snapshot_path_for(path: &std::path::Path) -> PathBuf {
+    path.with_file_name("docworkspace.db.backup")
+}
+
+pub fn index_snapshot_path() -> PathBuf {
+    index_snapshot_path_for(&db_path())
+}
+
+/// Refresh the rolling index snapshot. A failure is deliberately non-fatal at
+/// call sites: protection must never take the workspace itself down.
+pub fn snapshot_index() -> Result<PathBuf> {
+    let path = index_snapshot_path();
+    db().snapshot_to(&path)?;
+    Ok(path)
+}
+
 pub fn uploads_dir() -> PathBuf {
     let dir = data_dir().join("uploads");
     let _ = std::fs::create_dir_all(&dir);
@@ -376,6 +455,33 @@ pub fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupt_database_recovers_from_its_index_snapshot() {
+        let dir = std::env::temp_dir().join(format!("docworkspace-db-snapshot-test-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("docworkspace.db");
+        let snapshot = dir.join("docworkspace.db.backup");
+
+        let original = Db::open(&path).expect("database should open");
+        original
+            .conn()
+            .execute(
+                "INSERT INTO roots (id, path, name, created_at) VALUES ('root-1', '/tmp/docs', 'Docs', 1)",
+                [],
+            )
+            .unwrap();
+        original.snapshot_to(&snapshot).expect("snapshot should be written");
+        drop(original);
+        std::fs::write(&path, b"this is not a sqlite database").unwrap();
+
+        let recovered = Db::open_resilient(&path).expect("snapshot recovery should open");
+        let roots: i64 = recovered
+            .conn()
+            .query_row("SELECT COUNT(*) FROM roots", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(roots, 1, "pairing/share metadata should survive index corruption");
+    }
 
     #[test]
     fn corrupt_database_is_quarantined_and_recreated() {
