@@ -11,6 +11,7 @@ import {
 import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
 import { formatBytes, formatTime, textStats } from '../format';
+import { MarkdownView } from '../markdown';
 import type { DocumentView, VersionInfo } from '../types';
 
 /** Past this size the built-in textarea is the wrong instrument, and the
@@ -42,6 +43,11 @@ function isDataFormat(name: string): boolean {
   return ext === 'json' || ext === 'js' || ext === 'ts' || ext === 'css' || ext === 'html';
 }
 
+function isMarkdownFormat(name: string): boolean {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  return ext === 'md' || ext === 'markdown';
+}
+
 export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   { doc, onUpdate, onDirtyChange, notify, onClose },
   ref,
@@ -61,6 +67,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     matches: boolean;
   } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [markdownPreview, setMarkdownPreview] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmConflict, setConfirmConflict] = useState<'reload' | 'mine' | null>(null);
   const [closing, setClosing] = useState(false);
@@ -76,6 +83,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     setError(null);
     setSavedAt(null);
     setVersions(null);
+    setMarkdownPreview(false);
     setConfirmClose(false);
     setConfirmConflict(null);
   }, [docId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -255,6 +263,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   if (!doc) return null;
 
   const data = isDataFormat(doc.name);
+  const markdown = isMarkdownFormat(doc.name);
   const ext = doc.name.split('.').pop()?.toUpperCase() ?? 'TEXT';
   // One sentence for the save state, rendered once: in the footer, where it
   // reports rather than competes with the document's name.
@@ -292,6 +301,24 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
           </p>
         </div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
+          {markdown && !tooLarge ? (
+            <div className="segmented editor-mode" role="group" aria-label="Editor mode">
+              <button
+                type="button"
+                aria-pressed={!markdownPreview}
+                onClick={() => setMarkdownPreview(false)}
+              >
+                Write
+              </button>
+              <button
+                type="button"
+                aria-pressed={markdownPreview}
+                onClick={() => setMarkdownPreview(true)}
+              >
+                Preview
+              </button>
+            </div>
+          ) : null}
           <button className="btn" onClick={() => void loadVersions()} disabled={saving}>
             History
           </button>
@@ -412,15 +439,19 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
             </div>
           ) : (
             <div className={`editor-body ${data ? 'is-data' : 'is-prose'}`}>
-              <textarea
-                className={`editor ${data ? 'editor-mono' : 'editor-prose'}`}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                readOnly={readOnly}
-                spellCheck={!data}
-                placeholder="Start typing…"
-                aria-label={`Contents of ${doc.name}`}
-              />
+              {markdown && markdownPreview ? (
+                <MarkdownView source={text} />
+              ) : (
+                <textarea
+                  className={`editor ${data ? 'editor-mono' : 'editor-prose'}`}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  readOnly={readOnly}
+                  spellCheck={!data}
+                  placeholder="Start typing…"
+                  aria-label={`Contents of ${doc.name}`}
+                />
+              )}
             </div>
           )}
 

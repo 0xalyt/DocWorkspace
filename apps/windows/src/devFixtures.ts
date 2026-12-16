@@ -602,10 +602,27 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         { device_id: 'dev-pixel', name: 'Pixel 8', paired_at: now - 9 * DAY, revoked: false, allowed: true },
         { device_id: 'dev-tablet', name: 'Galaxy Tab', paired_at: now - 21 * DAY, revoked: false, allowed: true },
       ];
-    case 'read_document':
-      return args.fileId === document.file_id
-        ? document
-        : { ...document, file_id: String(args.fileId), name: 'Kickoff.md', rel_path: 'Projects/Kickoff.md' };
+    case 'read_document': {
+      if (args.fileId === document.file_id) return document;
+      const fixtureEntry = Object.values(entries)
+        .flat()
+        .find((entry) => entry.kind === 'file' && entry.file_id === String(args.fileId));
+      const isJson = fixtureEntry?.capability === 'json';
+      const content = isJson
+        ? '{\n  "paper": "#fffefa",\n  "ink": "#17202e",\n  "accent": "#2f5d8a"\n}\n'
+        : documentContent;
+      return {
+        ...document,
+        file_id: String(args.fileId),
+        name: fixtureEntry?.name ?? 'Kickoff.md',
+        rel_path: fixtureEntry?.rel_path ?? 'Projects/Kickoff.md',
+        content,
+        rev: fixtureEntry?.rev ?? 12,
+        size: content.length,
+        content_hash: fixtureEntry?.content_hash ?? document.content_hash,
+        editable: fixtureEntry?.editable ?? true,
+      };
+    }
     case 'save_document':
       return {
         status: 'APPLIED',
