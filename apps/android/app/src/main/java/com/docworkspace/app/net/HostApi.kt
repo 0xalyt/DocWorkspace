@@ -141,6 +141,13 @@ class HostApi(
         AllFilesResponse::class.java,
     )
 
+    fun deletedRecovery(rootId: String): DeletedRecoveryResponse = ApiJson.decode(
+        "/v1/recovery/deleted",
+        get("/v1/recovery/deleted?root_id=${encode(rootId)}"),
+        gson,
+        DeletedRecoveryResponse::class.java,
+    )
+
     fun meta(fileId: String): FileMetaDto =
         ApiJson.decode("/v1/file/$fileId", get("/v1/file/$fileId"), gson, FileMetaDto::class.java)
 

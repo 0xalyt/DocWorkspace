@@ -1697,6 +1697,42 @@ async fn host_protocol_end_to_end() {
     assert!(std::path::Path::new(&version_path).is_file());
     let kept = std::fs::read(&version_path).unwrap();
     assert_eq!(kept, b"quarterly numbers");
+
+    // The recovery inventory is the explicit place a deliberate delete remains
+    // visible: it does not re-enter the folder listing, but a permitted device
+    // can find its newest verified snapshot and restore it.
+    let (status, recovery_body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/recovery/deleted?root_id={}", fileops_root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let recoverable = recovery_body["deleted"].as_array().expect("recovery list");
+    let recovery_row = recoverable
+        .iter()
+        .find(|row| row["file_id"] == report_id)
+        .expect("deliberately deleted file is recoverable");
+    assert_eq!(recovery_row["rel_path"], "Archive/summary.txt");
+    assert_eq!(recovery_row["version_rev"], report_rev);
+    assert_eq!(recovery_row["backup_available"], true);
+    assert!(recovery_row["version_id"].as_str().unwrap().len() > 8);
+    let (status, _) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/recovery/deleted?root_id={}", fileops_root.root_id),
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
     ops::restore_content(
         uuid::Uuid::now_v7().to_string(),
         "windows-host".to_string(),

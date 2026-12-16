@@ -147,6 +147,27 @@ data class VersionsResponse(
     val versions: List<VersionDto> get() = versionsRaw ?: emptyList()
 }
 
+data class RecoverableDeleteDto(
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("rel_path") val relPath: String = "",
+    @SerializedName("name") val name: String = "",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("deleted_kind") val deletedKind: String = "",
+    @SerializedName("version_id") val versionId: String = "",
+    @SerializedName("version_rev") val versionRev: Long = 0,
+    @SerializedName("version_size") val versionSize: Long = 0,
+    @SerializedName("created_at") val createdAt: Long = 0,
+    @SerializedName("device_name") val deviceName: String = "",
+    @SerializedName("backup_available") val backupAvailable: Boolean = false,
+)
+
+data class DeletedRecoveryResponse(
+    @SerializedName("deleted") private val deletedRaw: List<RecoverableDeleteDto>? = null,
+) {
+    val deleted: List<RecoverableDeleteDto> get() = deletedRaw ?: emptyList()
+}
+
 data class VersionContentDto(
     @SerializedName("version_id") val versionId: String = "",
     @SerializedName("file_id") val fileId: String = "",

@@ -20,6 +20,7 @@ import com.docworkspace.app.net.HostDiscovery
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.OpResult
+import com.docworkspace.app.net.RecoverableDeleteDto
 import com.docworkspace.app.net.PROTO_VERSION
 import com.docworkspace.app.net.RootDto
 import com.docworkspace.app.net.VersionContentDto
@@ -1021,6 +1022,9 @@ class Repository(
             MirrorEngine.Report(0, 0, 1, 0, MirrorEngine.STATE_PAUSED, error.message ?: "Could not resume")
         }
     }
+
+    suspend fun recoverableDeleted(rootId: String): Result<List<RecoverableDeleteDto>> =
+        routed("GET /v1/recovery/deleted") { client -> client.deletedRecovery(rootId).deleted }
 
     suspend fun versions(fileId: String): Result<List<VersionDto>> =
         routed("GET /v1/file/versions") { client -> client.versions(fileId) }

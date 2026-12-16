@@ -18,6 +18,20 @@ pub fn file_id_for(version_id: &str) -> Option<String> {
         .ok()
 }
 
+fn device_name(device: &str, paired_name: &str) -> String {
+    if device == crate::commands::HOST_DEVICE_ID {
+        "This PC".to_string()
+    } else if paired_name.is_empty() {
+        if device.is_empty() {
+            "Unknown device".to_string()
+        } else {
+            "A device no longer paired".to_string()
+        }
+    } else {
+        paired_name.to_string()
+    }
+}
+
 pub fn list(file_id: &str) -> Vec<serde_json::Value> {
     let conn = db::db().conn();
     let mut stmt = match conn.prepare(
@@ -33,23 +47,58 @@ pub fn list(file_id: &str) -> Vec<serde_json::Value> {
         let paired_name: String = row.get(5)?;
         // "Which device made this change" should never be a database id. A row
         // written before devices were recorded says so instead of guessing.
-        let device_name = if device == crate::commands::HOST_DEVICE_ID {
-            "This PC".to_string()
-        } else if paired_name.is_empty() {
-            if device.is_empty() {
-                "Unknown device".to_string()
-            } else {
-                "A device no longer paired".to_string()
-            }
-        } else {
-            paired_name
-        };
         Ok(json!({
             "version_id": row.get::<_, String>(0)?,
             "rev": row.get::<_, i64>(1)?,
             "size": row.get::<_, i64>(2)?,
             "created_at": row.get::<_, i64>(3)?,
-            "device_name": device_name,
+            "device_name": device_name(&device, &paired_name),
+        }))
+    })
+    .map(|rows| rows.filter_map(|row| row.ok()).collect())
+    .unwrap_or_default()
+}
+
+/// Deleted files in one share whose newest version snapshot can be offered as a
+/// recovery action. The folder listing deliberately hides files deleted through
+/// DocWorkspace; this inventory is their explicit recovery surface instead of
+/// making a delete look like an external disappearance.
+pub fn deleted_with_snapshots(root_id: &str) -> Vec<serde_json::Value> {
+    let conn = db::db().conn();
+    let mut stmt = match conn.prepare(
+        "SELECT f.id, f.rel_path, f.name, f.size, f.rev, f.deleted_kind,
+                v.id, v.rev, v.size, v.created_at, v.device, v.path,
+                COALESCE((SELECT d.name FROM devices d WHERE d.device_id = v.device), '')
+           FROM files f
+           JOIN versions v ON v.file_id = f.id
+          WHERE f.root_id = ?1 AND f.deleted = 1
+            AND v.rowid = (
+                SELECT newer.rowid FROM versions newer
+                WHERE newer.file_id = f.id
+                ORDER BY newer.created_at DESC, newer.rowid DESC LIMIT 1
+            )
+          ORDER BY f.rel_path COLLATE NOCASE",
+    ) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    stmt.query_map([root_id], |row| {
+        let device: String = row.get(10)?;
+        let paired_name: String = row.get(12)?;
+        let backup_path: String = row.get(11)?;
+        Ok(json!({
+            "file_id": row.get::<_, String>(0)?,
+            "rel_path": row.get::<_, String>(1)?,
+            "name": row.get::<_, String>(2)?,
+            "size": row.get::<_, i64>(3)?,
+            "rev": row.get::<_, i64>(4)?,
+            "deleted_kind": row.get::<_, String>(5)?,
+            "version_id": row.get::<_, String>(6)?,
+            "version_rev": row.get::<_, i64>(7)?,
+            "version_size": row.get::<_, i64>(8)?,
+            "created_at": row.get::<_, i64>(9)?,
+            "device_name": device_name(&device, &paired_name),
+            "backup_available": std::path::Path::new(&backup_path).is_file(),
         }))
     })
     .map(|rows| rows.filter_map(|row| row.ok()).collect())
