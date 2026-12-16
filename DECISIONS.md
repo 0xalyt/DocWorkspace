@@ -515,6 +515,29 @@ A document the phone already verified should not become artificially unavailable
 
 ---
 
+## A-19 — Deleted Files Stay Out Of The Folder, But Recovery Is Explicit
+
+**Status:** IMPLEMENTED IN RECOVERY-WORKFLOW WORK
+
+**Category:** Data protection/Recovery UX
+
+### Decision
+- A file deleted deliberately through DocWorkspace must leave the folder listing immediately; it must not reappear there as though it vanished externally.
+- The PC keeps a recovery inventory of deleted files that still have version snapshots. That inventory is authenticated and per-share, and it is the explicit place Android/Windows recovery actions come from.
+- Restore uses the existing verified version-restore operation and creates a new revision; it never rewinds history.
+- Version snapshots exist only for non-empty files up to 8 MiB. Interface copy before deletion must say when no restorable copy will exist instead of promising one for every file.
+- A row whose backup file is missing may be shown as unrecoverable, but never offered as a normal restore.
+
+### Rationale
+Delete needs to feel decisive without becoming unrecoverable. Mixing deliberately deleted rows back into the folder makes the listing untruthful; hiding every trace makes recovery depend on memory of implementation details.
+
+### Trade-offs
+- Files over 8 MiB still do not have snapshot-based recovery; the product must say so before deletion until a real trash design exists.
+- The recovery inventory lists the newest snapshot first-class rather than exposing the whole history inline.
+
+
+---
+
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary.

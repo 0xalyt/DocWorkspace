@@ -161,6 +161,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/roots", get(roots))
         .route("/v1/tree", get(tree))
         .route("/v1/files", get(all_files))
+        .route("/v1/recovery/deleted", get(deleted_recovery))
         .route("/v1/file/:file_id", get(file_meta))
         .route("/v1/file/:file_id/download-info", get(download_info))
         .route("/v1/file/:file_id/content", get(file_content))
@@ -523,6 +524,29 @@ async fn all_files(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response 
         Err(_) => ApiError::not_allowed("that folder is unavailable or outside the approved share")
             .into_response(),
     }
+}
+
+/// Explicit recovery inventory for files no longer present in a share. Unlike
+/// the folder listing, this includes files deleted deliberately through
+/// DocWorkspace; unlike discovery, it exposes nothing without the normal
+/// per-device share authorization.
+async fn deleted_recovery(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !index::device_can_access(&q.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    Json(json!({
+        "root_id": q.root_id,
+        "deleted": versions::deleted_with_snapshots(&q.root_id),
+    }))
+    .into_response()
 }
 
 async fn file_meta(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {

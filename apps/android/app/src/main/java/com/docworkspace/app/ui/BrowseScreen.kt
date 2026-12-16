@@ -58,6 +58,7 @@ import androidx.core.content.FileProvider
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.EntryRefresh
+import com.docworkspace.app.core.RecoveryPolicy
 import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
@@ -159,6 +160,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // Missing rows are real, but one folder full of them made the list look
     // broken. They get one honest summary line that opens the full list.
     var showMissing by remember { mutableStateOf(false) }
+    var restoringMissing by remember { mutableStateOf<Set<String>>(emptySet()) }
     // New files/folders exist as durable outbox rows before the PC sees them.
     var pendingCreates by remember { mutableStateOf<List<OutboxEntity>>(emptyList()) }
     var showCreate by remember { mutableStateOf(false) }
@@ -703,13 +705,88 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
     }
 
+    fun restoreMissing(entry: EntryDto) {
+        val fileId = entry.fileId
+        if (fileId == null) {
+            controller.setNotice(
+                "No restorable copy is linked",
+                "${entry.name} is missing, but the PC does not have an indexed version record for it. Nothing was changed.",
+                Tone.WARNING,
+            )
+            return
+        }
+        if (restoringMissing.contains(fileId)) return
+        if (roots.firstOrNull { it.rootId == rootId }?.canEdit != true) {
+            controller.setNotice(
+                "This share is view only",
+                "${entry.name} cannot be restored from this phone because the PC does not allow changes here.",
+                Tone.WARNING,
+            )
+            return
+        }
+        restoringMissing = restoringMissing + fileId
+        scope.launch {
+            val history = withContext(Dispatchers.IO) { repo.versions(fileId) }
+            history.onSuccess { versions ->
+                val latest = versions.firstOrNull()
+                if (latest == null) {
+                    controller.setNotice(
+                        "No restorable copy",
+                        "${entry.name} has no verified copy in version history. The PC keeps snapshots only for files up to 8 MB. Nothing was changed.",
+                        Tone.WARNING,
+                    )
+                } else {
+                    val opId = restoreOpIds[latest.versionId] ?: UUID.randomUUID().toString().also {
+                        restoreOpIds = restoreOpIds + (latest.versionId to it)
+                    }
+                    val result = withContext(Dispatchers.IO) {
+                        repo.restoreVersion(fileId, latest.versionId, opId)
+                    }
+                    result.onSuccess { outcome ->
+                        when (outcome.status) {
+                            "APPLIED" -> {
+                                restoreOpIds = restoreOpIds - latest.versionId
+                                controller.setNotice(
+                                    "File recovered",
+                                    "${entry.name} was restored from revision ${latest.rev} and is now revision ${outcome.newRev} on the PC.",
+                                    Tone.SUCCESS,
+                                )
+                            }
+                            "UNKNOWN" -> controller.setNotice(
+                                "Recovery needs checking",
+                                outcome.detail ?: "The PC cannot prove whether the restore finished. Check the file before trying again.",
+                                Tone.WARNING,
+                            )
+                            else -> controller.setNotice(
+                                "Not restored",
+                                outcome.detail ?: outcome.error ?: "The PC refused the restore. Nothing was overwritten.",
+                                Tone.WARNING,
+                            )
+                        }
+                    }.onFailure {
+                        controller.setNotice(
+                            "Not restored",
+                            HostFailure.from(it).detail,
+                            Tone.DANGER,
+                        )
+                    }
+                }
+            }.onFailure {
+                controller.setNotice(
+                    "Version history unavailable",
+                    HostFailure.from(it).detail,
+                    Tone.DANGER,
+                )
+            }
+            restoringMissing = restoringMissing - fileId
+            loadDir(rootId ?: "", path.joinToString("/"))
+            loadOffline()
+        }
+    }
+
     fun open(entry: EntryDto, ownerRootId: String = rootId ?: "") {
         if (entry.missing) {
-            controller.setNotice(
-                "Missing on the PC",
-                "${entry.name} was deleted or moved outside DocWorkspace. Restore it from the PC app's version history, then refresh here.",
-                Tone.DANGER,
-            )
+            restoreMissing(entry)
             return
         }
         val capability = Capabilities.resolve(entry.capability, entry.name)
@@ -1267,6 +1344,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         entry = entry,
                         state = state,
                         fraction = fraction,
+                        restoring = fileId != null && restoringMissing.contains(fileId),
                         location = if (shareSearchActive) entry.relPath else null,
                         selected = entry.relPath in selectedPaths,
                         selectionMode = selectionMode,
@@ -1311,7 +1389,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "Moved or deleted on the PC. Nothing here changed.",
+                                    "Moved or deleted on the PC. Open a missing document to restore it when a copy exists.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DocColors.Faint,
                                 )
@@ -1335,6 +1413,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 entry = entry,
                                 state = entry.fileId?.let { states[it] },
                                 fraction = null,
+                                restoring = entry.fileId != null && restoringMissing.contains(entry.fileId),
                                 location = if (shareSearchActive) entry.relPath else null,
                                 onClick = { open(entry) },
                                 onKeep = { pendingKeep = entry },
@@ -1853,7 +1932,18 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             title = "Delete on the PC?",
             body = buildString {
                 append(deleteTarget.name)
-                append("\n\nThis removes the item from its Windows folder. A file keeps a restorable copy in version history; a folder must be empty first.")
+                append("\n\nThis removes the item from its Windows folder. ")
+                append(
+                    when {
+                        deleteTarget.isDir -> "A folder must be empty first, and removing it does not create a restorable copy."
+                        RecoveryPolicy.snapshotEligible(deleteTarget.size) ->
+                            "This file keeps a restorable copy in version history."
+                        deleteTarget.size <= 0L ->
+                            "This empty file will not have a restorable copy in version history."
+                        else ->
+                            "This file is too large for version history, so deleting it will not leave a restorable copy."
+                    },
+                )
                 if (hasUnreconciledLocalWork(deleteTarget.fileId?.let { states[it] })) {
                     append("\n\nThis phone has changes or sync decisions for it. They are not deleted, but removing the PC original may turn them into a conflict decision.")
                 }
@@ -2208,7 +2298,14 @@ private fun DetailsPane(
         }
         Spacer(Modifier.height(12.dp))
         KeyValueRow("Size", StoragePolicy.formatBytes(entry.size))
-        KeyValueRow("On the PC", if (entry.rev > 0) "Revision ${entry.rev}" else "Not indexed yet")
+        KeyValueRow(
+            "On the PC",
+            when {
+                entry.missing -> "Missing from the folder"
+                entry.rev > 0 -> "Revision ${entry.rev}"
+                else -> "Not indexed yet"
+            },
+        )
         KeyValueRow(
             "On this phone",
             when {
@@ -2235,7 +2332,7 @@ private fun DetailsPane(
             )
         }
         Spacer(Modifier.height(16.dp))
-        PrimaryButton("Open", Modifier.fillMaxWidth()) { onOpen(entry) }
+        PrimaryButton(if (entry.missing) "Restore" else "Open", Modifier.fillMaxWidth()) { onOpen(entry) }
         Spacer(Modifier.height(4.dp))
         if (pinned) {
             QuietButton("Remove offline copy") { onRemoveOffline(entry) }
@@ -2250,6 +2347,7 @@ private fun BrowseRow(
     entry: EntryDto,
     state: DocState?,
     fraction: Float?,
+    restoring: Boolean = false,
     location: String? = null,
     selected: Boolean = false,
     selectionMode: Boolean = false,
@@ -2322,7 +2420,7 @@ private fun BrowseRow(
                 val format = Capabilities.resolve(entry.capability, entry.name)
                 Text(
                     when {
-                        entry.missing -> "Missing on the PC"
+                        entry.missing -> if (restoring) "Restoring the last saved version…" else "Missing · tap to restore"
                         entry.isDir -> "Folder"
                         else ->
                             "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)}"
@@ -2355,7 +2453,7 @@ private fun BrowseRow(
             entry.isDir -> DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
 
             entry.missing -> Text(
-                "Missing",
+                if (restoring) "Restoring…" else "Missing",
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Danger,
                 modifier = Modifier.padding(horizontal = 8.dp),

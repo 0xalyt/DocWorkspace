@@ -37,28 +37,70 @@ import com.docworkspace.app.data.ConflictEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private data class RecoveryItem(
+    val rootName: String,
+    val canEdit: Boolean,
+    val entry: com.docworkspace.app.net.RecoverableDeleteDto,
+)
 
 /**
- * Conflicts, written for a person rather than for a protocol. Both versions
- * exist at once; nothing is merged or dropped until the user chooses, and each
- * choice says exactly what happens to the other side.
+ * Review is the recovery surface: conflicts that need a choice, and deleted
+ * files whose verified PC snapshots can still be put back. Neither list ever
+ * discards the other side; restore is a new revision, not a rewind.
  */
 @Composable
 fun ConflictsScreen(controller: AppController) {
     val repo = controller.repo
     val scope = rememberCoroutineScope()
     var conflicts by remember { mutableStateOf<List<ConflictEntity>>(emptyList()) }
+    var recoveries by remember { mutableStateOf<List<RecoveryItem>>(emptyList()) }
+    var recoveryError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var busyId by remember { mutableStateOf<String?>(null) }
+    var recoveryBusyId by remember { mutableStateOf<String?>(null) }
+    var recoveryOpIds by remember { mutableStateOf(emptyMap<String, String>()) }
     var phoneExpanded by remember { mutableStateOf<String?>(null) }
     var hostExpanded by remember { mutableStateOf<String?>(null) }
     var hostPreviews by remember { mutableStateOf(emptyMap<String, String>()) }
     var hostPreviewErrors by remember { mutableStateOf(emptyMap<String, String>()) }
     var hostPreviewLoading by remember { mutableStateOf(emptySet<String>()) }
     var confirmAction by remember { mutableStateOf<Pair<ConflictEntity, String>?>(null) }
+    var confirmRecovery by remember { mutableStateOf<RecoveryItem?>(null) }
 
     suspend fun reload() {
         conflicts = withContext(Dispatchers.IO) { repo.conflicts() }
+        val items = mutableListOf<RecoveryItem>()
+        val failedRoots = mutableListOf<String>()
+        val rootsResult = withContext(Dispatchers.IO) { repo.roots() }
+        rootsResult.onSuccess { roots ->
+            roots.filter { !it.paused && !it.missing }.forEach { root ->
+                val result = withContext(Dispatchers.IO) { repo.recoverableDeleted(root.rootId) }
+                result.onSuccess { deleted ->
+                    deleted.forEach { entry ->
+                        items += RecoveryItem(
+                            rootName = root.name,
+                            canEdit = root.canEdit,
+                            entry = entry,
+                        )
+                    }
+                }.onFailure {
+                    failedRoots += root.name
+                }
+            }
+            recoveries = items.sortedBy { it.entry.relPath.lowercase() }
+            recoveryError = if (failedRoots.isEmpty()) {
+                null
+            } else {
+                "Could not check recovery copies in ${failedRoots.joinToString(", ")}. The PC may still be starting; refresh before relying on this list."
+            }
+        }.onFailure {
+            recoveries = emptyList()
+            recoveryError = com.docworkspace.app.net.HostFailure.from(it).detail
+        }
         loading = false
     }
 
@@ -129,16 +171,76 @@ fun ConflictsScreen(controller: AppController) {
         }
     }
 
+    fun restoreRecovery(item: RecoveryItem) {
+        val entry = item.entry
+        if (recoveryBusyId != null || !entry.backupAvailable) return
+        if (!item.canEdit) {
+            controller.setNotice(
+                "This share is view only",
+                "${entry.name} cannot be restored from this phone because the PC does not allow changes here.",
+                Tone.WARNING,
+            )
+            return
+        }
+        val opId = recoveryOpIds[entry.versionId] ?: java.util.UUID.randomUUID().toString().also {
+            recoveryOpIds = recoveryOpIds + (entry.versionId to it)
+        }
+        recoveryBusyId = entry.fileId
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repo.restoreVersion(entry.fileId, entry.versionId, opId)
+            }
+            recoveryBusyId = null
+            result.onSuccess { outcome ->
+                when (outcome.status) {
+                    "APPLIED" -> {
+                        recoveryOpIds = recoveryOpIds - entry.versionId
+                        controller.setNotice(
+                            "File recovered",
+                            "${entry.name} was restored to ${entry.relPath} as revision ${outcome.newRev} on the PC.",
+                            Tone.SUCCESS,
+                        )
+                    }
+                    "UNKNOWN" -> controller.setNotice(
+                        "Recovery needs checking",
+                        outcome.detail ?: "The PC cannot prove whether the restore finished. Check the file before trying again.",
+                        Tone.WARNING,
+                    )
+                    else -> controller.setNotice(
+                        "Not restored",
+                        outcome.detail ?: outcome.error ?: "The PC refused the restore. Nothing was overwritten.",
+                        Tone.WARNING,
+                    )
+                }
+            }.onFailure {
+                controller.setNotice(
+                    "Not restored",
+                    com.docworkspace.app.net.HostFailure.from(it).detail,
+                    Tone.DANGER,
+                )
+            }
+            reload()
+        }
+    }
+
+    val workCount = conflicts.size + recoveries.size
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             eyebrow = "Needs you",
-            title = "Conflicts",
-            subtitle = if (conflicts.isEmpty()) {
-                "Nothing needs a decision"
-            } else {
-                "${conflicts.size} document${if (conflicts.size == 1) "" else "s"} changed in two places"
+            title = "Review",
+            subtitle = when {
+                loading -> "Checking this phone and your PC…"
+                workCount == 0 -> "Nothing needs a decision or recovery"
+                else -> listOfNotNull(
+                    if (conflicts.isNotEmpty()) {
+                        "${conflicts.size} conflict${if (conflicts.size == 1) "" else "s"}"
+                    } else null,
+                    if (recoveries.isNotEmpty()) {
+                        "${recoveries.size} recoverable file${if (recoveries.size == 1) "" else "s"}"
+                    } else null,
+                ).joinToString(" · ")
             },
-            trailing = { QuietButton("Refresh") { scope.launch { reload() } } },
+            trailing = { QuietButton("Refresh") { scope.launch { loading = true; reload() } } },
         )
 
         if (loading) {
@@ -146,11 +248,11 @@ fun ConflictsScreen(controller: AppController) {
             return@Column
         }
 
-        if (conflicts.isEmpty()) {
+        if (workCount == 0 && recoveryError == null) {
             EmptyState(
                 icon = DocIconKind.Check,
                 title = "Nothing to review",
-                body = "If the same document changes on your phone and your PC, both versions are kept and this is where you choose between them.",
+                body = "If the same document changes in two places, both versions are kept here. If a file with a verified copy is deleted, it can be recovered here.",
                 actionLabel = "Back to browsing",
                 onAction = { controller.selectTab(Tab.BROWSE) },
             )
@@ -162,32 +264,69 @@ fun ConflictsScreen(controller: AppController) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(conflicts, key = { it.id }) { conflict ->
-                ConflictCard(
-                    conflict = conflict,
-                    busy = busyId == conflict.id,
-                    phoneExpanded = phoneExpanded == conflict.id,
-                    hostExpanded = hostExpanded == conflict.id,
-                    hostPreview = hostPreviews[conflict.id],
-                    hostPreviewError = hostPreviewErrors[conflict.id],
-                    hostPreviewLoading = conflict.id in hostPreviewLoading,
-                    onTogglePhonePreview = {
-                        phoneExpanded = if (phoneExpanded == conflict.id) null else conflict.id
-                    },
-                    onToggleHostPreview = { toggleHostPreview(conflict) },
-                    onRetryHostPreview = { loadHostPreview(conflict) },
-                    onResolve = { action ->
-                        if (action == "both") {
-                            resolve(conflict, action)
-                        } else {
-                            confirmAction = conflict to action
-                        }
-                    },
-                )
+            if (recoveryError != null) {
+                item(key = "recovery-error") {
+                    Banner(
+                        title = "Recovery copies are not fully checked",
+                        body = recoveryError ?: "The PC did not answer.",
+                        tone = Tone.WARNING,
+                        actionLabel = "Try again",
+                        onAction = { scope.launch { loading = true; reload() } },
+                    )
+                }
             }
+
+            if (conflicts.isNotEmpty()) {
+                item(key = "conflict-label") { SectionLabel("Conflicts", modifier = Modifier.padding(start = 8.dp)) }
+                items(conflicts, key = { it.id }) { conflict ->
+                    ConflictCard(
+                        conflict = conflict,
+                        busy = busyId == conflict.id,
+                        phoneExpanded = phoneExpanded == conflict.id,
+                        hostExpanded = hostExpanded == conflict.id,
+                        hostPreview = hostPreviews[conflict.id],
+                        hostPreviewError = hostPreviewErrors[conflict.id],
+                        hostPreviewLoading = conflict.id in hostPreviewLoading,
+                        onTogglePhonePreview = {
+                            phoneExpanded = if (phoneExpanded == conflict.id) null else conflict.id
+                        },
+                        onToggleHostPreview = { toggleHostPreview(conflict) },
+                        onRetryHostPreview = { loadHostPreview(conflict) },
+                        onResolve = { action ->
+                            if (action == "both") {
+                                resolve(conflict, action)
+                            } else {
+                                confirmAction = conflict to action
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (recoveries.isNotEmpty()) {
+                item(key = "recovery-label") {
+                    Column {
+                        SectionLabel("Recover deleted files", modifier = Modifier.padding(start = 8.dp))
+                        Text(
+                            "These files are gone from their Windows folders, but the PC still has a verified copy in version history.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        )
+                    }
+                }
+                items(recoveries, key = { it.entry.fileId + it.entry.versionId }) { item ->
+                    RecoveryCard(
+                        item = item,
+                        busy = recoveryBusyId == item.entry.fileId,
+                        onRestore = { confirmRecovery = item },
+                    )
+                }
+            }
+
             item(key = "footer") {
                 Text(
-                    "DocWorkspace never merges documents for you. Both versions stay intact until you decide.",
+                    "DocWorkspace never merges documents for you. Restoring a deleted file creates a new PC revision, so the recovery itself stays reversible.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
                     modifier = Modifier.padding(vertical = 10.dp),
@@ -213,6 +352,117 @@ fun ConflictsScreen(controller: AppController) {
             onConfirm = { resolve(conflict, choosing.second) },
             onDismiss = { confirmAction = null },
         )
+    }
+
+    val recovering = confirmRecovery
+    if (recovering != null) {
+        val entry = recovering.entry
+        ConfirmDialog(
+            title = "Restore ${entry.name}?",
+            body = "The verified copy kept as revision ${entry.versionRev} returns to ${entry.relPath}. The restore is written as a new revision on the PC rather than rewinding history.",
+            confirmLabel = "Restore",
+            onConfirm = {
+                confirmRecovery = null
+                restoreRecovery(recovering)
+            },
+            onDismiss = { confirmRecovery = null },
+        )
+    }
+}
+
+private fun recoveryTime(at: Long): String =
+    if (at <= 0L) {
+        "unknown time"
+    } else {
+        SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(at))
+    }
+
+@Composable
+private fun RecoveryCard(
+    item: RecoveryItem,
+    busy: Boolean,
+    onRestore: () -> Unit,
+) {
+    val entry = item.entry
+    CardSurface(padding = 13) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (entry.backupAvailable) DocColors.AccentSoft else DocColors.Subtle),
+                contentAlignment = Alignment.Center,
+            ) {
+                DocIcon(
+                    if (entry.backupAvailable) DocIconKind.Undo else DocIconKind.Alert,
+                    if (entry.backupAvailable) DocColors.Accent else DocColors.Warning,
+                    size = 16.dp,
+                )
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    entry.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = DocColors.Foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOf(
+                        "revision ${entry.versionRev}",
+                        recoveryTime(entry.createdAt),
+                        com.docworkspace.app.core.StoragePolicy.formatBytes(entry.versionSize),
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${item.rootName} · ${entry.relPath}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!entry.backupAvailable) {
+                    Text(
+                        "The backup file is missing on the PC, so this row cannot be restored.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Warning,
+                    )
+                } else if (!item.canEdit) {
+                    Text(
+                        "View only share",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            if (busy) {
+                Text(
+                    "Restoring…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DocColors.Muted,
+                )
+            } else {
+                Text(
+                    "Restore",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (entry.backupAvailable && item.canEdit) DocColors.Accent else DocColors.Faint,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .pressable(
+                            enabled = entry.backupAvailable && item.canEdit,
+                            label = "Restore ${entry.name}",
+                            onClick = onRestore,
+                        )
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                )
+            }
+        }
     }
 }
 

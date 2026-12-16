@@ -3,6 +3,7 @@ package com.docworkspace.app
 import com.docworkspace.app.net.ApiContractException
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.ApiJson
+import com.docworkspace.app.net.DeletedRecoveryResponse
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.RootsResponse
@@ -233,6 +234,37 @@ class HostContractTest {
         )
         assertEquals("before", preview.text)
         assertFalse(preview.matchesRecorded)
+    }
+
+    @Test
+    fun deletedRecoveryInventoryParsesNewestSnapshotTruth() {
+        val response = ApiJson.decode(
+            "/v1/recovery/deleted",
+            """{"root_id":"r","deleted":[
+              {"file_id":"f","rel_path":"notes/a.md","name":"a.md","size":128,"rev":4,
+               "deleted_kind":"api","version_id":"v4","version_rev":4,"version_size":128,
+               "created_at":1760000000000,"device_name":"Pixel","backup_available":true}
+            ]}""",
+            gson,
+            DeletedRecoveryResponse::class.java,
+        )
+        val row = response.deleted.single()
+        assertEquals("f", row.fileId)
+        assertEquals("notes/a.md", row.relPath)
+        assertEquals("v4", row.versionId)
+        assertEquals(4L, row.versionRev)
+        assertTrue(row.backupAvailable)
+    }
+
+    @Test
+    fun deletedRecoveryMissingListDegradesToEmpty() {
+        val response = ApiJson.decode(
+            "/v1/recovery/deleted",
+            """{"root_id":"r"}""",
+            gson,
+            DeletedRecoveryResponse::class.java,
+        )
+        assertTrue(response.deleted.isEmpty())
     }
 
     // ---- HTTP statuses -----------------------------------------------------
