@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as api from '../api';
 import { Badge, Banner, Empty, Icon, SkeletonRows } from '../components';
-import { formatBytes, plural } from '../format';
+import { formatBytes, plural, timeAgo } from '../format';
 import { getAppearance, setAppearance, type Appearance } from '../theme';
 import type { HostInfo, ResourceDevice, Root, WorkspaceStats } from '../types';
 import fontLicense from '../assets/fonts/OFL.txt?raw';
@@ -732,6 +732,14 @@ export function Settings({ host, notify, onChanged }: Props) {
                     <dd>{formatBytes(stats.db_bytes)}</dd>
                   </div>
                   <div className="detail-row">
+                    <dt>Index safety copy</dt>
+                    <dd>
+                      {stats.index_snapshot_mtime
+                        ? `${formatBytes(stats.index_snapshot_bytes)} · updated ${timeAgo(stats.index_snapshot_mtime)}`
+                        : 'Not created yet'}
+                    </dd>
+                  </div>
+                  <div className="detail-row">
                     <dt>Data folder</dt>
                     <dd className="mono small">{stats.data_dir}</dd>
                   </div>
@@ -743,8 +751,9 @@ export function Settings({ host, notify, onChanged }: Props) {
                 {/* The one thing a person must not misunderstand here: revisions
                     live on the same disk as the files they protect. */}
                 <div className="small faint" style={{ marginTop: 6 }}>
-                  Revisions protect you from a bad edit. They are stored on this PC, so they are not
-                  a backup: a lost disk takes them with it.
+                  Revisions protect you from a bad edit. A rolling index safety copy can recover
+                  shares, pairing and history after index corruption. Both stay on this PC, so a
+                  lost disk still takes them with it.
                 </div>
               </>
             )}

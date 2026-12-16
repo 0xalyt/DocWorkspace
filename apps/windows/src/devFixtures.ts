@@ -398,6 +398,8 @@ const stats: WorkspaceStats = {
   versions: 26,
   backups_bytes: 4_218_880,
   db_bytes: 1_048_576,
+  index_snapshot_bytes: 1_048_576,
+  index_snapshot_mtime: now - 8 * 60_000,
   data_dir: 'C:\\Users\\Ada\\AppData\\Roaming\\DocWorkspace',
 };
 

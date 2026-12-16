@@ -191,6 +191,8 @@ export interface WorkspaceStats {
   versions: number;
   backups_bytes: number;
   db_bytes: number;
+  index_snapshot_bytes: number;
+  index_snapshot_mtime: number | null;
   data_dir: string;
 }
 

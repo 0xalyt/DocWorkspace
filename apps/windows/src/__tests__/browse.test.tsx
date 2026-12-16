@@ -90,6 +90,8 @@ function renderBrowse() {
         versions: 2,
         backups_bytes: 0,
         db_bytes: 0,
+        index_snapshot_bytes: 0,
+        index_snapshot_mtime: null,
         data_dir: 'C:\\Data',
       }}
       deviceCount={1}

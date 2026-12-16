@@ -487,6 +487,12 @@ pub fn workspace_stats() -> serde_json::Value {
         "versions": stats.5,
         "backups_bytes": stats.6,
         "db_bytes": std::fs::metadata(db::db_path()).map(|m| m.len() as i64).unwrap_or(0),
+        "index_snapshot_bytes": std::fs::metadata(db::index_snapshot_path()).map(|m| m.len() as i64).unwrap_or(0),
+        "index_snapshot_mtime": std::fs::metadata(db::index_snapshot_path())
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64),
         "data_dir": db::data_dir().to_string_lossy(),
     })
 }
