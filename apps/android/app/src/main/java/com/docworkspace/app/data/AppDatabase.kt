@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConflictEntity::class,
         MirrorEntity::class,
     ],
-    version = 12,
+    version = 13,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -166,6 +166,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Existing copies are not assumed corrupt, but neither are they
+                // given a proof they never recorded. New downloads fill this.
+                db.execSQL("ALTER TABLE cache_entries ADD COLUMN localSha256 TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         internal val MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -178,6 +186,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_9_10,
             MIGRATION_10_11,
             MIGRATION_11_12,
+            MIGRATION_12_13,
         )
 
         @Volatile

@@ -880,3 +880,25 @@ The product can support user-managed private networks without falsely claiming t
 ### Trade-offs
 - WireGuard routes using ordinary private IPv4 ranges cannot be called private-overlay routes without interface evidence; the product remains conservative rather than guessing.
 - Proof is stored only as route plus timestamp. It cannot capture every NAT, firewall or battery-policy change that may affect the next attempt.
+
+---
+
+## A-35 — Exported Copies Use the Newest Local Version and Must Read Back Exactly
+
+**Status:** IMPLEMENTED IN ANDROID-SAVE-COPY WORK
+
+**Category:** File export integrity
+
+### Decision
+- **Save a copy** exports the newest version present on the phone. If an unsent text draft exists, the export uses an exact snapshot of that draft because it is the version the person most recently edited.
+- If no draft exists, export uses only a local copy whose end-to-end SHA-256 was recorded during download. Legacy cached copies without that proof are downloaded again before export when possible; they are not assumed corrupt, but they are not promoted to proof either.
+- Source integrity is checked before Android creates the destination document. After writing, the destination is read back and its SHA-256 must equal the source snapshot exactly.
+- A failed export must not leave partial bytes where Android allows deletion. If the provider refuses deletion, the failure message must say the incomplete destination may remain.
+- Export never modifies the original PC file and never counts as synchronization.
+
+### Rationale
+A copy that silently uses older PC bytes can surprise a user who just edited on the phone. A copy that cannot be read back byte-for-byte is not a reliable copy. The destination picker may create a zero-byte document immediately, so integrity failures must be caught before opening the picker whenever possible.
+
+### Trade-offs
+- Exporting a legacy offline copy can require one fresh download even though the bytes were originally verified before the upgrade.
+- Byte verification requires reading large files more than once. This is deliberate: correctness matters more than hiding the cost of a user-initiated export.

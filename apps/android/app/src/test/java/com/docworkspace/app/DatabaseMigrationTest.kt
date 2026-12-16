@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DatabaseMigrationTest {
     @Test
-    fun migration6To12KeepsQueuedWorkAndAddsHostRouteEvidence() {
+    fun migration6To13KeepsQueuedWorkAndAddsRouteEvidenceAndLocalProof() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(TEST_DB)
         val callback = object : SupportSQLiteOpenHelper.Callback(6) {
@@ -35,6 +35,14 @@ class DatabaseMigrationTest {
                         "content TEXT NOT NULL, hostHash TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, " +
                         "lastError TEXT, createdAt INTEGER NOT NULL, lastAttemptAt INTEGER NOT NULL, " +
                         "kind TEXT NOT NULL, rootId TEXT NOT NULL, dirPath TEXT NOT NULL, fileName TEXT NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE TABLE cache_entries (" +
+                        "fileId TEXT NOT NULL PRIMARY KEY, hostId TEXT NOT NULL, rootId TEXT NOT NULL, " +
+                        "relPath TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, rev INTEGER NOT NULL, " +
+                        "contentHash TEXT NOT NULL, localPath TEXT NOT NULL, cachedAt INTEGER NOT NULL, " +
+                        "lastAccess INTEGER NOT NULL, pinned INTEGER NOT NULL, pinReason TEXT, " +
+                        "acknowledged INTEGER NOT NULL, hostDeleted INTEGER NOT NULL)",
                 )
             }
 
@@ -57,8 +65,18 @@ class DatabaseMigrationTest {
                 ")",
         )
 
+        raw.execSQL(
+            "INSERT INTO cache_entries (" +
+                "fileId, hostId, rootId, relPath, name, size, rev, contentHash, localPath, cachedAt, " +
+                "lastAccess, pinned, pinReason, acknowledged, hostDeleted" +
+                ") VALUES (" +
+                "'file-1', 'host', 'root', 'doc.md', 'doc.md', 10, 3, 'host-identity', '/private/doc.md', 100, " +
+                "100, 0, NULL, 0, 0" +
+                ")",
+        )
+
         com.docworkspace.app.data.AppDatabase.MIGRATIONS
-            .filter { it.startVersion >= 6 && it.endVersion <= 12 }
+            .filter { it.startVersion >= 6 && it.endVersion <= 13 }
             .sortedBy { it.startVersion }
             .forEach { it.migrate(raw) }
 
@@ -86,6 +104,11 @@ class DatabaseMigrationTest {
             assertEquals(true, sawRouteMeta)
             assertEquals(true, sawHiddenRoutes)
             assertEquals(true, sawManualRoutes)
+        }
+        raw.query("SELECT contentHash, localSha256 FROM cache_entries WHERE fileId = 'file-1'").use { cursor ->
+            assertEquals(true, cursor.moveToFirst())
+            assertEquals("host-identity", cursor.getString(0))
+            assertEquals("", cursor.getString(1))
         }
         raw.close()
         helper.close()

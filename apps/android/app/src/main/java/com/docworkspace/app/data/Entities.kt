@@ -65,6 +65,8 @@ data class CacheEntry(
     val acknowledged: Boolean = false,
     /** The PC no longer has this file; local bytes are kept but stale. */
     val hostDeleted: Boolean = false,
+    /** SHA-256 of the bytes verified during download. Empty only for pre-upgrade copies. */
+    val localSha256: String = "",
 )
 
 @Entity(tableName = "drafts")

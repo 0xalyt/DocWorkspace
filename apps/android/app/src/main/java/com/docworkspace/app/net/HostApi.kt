@@ -116,7 +116,7 @@ class HostApi(
             .build()
     }
 
-    class DownloadResult(val size: Long, val rev: Long, val contentHash: String)
+    class DownloadResult(val size: Long, val rev: Long, val contentHash: String, val sha256: String)
 
     companion object {
         /** Above this size a document must use ranged, resumable download rather than one response. */
@@ -291,19 +291,16 @@ class HostApi(
                 target.delete()
                 throw IOException("The transfer stopped early ($written of $total bytes)")
             }
-            if (!declared.isNullOrBlank()) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                if (actual != declared.lowercase()) {
-                    target.delete()
-                    throw IOException("downloaded content failed integrity check")
-                }
-            } else {
-                digest.digest()
+            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!declared.isNullOrBlank() && actualSha256 != declared.lowercase()) {
+                target.delete()
+                throw IOException("downloaded content failed integrity check")
             }
             return DownloadResult(
                 size = written,
                 rev = response.header("x-file-rev")?.toLongOrNull() ?: 0,
                 contentHash = response.header("x-content-hash").orEmpty(),
+                sha256 = actualSha256,
             )
         }
     }
@@ -454,7 +451,7 @@ class HostApi(
             if (sha256File(target).equals(info.sha256, ignoreCase = true)) {
                 progress.delete()
                 onProgress(total, total)
-                return DownloadResult(total, info.rev, info.contentHash)
+                return DownloadResult(total, info.rev, info.contentHash, info.sha256)
             }
             target.delete()
             progress.delete()
@@ -503,7 +500,7 @@ class HostApi(
             throw IOException("downloaded content failed end-to-end integrity check")
         }
         progress.delete()
-        return DownloadResult(total, info.rev, info.contentHash)
+        return DownloadResult(total, info.rev, info.contentHash, info.sha256)
     }
 
     fun pushOp(op: OpPushRequest): OpResult =

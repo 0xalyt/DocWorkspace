@@ -909,6 +909,7 @@ class Repository(
                 size = download.size,
                 rev = download.rev,
                 contentHash = download.contentHash,
+                localSha256 = download.sha256,
                 localPath = target.absolutePath,
                 cachedAt = System.currentTimeMillis(),
                 lastAccess = System.currentTimeMillis(),
@@ -918,6 +919,7 @@ class Repository(
                 size = download.size,
                 rev = download.rev,
                 contentHash = download.contentHash,
+                localSha256 = download.sha256,
                 localPath = target.absolutePath,
                 cachedAt = System.currentTimeMillis(),
                 lastAccess = System.currentTimeMillis(),
@@ -1062,6 +1064,10 @@ class Repository(
             ),
         )
         return true
+    }
+
+    suspend fun draft(fileId: String): DraftEntity? = withContext(Dispatchers.IO) {
+        db.draftDao().find(fileId)
     }
 
     suspend fun discardDraft(fileId: String) = withContext(Dispatchers.IO) {

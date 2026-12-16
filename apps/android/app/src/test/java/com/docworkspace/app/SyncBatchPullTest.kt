@@ -17,6 +17,7 @@ import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.MetadataRefreshClient
 import com.docworkspace.app.sync.SyncEngine
 import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -69,7 +70,8 @@ class SyncBatchPullTest {
             target.parentFile?.mkdirs()
             target.writeBytes(download.first)
             onProgress(download.first.size.toLong(), download.first.size.toLong())
-            return HostApi.DownloadResult(download.first.size.toLong(), download.second, download.third)
+            val sha256 = MessageDigest.getInstance("SHA-256").digest(download.first).joinToString("") { "%02x".format(it) }
+            return HostApi.DownloadResult(download.first.size.toLong(), download.second, download.third, sha256)
         }
     }
 
