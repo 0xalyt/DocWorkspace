@@ -72,6 +72,7 @@ Phone (Room):
 | `outbox` | opId, fileId, baseRev, content, hostHash, state, attempts, lastError, createdAt, lastAttemptAt, kind, rootId, dirPath, fileName |
 | `conflicts` | id, fileId, name, localContent, localBaseRev, hostRev, hostHash, reason, resolvedAt |
 | `mirrors` | rootId, rootName, dirPath, mode, state, total, done, skipped, failed, bytesTotal, bytesDone, message |
+| `incoming_shares` | opId, batchId, name, sizeBytes, sha256, payloadPath, createdAt, position |
 
 ## 4. Operation lifecycle (verified by tests)
 
@@ -92,6 +93,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Diagnostics: both apps keep bounded local diagnostic events and export only user-reviewed redacted reports; nothing is telemetry or automatic upload.
 - Remote-access truth: Android treats routes as fallbacks, checks them on demand, and calls private-network reachability proven only after an authenticated pinned-certificate probe; saved routes alone are not proof.
 - Export truth: Android Save a copy uses the newest local draft snapshot or a SHA-256-proven cached copy, preflights corruption before destination creation, and requires the exported destination to read back byte-for-byte.
+- Android share intake: ACTION_SEND file bytes are copied into private staging before destination selection, hashed, and only then converted by explicit user choice into ordinary durable create operations.
 - Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
 
 ## 6. What has been measured (this machine)

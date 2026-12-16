@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DatabaseMigrationTest {
     @Test
-    fun migration6To13KeepsQueuedWorkAndAddsRouteEvidenceAndLocalProof() {
+    fun migration6To14KeepsQueuedWorkAndAddsRouteEvidenceLocalProofAndShareInbox() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(TEST_DB)
         val callback = object : SupportSQLiteOpenHelper.Callback(6) {
@@ -76,7 +76,7 @@ class DatabaseMigrationTest {
         )
 
         com.docworkspace.app.data.AppDatabase.MIGRATIONS
-            .filter { it.startVersion >= 6 && it.endVersion <= 13 }
+            .filter { it.startVersion >= 6 && it.endVersion <= 14 }
             .sortedBy { it.startVersion }
             .forEach { it.migrate(raw) }
 
@@ -104,6 +104,9 @@ class DatabaseMigrationTest {
             assertEquals(true, sawRouteMeta)
             assertEquals(true, sawHiddenRoutes)
             assertEquals(true, sawManualRoutes)
+        }
+        raw.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'incoming_shares'").use { cursor ->
+            assertEquals(true, cursor.moveToFirst())
         }
         raw.query("SELECT contentHash, localSha256 FROM cache_entries WHERE fileId = 'file-1'").use { cursor ->
             assertEquals(true, cursor.moveToFirst())

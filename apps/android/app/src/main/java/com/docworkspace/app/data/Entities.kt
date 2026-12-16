@@ -114,6 +114,24 @@ data class OutboxEntity(
 )
 
 /**
+ * Bytes received from another Android app before the person has chosen where
+ * they belong on the PC. They are not PC operations yet; the durable row makes
+ * sure a process death cannot turn Android's temporary share permission into
+ * silent data loss.
+ */
+@Entity(tableName = "incoming_shares")
+data class IncomingShareEntity(
+    @PrimaryKey val opId: String,
+    val batchId: String,
+    val name: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val payloadPath: String,
+    val createdAt: Long,
+    val position: Int,
+)
+
+/**
  * One row per share the person asked to keep on this phone. It is the durable
  * record of intent and progress: a process death never loses the request, and
  * the next pass resumes from what is already verified on disk.

@@ -16,8 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OutboxEntity::class,
         ConflictEntity::class,
         MirrorEntity::class,
+        IncomingShareEntity::class,
     ],
-    version = 13,
+    version = 14,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -31,6 +32,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
     abstract fun conflictDao(): ConflictDao
     abstract fun mirrorDao(): MirrorDao
+    abstract fun incomingShareDao(): IncomingShareDao
 
     companion object {
         /**
@@ -174,6 +176,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Received-share bytes are private local staging, not queued PC
+                // operations. This table preserves them until the user chooses
+                // a destination or explicitly discards them.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS incoming_shares (" +
+                        "opId TEXT NOT NULL PRIMARY KEY, " +
+                        "batchId TEXT NOT NULL, " +
+                        "name TEXT NOT NULL, " +
+                        "sizeBytes INTEGER NOT NULL, " +
+                        "sha256 TEXT NOT NULL, " +
+                        "payloadPath TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "position INTEGER NOT NULL)",
+                )
+            }
+        }
+
         internal val MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -187,6 +208,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_10_11,
             MIGRATION_11_12,
             MIGRATION_12_13,
+            MIGRATION_13_14,
         )
 
         @Volatile

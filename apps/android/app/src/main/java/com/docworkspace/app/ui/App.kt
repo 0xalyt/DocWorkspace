@@ -150,38 +150,67 @@ fun DocWorkspaceApp(controller: AppController) {
                 }
             }
         }
-    }
 
-    val notice = controller.notice
-    if (notice != null) {
-        val accent = when (notice.tone) {
-            Tone.DANGER -> DocColors.Danger
-            Tone.WARNING -> DocColors.Warning
-            Tone.SUCCESS -> DocColors.Success
-            else -> DocColors.Accent
-        }
-        AlertDialog(
-            onDismissRequest = { controller.dismissNotice() },
-            shape = RoundedCornerShape(DocRadii.xl),
-            containerColor = DocColors.Elevated,
-            title = { Text(notice.title, style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Text(
-                    notice.body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = DocColors.Muted,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { controller.dismissNotice() }) {
+        ShareInboxSheet(controller)
+
+        val blockedShare = controller.blockedShareRetry
+        if (blockedShare != null) {
+            AlertDialog(
+                onDismissRequest = { controller.dismissBlockedShareRetry() },
+                shape = RoundedCornerShape(DocRadii.xl),
+                containerColor = DocColors.Elevated,
+                title = { Text("That share was already handled", style = MaterialTheme.typography.titleLarge) },
+                text = {
                     Text(
-                        "OK",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accent,
+                        "Android delivered the same file share again. DocWorkspace did not duplicate it. Receive it again only if you intentionally want another copy.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DocColors.Muted,
                     )
-                }
-            },
-        )
+                },
+                confirmButton = {
+                    TextButton(onClick = { controller.receiveBlockedShareAnyway() }) {
+                        Text("Receive again", style = MaterialTheme.typography.labelLarge, color = DocColors.Accent)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { controller.dismissBlockedShareRetry() }) {
+                        Text("Not now", style = MaterialTheme.typography.labelLarge, color = DocColors.Muted)
+                    }
+                },
+            )
+        }
+
+        val notice = controller.notice
+        if (notice != null) {
+            val accent = when (notice.tone) {
+                Tone.DANGER -> DocColors.Danger
+                Tone.WARNING -> DocColors.Warning
+                Tone.SUCCESS -> DocColors.Success
+                else -> DocColors.Accent
+            }
+            AlertDialog(
+                onDismissRequest = { controller.dismissNotice() },
+                shape = RoundedCornerShape(DocRadii.xl),
+                containerColor = DocColors.Elevated,
+                title = { Text(notice.title, style = MaterialTheme.typography.titleLarge) },
+                text = {
+                    Text(
+                        notice.body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DocColors.Muted,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { controller.dismissNotice() }) {
+                        Text(
+                            "OK",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accent,
+                        )
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -203,8 +232,11 @@ private fun MainShell(controller: AppController) {
                 .safeDrawingPadding(),
         ) {
             NavigationRail(controller)
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                ShellContent(controller)
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                IncomingShareStrip(controller)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    ShellContent(controller)
+                }
             }
         }
     } else {
@@ -214,6 +246,7 @@ private fun MainShell(controller: AppController) {
                 .background(DocColors.Background)
                 .safeDrawingPadding(),
         ) {
+            IncomingShareStrip(controller)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 ShellContent(controller)
             }
