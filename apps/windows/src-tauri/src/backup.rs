@@ -633,7 +633,7 @@ pub fn apply_staged_workspace_restore() -> Result<bool> {
     }
     let _ = std::fs::remove_dir_all(&staging);
     let _ = std::fs::remove_file(live_backups.join(marker_name));
-    eprintln!(
+    crate::diag_eprintln!(
         "[backup] workspace restore applied; previous index/backups preserved at {} and {}",
         preserved_db.display(),
         preserved_backups.display()

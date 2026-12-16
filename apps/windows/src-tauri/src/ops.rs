@@ -602,7 +602,7 @@ fn external_change_conflict(
     let (conflict_id, conflict_name) = match write_conflict_copy(root, file, op) {
         Ok(value) => value,
         Err(e) => {
-            eprintln!("[ops] conflict copy failed: {e:#}");
+            crate::diag_eprintln!("[ops] conflict copy failed: {e:#}");
             reject_op(
                 conn,
                 &op.op_id,

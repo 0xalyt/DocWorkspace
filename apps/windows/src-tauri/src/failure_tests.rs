@@ -47,7 +47,7 @@ impl Log {
     }
 
     fn scenario(&mut self, text: &str) {
-        println!("\n=== {text} ===");
+        crate::diag_println!("\n=== {text} ===");
     }
 
     fn check(&mut self, what: &str, ok: bool, detail: impl std::fmt::Display) {
@@ -55,11 +55,11 @@ impl Log {
         if !ok {
             self.failures += 1;
         }
-        println!("  [{}] {what} | {detail}", if ok { "PASS" } else { "FAIL" });
+        crate::diag_println!("  [{}] {what} | {detail}", if ok { "PASS" } else { "FAIL" });
     }
 
     fn note(&mut self, text: impl std::fmt::Display) {
-        println!("  .. {text}");
+        crate::diag_println!("  .. {text}");
     }
 }
 
@@ -245,7 +245,7 @@ async fn failure_injection_suite() {
 
     all_scenarios(&router, &token, &root.root_id, &root_dir, data_dir.clone(), &mut log).await;
 
-    println!(
+    crate::diag_println!(
         "\n{} checks, {} failed (data dir {})",
         log.checks,
         log.failures,

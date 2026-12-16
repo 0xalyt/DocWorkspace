@@ -119,7 +119,7 @@ fn refresh_watches(
             // path: roots are user data even in diagnostics.
             Err(error) => {
                 watch_failures.insert(key, Instant::now());
-                eprintln!("[watch] a shared location could not be watched: {error}");
+                crate::diag_eprintln!("[watch] a shared location could not be watched: {error}");
             }
         }
     }
@@ -144,7 +144,7 @@ fn watch_loop() -> Result<()> {
     loop {
         if last_root_refresh.elapsed() >= ROOT_REFRESH {
             if let Err(error) = refresh_watches(&mut watcher, &mut watched, &mut watch_failures) {
-                eprintln!("[watch] shared locations could not be refreshed: {error:#}");
+                crate::diag_eprintln!("[watch] shared locations could not be refreshed: {error:#}");
             }
             last_root_refresh = Instant::now();
         }
@@ -163,7 +163,7 @@ fn watch_loop() -> Result<()> {
                 // A watcher error can mean events were missed. Scan rather than
                 // silently trusting a stale index; the periodic scan remains the
                 // fallback if this scan itself fails.
-                eprintln!("[watch] filesystem notification error: {error}");
+                crate::diag_eprintln!("[watch] filesystem notification error: {error}");
                 scan_due = Some((Instant::now() + QUIET_PERIOD).max(scan_not_before));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -177,7 +177,7 @@ fn watch_loop() -> Result<()> {
                 Some(Ok(summary)) => {
                     scan_not_before = Instant::now() + SCAN_COOLDOWN;
                     if summary.changed > 0 || summary.removed > 0 {
-                        println!(
+                        crate::diag_println!(
                             "[watch] indexed {} changed, {} removed",
                             summary.changed, summary.removed
                         );
@@ -186,7 +186,7 @@ fn watch_loop() -> Result<()> {
                 }
                 Some(Err(error)) => {
                     scan_not_before = Instant::now() + SCAN_COOLDOWN;
-                    eprintln!("[watch] scan after filesystem change failed: {error:#}");
+                    crate::diag_eprintln!("[watch] scan after filesystem change failed: {error:#}");
                     scan_due = None;
                 }
                 None => {
@@ -203,7 +203,7 @@ fn watch_loop() -> Result<()> {
 fn run_forever() {
     loop {
         if let Err(error) = watch_loop() {
-            eprintln!("[watch] filesystem watching stopped: {error:#}; restarting");
+            crate::diag_eprintln!("[watch] filesystem watching stopped: {error:#}; restarting");
             thread::sleep(WATCHER_RESTART);
         }
     }
@@ -215,7 +215,7 @@ pub fn start() {
         .spawn(run_forever)
         .map(|_| ())
         .unwrap_or_else(|error| {
-            eprintln!("[watch] filesystem watching is unavailable: {error}");
+            crate::diag_eprintln!("[watch] filesystem watching is unavailable: {error}");
         });
 }
 

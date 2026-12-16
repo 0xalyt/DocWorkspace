@@ -537,6 +537,12 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         versions: 137,
         version_bytes: 11 * 1024 * 1024,
       };
+    case 'export_diagnostics':
+      return {
+        path: `${String(args.directory)}\\docworkspace-diagnostics-20261216.txt`,
+        bytes: 18 * 1024,
+        events: 37,
+      };
     case 'export_workspace_backup':
       return {
         path: `${String(args.directory)}\\DocWorkspace-backup-20261216`,
@@ -816,6 +822,9 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
     case 'reveal_document':
       return null;
     case 'plugin:dialog|open':
+      if (JSON.stringify(args).includes('Choose where to save diagnostics')) {
+        return 'C:\\Users\\Ada\\Desktop\\Support';
+      }
       return 'C:\\Users\\Ada\\Documents\\Shared';
     default:
       return null;

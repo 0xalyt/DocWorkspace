@@ -130,7 +130,7 @@ fn perf_host_baseline() {
     assert_eq!(bytes.len(), 1024 * 1024);
     let (hash_ms, _) = time(|| util::blake3_file(&large).unwrap());
 
-    println!(
+    crate::diag_println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
             "files": cold.files,

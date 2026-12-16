@@ -108,7 +108,7 @@ fn rotate(path: &PathBuf, reason: &str) -> Result<StoredIdentity> {
     if path.exists() {
         let backup = path.with_file_name(format!("host_identity.corrupt-{}.json", db::now_ms()));
         if std::fs::rename(path, &backup).is_ok() {
-            eprintln!(
+            crate::diag_eprintln!(
                 "[identity] {reason}; previous identity kept at {}",
                 backup.display()
             );
@@ -116,7 +116,7 @@ fn rotate(path: &PathBuf, reason: &str) -> Result<StoredIdentity> {
     }
     let fresh = generate(&host_name())?;
     write_identity(path, &fresh)?;
-    eprintln!(
+    crate::diag_eprintln!(
         "[identity] generated a new certificate after {reason}. Paired devices must pair again."
     );
     Ok(fresh)

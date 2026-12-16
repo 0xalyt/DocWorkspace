@@ -97,7 +97,7 @@ fn load_store_unlocked() -> Store {
     match serde_json::from_str(&text) {
         Ok(store) => store,
         Err(error) => {
-            eprintln!("[backup] automatic-backup settings could not be read: {error}");
+            crate::diag_eprintln!("[backup] automatic-backup settings could not be read: {error}");
             Store::default()
         }
     }
@@ -120,7 +120,7 @@ fn mutate_status(mutate: impl FnOnce(&mut Store)) {
                 .context("saving automatic-backup status")
         })
     {
-        eprintln!("[backup] automatic-backup status could not be saved: {error:#}");
+        crate::diag_eprintln!("[backup] automatic-backup status could not be saved: {error:#}");
     }
 }
 
@@ -420,7 +420,7 @@ fn scheduler_loop() {
         let store = load_store();
         if due(&store.settings, &store.status, db::now_ms()) {
             if let Err(error) = run_configured_backup() {
-                eprintln!("[backup] automatic workspace backup failed: {error:#}");
+                crate::diag_eprintln!("[backup] automatic workspace backup failed: {error:#}");
             }
         }
         thread::sleep(SCHEDULE_TICK);
@@ -433,7 +433,7 @@ pub fn start() {
         .spawn(scheduler_loop)
         .map(|_| ())
         .unwrap_or_else(|error| {
-            eprintln!("[backup] automatic backup scheduler is unavailable: {error}");
+            crate::diag_eprintln!("[backup] automatic backup scheduler is unavailable: {error}");
         });
 }
 

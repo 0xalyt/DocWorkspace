@@ -77,6 +77,7 @@ dependencies = [
  "notify",
  "rand",
  "rcgen",
+ "regex",
  "rusqlite",
  "rustls",
  "serde",

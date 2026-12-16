@@ -92,7 +92,7 @@ pub fn advertise(port: u16) -> Result<()> {
     // would unregister the host while the server is still accepting requests.
     Box::leak(Box::new(daemon));
     let _ = ADVERTISED.set(());
-    println!("[discovery] advertising {fullname} on port {port}");
+    crate::diag_println!("[discovery] advertising {fullname} on port {port}");
     Ok(())
 }
 
