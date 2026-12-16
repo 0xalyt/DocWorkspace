@@ -1738,46 +1738,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                KeyValueRow("Size", StoragePolicy.formatBytes(shown.size))
-                KeyValueRow("Workspace path", shown.relPath.ifBlank { shown.name })
-                KeyValueRow("Modified", versionTime(shown.mtime))
-                KeyValueRow(
-                    "On the PC",
-                    if (shown.rev > 0) "Revision ${shown.rev}" else "Not indexed yet",
-                )
-                KeyValueRow(
-                    "On this phone",
-                    when {
-                        cached == null -> "Not downloaded"
-                        pinned -> "Available offline"
-                        else -> "Cached copy"
-                    },
-                )
-                val format = Capabilities.resolve(shown.capability, shown.name)
-                KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
-                KeyValueRow("Access", if (shown.editable) "View and edit" else "View only")
-                if (!shown.isDir && shown.fileId != null) {
-                    VersionHistorySection(
-                        versions = detailVersions,
-                        loadError = detailVersionsError,
-                        preview = versionPreview,
-                        previewFor = versionPreviewFor,
-                        message = versionMessage,
-                        busy = versionBusy,
-                        canWrite = currentRoot?.canEdit == true,
-                        canPreview = Capabilities.isText(format),
-                        onPreview = { toggleVersionPreview(it) },
-                        onRestore = { beginRestore(it) },
-                    )
-                }
                 Spacer(Modifier.height(18.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PrimaryButton("Open", Modifier.weight(1f)) {
+                    PrimaryButton(if (shown.missing) "Restore" else "Open", Modifier.weight(1f)) {
                         detail = null
                         open(shown)
                     }
@@ -1807,7 +1774,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         }
                     }
                 }
-                if (currentRoot?.canEdit == true) {
+                if (currentRoot?.canEdit == true && !shown.missing) {
                     Spacer(Modifier.height(2.dp))
                     Row(
                         Modifier.fillMaxWidth(),
@@ -1832,7 +1799,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             detail = null
                             moving = shown
                         }
-                        QuietButton("Delete", enabled = changeBusy.isEmpty()) {
+                        QuietButton("Delete", enabled = changeBusy.isEmpty(), destructive = true) {
                             detail = null
                             deleting = shown
                         }
@@ -1844,6 +1811,44 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             color = DocColors.Accent,
                         )
                     }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                KeyValueRow("Size", StoragePolicy.formatBytes(shown.size))
+                KeyValueRow("Workspace path", shown.relPath.ifBlank { shown.name })
+                KeyValueRow("Modified", versionTime(shown.mtime))
+                KeyValueRow(
+                    "On the PC",
+                    when {
+                        shown.missing -> "Missing from the folder"
+                        shown.rev > 0 -> "Revision ${shown.rev}"
+                        else -> "Not indexed yet"
+                    },
+                )
+                KeyValueRow(
+                    "On this phone",
+                    when {
+                        cached == null -> "Not downloaded"
+                        pinned -> "Available offline"
+                        else -> "Cached copy"
+                    },
+                )
+                val format = Capabilities.resolve(shown.capability, shown.name)
+                KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
+                KeyValueRow("Access", if (shown.editable) "View and edit" else "View only")
+                if (!shown.isDir && shown.fileId != null) {
+                    VersionHistorySection(
+                        versions = detailVersions,
+                        loadError = detailVersionsError,
+                        preview = versionPreview,
+                        previewFor = versionPreviewFor,
+                        message = versionMessage,
+                        busy = versionBusy,
+                        canWrite = currentRoot?.canEdit == true,
+                        canPreview = Capabilities.isText(format),
+                        onPreview = { toggleVersionPreview(it) },
+                        onRestore = { beginRestore(it) },
+                    )
                 }
             }
         }
