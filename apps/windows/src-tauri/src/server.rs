@@ -162,6 +162,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/tree", get(tree))
         .route("/v1/index-state", get(index_state))
         .route("/v1/files", get(all_files))
+        .route("/v1/files/meta", post(file_meta_batch))
         .route("/v1/recovery/deleted", get(deleted_recovery))
         .route("/v1/recovery/deleted/:file_id", delete(purge_deleted_recovery))
         .route("/v1/file/:file_id", get(file_meta))
@@ -636,6 +637,77 @@ async fn purge_deleted_recovery(
     }
 }
 
+pub(crate) fn file_meta_body(file: &index::FileRow) -> serde_json::Value {
+    json!({
+        "file_id": file.id,
+        "name": file.name,
+        "rel_path": file.rel_path,
+        "size": file.size,
+        "rev": file.rev,
+        "content_hash": file.content_hash,
+        "editable": index::root_edit_allowed(&file.root_id)
+            && crate::index::is_editable_public(&file.rel_path, file.size),
+        "capability": index::capability_for(&file.name),
+        "mime": index::mime_for(&file.name),
+        "access_mode": if index::root_edit_allowed(&file.root_id) { "EDIT" } else { "VIEW" },
+    })
+}
+
+#[derive(Deserialize)]
+struct FileMetaBatchRequest {
+    file_ids: Vec<String>,
+}
+
+const MAX_META_BATCH_IDS: usize = 500;
+
+/// Metadata for the files Android already caches. Sync used to spend one
+/// network round trip per document before it could know whether anything had
+/// changed; this endpoint keeps the same per-file truth but batches the asking.
+/// Missing, unavailable and present files remain distinct because deleting a
+/// document and losing access to its share must never mean the same thing.
+async fn file_meta_batch(headers: HeaderMap, Json(body): Json<FileMetaBatchRequest>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if body.file_ids.len() > MAX_META_BATCH_IDS {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({
+                "ok": false,
+                "error": "TOO_MANY_FILES",
+                "detail": format!("at most {MAX_META_BATCH_IDS} files can be checked at once"),
+            })),
+        )
+            .into_response();
+    }
+    let files = body
+        .file_ids
+        .iter()
+        .map(|file_id| {
+            match index::file_row(file_id) {
+                Some(file) if !file.deleted => {
+                    if !index::device_can_access(&file.root_id, &device) {
+                        json!({
+                            "file_id": file_id,
+                            "status": "UNAVAILABLE",
+                        })
+                    } else {
+                        let mut value = file_meta_body(&file);
+                        value["status"] = json!("OK");
+                        value
+                    }
+                }
+                _ => json!({
+                    "file_id": file_id,
+                    "status": "MISSING",
+                }),
+            }
+        })
+        .collect::<Vec<_>>();
+    Json(json!({ "files": files })).into_response()
+}
+
 async fn file_meta(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {
     let device = match authorize(&headers) {
         Ok(id) => id,
@@ -650,19 +722,7 @@ async fn file_meta(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> R
                 )
                 .into_response();
             }
-            Json(json!({
-                "file_id": file.id,
-                "name": file.name,
-                "rel_path": file.rel_path,
-                "size": file.size,
-                "rev": file.rev,
-                "content_hash": file.content_hash,
-                "editable": index::root_edit_allowed(&file.root_id)
-                    && crate::index::is_editable_public(&file.rel_path, file.size),
-                "capability": index::capability_for(&file.name),
-                "mime": index::mime_for(&file.name),
-                "access_mode": if index::root_edit_allowed(&file.root_id) { "EDIT" } else { "VIEW" },
-            }))
+            Json(file_meta_body(&file))
             .into_response()
         }
         _ => (

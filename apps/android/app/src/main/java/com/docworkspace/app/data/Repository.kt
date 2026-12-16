@@ -701,7 +701,7 @@ class Repository(
                     }
                     val staging = java.io.File.createTempFile("conflict-preview-", ".part", files.cacheDir)
                     try {
-                        client.downloadTo(fileId, staging)
+                        client.downloadTo(fileId, staging, expectedSize = 0, onProgress = { _, _ -> })
                         if (staging.length() > maxBytes) {
                             throw IllegalStateException("The PC copy changed while it was being previewed")
                         }

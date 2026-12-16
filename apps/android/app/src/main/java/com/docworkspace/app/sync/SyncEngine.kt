@@ -15,6 +15,9 @@ import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.data.OutboxPayload
 import com.docworkspace.app.net.ApiException
+import com.docworkspace.app.net.FileMetaBatchItem
+import com.docworkspace.app.net.FileMetaDto
+import com.docworkspace.app.net.MetadataRefreshClient
 import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.OpResult
@@ -299,7 +302,7 @@ class SyncEngine(
      * Pulls PC-side changes into cached documents. Returns counts for the UI so
      * the user is told when the PC's original files replaced the local copy.
      */
-    suspend fun pullChanges(client: HostApi): PullResult {
+    suspend fun pullChanges(client: MetadataRefreshClient): PullResult {
         var updated = 0
         var deleted = 0
         var failed = 0
@@ -313,10 +316,22 @@ class SyncEngine(
             .map { it.fileId }
             .toSet()
         val conflicted = db.conflictDao().open().map { it.fileId }.toSet()
-        for (entry in db.cacheDao().all()) {
+        val candidates = db.cacheDao().all().filter { entry ->
             // Local work always wins: a draft or a queued op is not overwritten.
-            if (entry.fileId in drafts || entry.fileId in pending || entry.fileId in conflicted) continue
-            when (refreshEntry(client, entry)) {
+            entry.fileId !in drafts && entry.fileId !in pending && entry.fileId !in conflicted
+        }
+        if (candidates.isEmpty()) return PullResult(updated, deleted, failed)
+
+        val batched = when (val load = loadMetadataBatch(client, candidates.map { it.fileId })) {
+            BatchMetadataLoad.Unsupported -> null
+            is BatchMetadataLoad.Ready -> load
+        }
+        for (entry in candidates) {
+            if (batched?.transportFailures?.contains(entry.fileId) == true) {
+                failed++
+                continue
+            }
+            when (refreshEntry(client, entry, batched?.byFileId?.get(entry.fileId), batched != null)) {
                 Refresh.UPDATED -> updated++
                 Refresh.DELETED -> deleted++
                 Refresh.UNCHANGED -> Unit
@@ -328,9 +343,83 @@ class SyncEngine(
 
     private enum class Refresh { UNCHANGED, UPDATED, DELETED, FAILED }
 
-    private suspend fun refreshEntry(client: HostApi, entry: CacheEntry): Refresh {
+    private sealed interface BatchMetadataLoad {
+        data class Ready(
+            val byFileId: Map<String, FileMetaBatchItem>,
+            val transportFailures: Set<String>,
+        ) : BatchMetadataLoad
+        data object Unsupported : BatchMetadataLoad
+    }
+
+    /**
+     * Ask once per 500 cached documents instead of once per document. A host
+     * that predates the batch endpoint answers 404, and only that fact falls
+     * back to the older per-file requests; malformed batch data is a failure,
+     * not a reason to hide a contract problem.
+     */
+    private fun loadMetadataBatch(client: MetadataRefreshClient, fileIds: List<String>): BatchMetadataLoad {
+        val byFileId = mutableMapOf<String, FileMetaBatchItem>()
+        var confirmedCount = 0
+        try {
+            for (chunk in fileIds.chunked(META_BATCH_SIZE)) {
+                val response = client.metaBatch(chunk)
+                for (item in response.files) {
+                    if (item.fileId.isNotBlank()) byFileId[item.fileId] = item
+                }
+                confirmedCount += chunk.size
+            }
+        } catch (error: ApiException) {
+            if (confirmedCount == 0 && (error.code == 404 || error.code == 405)) {
+                return BatchMetadataLoad.Unsupported
+            }
+            return BatchMetadataLoad.Ready(byFileId, fileIds.drop(confirmedCount).toSet())
+        } catch (_: IOException) {
+            return BatchMetadataLoad.Ready(byFileId, fileIds.drop(confirmedCount).toSet())
+        } catch (_: Exception) {
+            return BatchMetadataLoad.Ready(byFileId, fileIds.drop(confirmedCount).toSet())
+        }
+        return BatchMetadataLoad.Ready(byFileId, emptySet())
+    }
+
+    private suspend fun markHostDeleted(entry: CacheEntry): Refresh {
+        // The PC no longer has this file. Keep local bytes, but stop claiming
+        // they are current.
+        if (!entry.hostDeleted) db.cacheDao().upsert(entry.copy(hostDeleted = true))
+        return Refresh.DELETED
+    }
+
+    private suspend fun refreshEntry(
+        client: MetadataRefreshClient,
+        entry: CacheEntry,
+        batchItem: FileMetaBatchItem? = null,
+        usingBatch: Boolean = false,
+    ): Refresh {
+        if (usingBatch) {
+            val item = batchItem ?: return Refresh.FAILED
+            when (item.status) {
+                "MISSING" -> return markHostDeleted(entry)
+                "UNAVAILABLE" -> return Refresh.FAILED
+                "OK" -> Unit
+                else -> return Refresh.FAILED
+            }
+            val meta = item.metaOrNull() ?: return Refresh.FAILED
+            return refreshEntryWithMeta(client, entry, meta)
+        }
         return try {
-            val meta = client.meta(entry.fileId)
+            refreshEntryWithMeta(client, entry, client.meta(entry.fileId))
+        } catch (error: ApiException) {
+            if (error.code == 404 || error.code == 410) markHostDeleted(entry) else Refresh.FAILED
+        } catch (_: IOException) {
+            Refresh.FAILED
+        }
+    }
+
+    private suspend fun refreshEntryWithMeta(
+        client: MetadataRefreshClient,
+        entry: CacheEntry,
+        meta: FileMetaDto,
+    ): Refresh {
+        return try {
             val sameContent = meta.contentHash.isNotBlank() && meta.contentHash == entry.contentHash
             if (sameContent) {
                 if (meta.rev != entry.rev || entry.hostDeleted) {
@@ -341,7 +430,7 @@ class SyncEngine(
             val target = files.fileFor(entry)
             val staging = files.tempFor(target)
             val download = try {
-                client.downloadTo(entry.fileId, staging, expectedSize = meta.size)
+                client.downloadTo(entry.fileId, staging, expectedSize = meta.size, onProgress = { _, _ -> })
             } catch (error: Exception) {
                 val goneOnHost = error is ApiException && (error.code == 404 || error.code == 410)
                 if (goneOnHost || meta.size <= HostApi.WHOLE_RESPONSE_MAX_BYTES) files.deleteTempAndProgress(staging)
@@ -365,10 +454,7 @@ class SyncEngine(
             Refresh.UPDATED
         } catch (error: ApiException) {
             if (error.code == 404 || error.code == 410) {
-                // The PC no longer has this file. Keep local bytes, but stop
-                // claiming they are current.
-                if (!entry.hostDeleted) db.cacheDao().upsert(entry.copy(hostDeleted = true))
-                Refresh.DELETED
+                markHostDeleted(entry)
             } else {
                 Refresh.FAILED
             }
@@ -771,7 +857,7 @@ class SyncEngine(
         val target = entry?.let { files.fileFor(it) } ?: files.cacheFile(conflict.fileId, conflict.name)
         val staging = files.tempFor(target)
         val download = try {
-            client.downloadTo(conflict.fileId, staging)
+            client.downloadTo(conflict.fileId, staging, expectedSize = 0, onProgress = { _, _ -> })
         } catch (_: IOException) {
             files.deleteTempAndProgress(staging)
             return false
@@ -888,5 +974,6 @@ class SyncEngine(
         val gate = Mutex()
         const val KIND_CREATE_FILE = "create_file"
         const val KIND_CREATE_FOLDER = "create_folder"
+        internal const val META_BATCH_SIZE = 500
     }
 }

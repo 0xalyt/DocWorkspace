@@ -1,0 +1,25 @@
+{
+  "files": [
+    {
+      "file_id": "file-live",
+      "status": "OK",
+      "name": "notes.md",
+      "rel_path": "notes.md",
+      "size": 128,
+      "rev": 3,
+      "content_hash": "abc123",
+      "editable": true,
+      "capability": "markdown",
+      "mime": "text/markdown",
+      "access_mode": "EDIT"
+    },
+    {
+      "file_id": "file-deleted",
+      "status": "MISSING"
+    },
+    {
+      "file_id": "file-paused",
+      "status": "UNAVAILABLE"
+    }
+  ]
+}

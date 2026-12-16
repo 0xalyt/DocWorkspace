@@ -4,6 +4,7 @@ import com.docworkspace.app.net.ApiContractException
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.ApiJson
 import com.docworkspace.app.net.DeletedRecoveryResponse
+import com.docworkspace.app.net.FileMetaBatchResponse
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.IndexStateDto
@@ -173,6 +174,26 @@ class HostContractTest {
         assertEquals(FailureKind.CONTRACT, contractFailure("null").kind)
     }
 
+    @Test
+    fun metadataBatchFixtureKeepsPresentMissingAndUnavailableDistinct() {
+        val response = ApiJson.decode(
+            "/v1/files/meta",
+            fixture("meta_batch_response.json"),
+            gson,
+            FileMetaBatchResponse::class.java,
+        )
+        assertEquals(3, response.files.size)
+        val live = response.files[0]
+        assertEquals("OK", live.status)
+        assertEquals("abc123", live.metaOrNull()?.contentHash)
+        assertEquals(3L, live.metaOrNull()?.rev)
+        assertEquals("MISSING", response.files[1].status)
+        assertNull(response.files[1].metaOrNull())
+        assertEquals("UNAVAILABLE", response.files[2].status)
+        assertNull(response.files[2].metaOrNull())
+    }
+
+    // ---- /v1/tree ----------------------------------------------------------
     // ---- /v1/tree ----------------------------------------------------------
 
     @Test
