@@ -548,6 +548,23 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
           device_name: 'Unknown device',
         },
       ];
+    case 'deleted_recovery':
+      return [
+        {
+          file_id: 'file-deleted-notes',
+          rel_path: 'Projects/Field notes.md',
+          name: 'Field notes.md',
+          size: 8_432,
+          rev: 12,
+          deleted_kind: 'api',
+          version_id: 'v-12',
+          version_rev: 12,
+          version_size: 8_432,
+          created_at: now - 34 * MIN,
+          device_name: 'This PC',
+          backup_available: true,
+        },
+      ];
     case 'read_version':
       // The same shape the host returns, so the preview dialog can be reviewed
       // in a browser build instead of failing on a missing command.

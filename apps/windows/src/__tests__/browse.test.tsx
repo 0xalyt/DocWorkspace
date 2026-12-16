@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
   addFiles: vi.fn(),
   addFolder: vi.fn(),
   listVersions: vi.fn(),
+  listDeletedRecovery: vi.fn(),
+  readVersion: vi.fn(),
   restoreVersion: vi.fn(),
   openExternal: vi.fn(),
   revealDocument: vi.fn(),
@@ -101,6 +103,7 @@ beforeEach(() => {
   api.listRoots.mockResolvedValue([root]);
   api.listDir.mockResolvedValue([folder, report]);
   api.indexRoots.mockResolvedValue({ roots: 1, files: 2, changed: 0, removed: 0, errors: [] });
+  api.listDeletedRecovery.mockResolvedValue([]);
 });
 
 // Portalled dialogs and the suspense fallback can take longer than the default
@@ -140,6 +143,80 @@ describe('Files workspace', () => {
     expect(screen.queryByRole('row', { name: /report\.txt/ })).toBeNull();
     // The file is hidden; the folder stays visible so navigation survives.
     expect(document.querySelector('.filter-count')?.textContent).toBe('1 of 2');
+  });
+
+  it('shows a recoverable deleted file and previews its saved copy before restore', async () => {
+    api.listDeletedRecovery.mockResolvedValue([
+      {
+        file_id: 'deleted-1',
+        rel_path: 'notes/deleted.txt',
+        name: 'deleted.txt',
+        size: 24,
+        rev: 3,
+        deleted_kind: 'api',
+        version_id: 'version-1',
+        version_rev: 3,
+        version_size: 24,
+        created_at: Date.now() - 60_000,
+        device_name: 'This PC',
+        backup_available: true,
+      },
+    ]);
+    api.readVersion.mockResolvedValue({
+      version_id: 'version-1',
+      rev: 3,
+      text: 'the copy that comes back',
+      matches_recorded: true,
+    });
+    renderBrowse();
+
+    const region = await screen.findByRole('region', { name: 'Recover deleted files' }, FIND);
+    expect(within(region).getByText('1 deleted file can be restored')).toBeTruthy();
+    fireEvent.click(within(region).getByRole('button', { name: 'Show' }));
+    fireEvent.click(await within(region).findByRole('button', { name: 'Preview' }, FIND));
+
+    expect(await within(region).findByText('the copy that comes back', {}, FIND)).toBeTruthy();
+    expect(api.readVersion).toHaveBeenCalledWith('version-1');
+  });
+
+  it('asks for confirmation before restoring a deleted file', async () => {
+    api.listDeletedRecovery.mockResolvedValue([
+      {
+        file_id: 'deleted-1',
+        rel_path: 'deleted.txt',
+        name: 'deleted.txt',
+        size: 24,
+        rev: 3,
+        deleted_kind: 'api',
+        version_id: 'version-1',
+        version_rev: 3,
+        version_size: 24,
+        created_at: Date.now() - 60_000,
+        device_name: 'This PC',
+        backup_available: true,
+      },
+    ]);
+    api.restoreVersion.mockResolvedValue({
+      version_id: 'version-1',
+      outcome: {
+        status: 'APPLIED',
+        op_id: 'op-1',
+        file_id: 'deleted-1',
+        new_rev: 4,
+        content_hash: 'hash',
+        size: 24,
+      },
+    });
+    const { notify } = renderBrowse();
+
+    const region = await screen.findByRole('region', { name: 'Recover deleted files' }, FIND);
+    fireEvent.click(within(region).getByRole('button', { name: 'Show' }));
+    fireEvent.click(await within(region).findByRole('button', { name: 'Restore' }, FIND));
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+
+    await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith('version-1'));
+    expect(notify).toHaveBeenCalledWith('deleted.txt restored to deleted.txt', 'success');
   });
 
   it('asks for confirmation before deleting and reports a restorable file', async () => {

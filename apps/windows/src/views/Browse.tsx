@@ -17,7 +17,16 @@ import {
 import { FILTERS, matchesFilter } from '../fileFilters';
 import type { FilterKey } from '../fileFilters';
 import { formatBytes, plural, timeAgo } from '../format';
-import type { DeleteResult, Entry, EntryChange, HostInfo, Root, WorkspaceStats } from '../types';
+import { canPreviewRecovery, snapshotEligible } from '../recovery';
+import type {
+  DeleteResult,
+  DeletedRecovery,
+  Entry,
+  EntryChange,
+  HostInfo,
+  Root,
+  WorkspaceStats,
+} from '../types';
 
 interface Props {
   onOpen: (fileId: string) => void;
@@ -123,6 +132,18 @@ export function Browse({
   const [lastScan, setLastScan] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
+  const [recoveryRows, setRecoveryRows] = useState<DeletedRecovery[]>([]);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [confirmRecovery, setConfirmRecovery] = useState<DeletedRecovery | null>(null);
+  const [recoveryPreviewFor, setRecoveryPreviewFor] = useState<string | null>(null);
+  const [recoveryPreview, setRecoveryPreview] = useState<{
+    id: string;
+    text: string;
+    matches: boolean;
+  } | null>(null);
+  const [recoveryPreviewError, setRecoveryPreviewError] = useState<string | null>(null);
+  const [recoveryPreviewLoading, setRecoveryPreviewLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('name');
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -225,6 +246,32 @@ export function Browse({
     };
   }, [rootId, dir, lastScan, reloadKey]);
 
+  useEffect(() => {
+    if (!rootId) {
+      setRecoveryRows([]);
+      setRecoveryError(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .listDeletedRecovery(rootId)
+      .then((rows) => {
+        if (!cancelled) {
+          setRecoveryRows(rows);
+          setRecoveryError(null);
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setRecoveryRows([]);
+          setRecoveryError(api.errorText(e));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rootId, lastScan, reloadKey]);
+
   const addFilesNow = useCallback(async () => {
     try {
       const paths = await api.pickFiles();
@@ -309,6 +356,68 @@ export function Browse({
       }
     },
     [notify, restoring],
+  );
+
+  const restoreDeleted = useCallback(
+    async (item: DeletedRecovery) => {
+      if (!item.backup_available || restoring) return;
+      setRestoring(item.file_id);
+      try {
+        const result = await api.restoreVersion(item.version_id);
+        if (result.outcome.status === 'APPLIED') {
+          notify(`${item.name} restored to ${item.rel_path}`, 'success');
+          setRecoveryPreview(null);
+          setRecoveryPreviewFor(null);
+          setReloadKey((value) => value + 1);
+        } else if (result.outcome.status === 'UNKNOWN') {
+          setError(
+            result.outcome.detail ??
+              'The PC cannot prove whether the restore finished. Check the file before trying again.',
+          );
+        } else if (result.outcome.status === 'REJECTED') {
+          setError(result.outcome.detail || result.outcome.error);
+        } else if (result.outcome.status === 'CONFLICT') {
+          setError(`Could not restore ${item.name}. Both versions were kept.`);
+        } else {
+          setError(`The PC is still applying the restore. Check ${item.name} before trying again.`);
+        }
+      } catch (e) {
+        setError(api.errorText(e));
+      } finally {
+        setRestoring(null);
+      }
+    },
+    [notify, restoring],
+  );
+
+  const loadRecoveryPreview = useCallback(async (item: DeletedRecovery) => {
+    setRecoveryPreviewLoading(true);
+    setRecoveryPreviewError(null);
+    try {
+      const result = await api.readVersion(item.version_id);
+      setRecoveryPreview({
+        id: item.version_id,
+        text: result.text,
+        matches: result.matches_recorded !== false,
+      });
+    } catch (e) {
+      setRecoveryPreview(null);
+      setRecoveryPreviewError(api.errorText(e));
+    } finally {
+      setRecoveryPreviewLoading(false);
+    }
+  }, []);
+
+  const toggleRecoveryPreview = useCallback(
+    async (item: DeletedRecovery) => {
+      if (recoveryPreviewFor === item.version_id) {
+        setRecoveryPreviewFor(null);
+        return;
+      }
+      setRecoveryPreviewFor(item.version_id);
+      if (recoveryPreview?.id !== item.version_id) await loadRecoveryPreview(item);
+    },
+    [loadRecoveryPreview, recoveryPreview?.id, recoveryPreviewFor],
   );
 
   const openEntry = useCallback(
@@ -1032,6 +1141,124 @@ export function Browse({
             </div>
           ) : null}
 
+          {recoveryError ? (
+            <Banner tone="warning">
+              Recovery copies could not be checked. {recoveryError}
+            </Banner>
+          ) : null}
+
+          {recoveryRows.length > 0 ? (
+            <section className="recovery-panel" aria-label="Recover deleted files">
+              <div className="recovery-head">
+                <div>
+                  <span className="eyebrow">Recovery</span>
+                  <h2>
+                    {recoveryRows.length}{' '}
+                    {recoveryRows.length === 1 ? 'deleted file' : 'deleted files'} can be restored
+                  </h2>
+                  <p className="small muted">
+                    Deleted files stay out of this folder. The verified copies below remain in
+                    version history.
+                  </p>
+                </div>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  aria-expanded={recoveryOpen}
+                  onClick={() => setRecoveryOpen((open) => !open)}
+                >
+                  {recoveryOpen ? 'Hide' : 'Show'}
+                </button>
+              </div>
+
+              {recoveryOpen ? (
+                <div className="recovery-list">
+                  {recoveryRows.map((item) => {
+                    const previewOpen = recoveryPreviewFor === item.version_id;
+                    const canPreview = canPreviewRecovery(item.name);
+                    return (
+                      <article className="recovery-item" key={`${item.file_id}:${item.version_id}`}>
+                        <div className="recovery-row">
+                          <span className="icon-box file" aria-hidden>
+                            <Icon name="restore" size={15} />
+                          </span>
+                          <div className="recovery-main">
+                            <strong>{item.name}</strong>
+                            <span className="small faint">
+                              Revision {item.version_rev} · {timeAgo(item.created_at)} ·{' '}
+                              {formatBytes(item.version_size)}
+                            </span>
+                            <span className="small faint mono recovery-path">{item.rel_path}</span>
+                            {!item.backup_available ? (
+                              <span className="small warn-text">
+                                The backup file is missing, so this copy cannot be restored.
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="recovery-actions">
+                            {canPreview && item.backup_available ? (
+                              <button
+                                className="btn btn-sm btn-ghost"
+                                aria-expanded={previewOpen}
+                                onClick={() => void toggleRecoveryPreview(item)}
+                              >
+                                {previewOpen ? 'Hide preview' : 'Preview'}
+                              </button>
+                            ) : null}
+                            <button
+                              className="btn btn-sm"
+                              disabled={
+                                !item.backup_available || !editableRoot || restoring === item.file_id
+                              }
+                              title={
+                                !editableRoot
+                                  ? 'This share is View only or paused'
+                                  : item.backup_available
+                                    ? `Restore ${item.name}`
+                                    : 'The backup file is missing'
+                              }
+                              onClick={() => setConfirmRecovery(item)}
+                            >
+                              {restoring === item.file_id ? 'Restoring…' : 'Restore'}
+                            </button>
+                          </div>
+                        </div>
+                        {previewOpen ? (
+                          <div className="recovery-preview">
+                            {recoveryPreviewLoading ? (
+                              <Spinner label="Reading the saved copy…" />
+                            ) : recoveryPreview?.id === item.version_id ? (
+                              <>
+                                {!recoveryPreview.matches ? (
+                                  <p className="small warn-text">
+                                    This copy does not match the recorded checksum. Restore is
+                                    blocked until the backup is repaired.
+                                  </p>
+                                ) : null}
+                                <pre>{recoveryPreview.text}</pre>
+                              </>
+                            ) : (
+                              <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+                                <p className="small warn-text" style={{ margin: 0 }}>
+                                  {recoveryPreviewError ?? 'The saved copy could not be read.'}
+                                </p>
+                                <button
+                                  className="btn btn-sm btn-ghost"
+                                  onClick={() => void loadRecoveryPreview(item)}
+                                >
+                                  Try again
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ) : null}
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           {!loading && currentRoot?.kind === 'file' && entries.length > 0 ? (
             /* A single-file share is not a folder with one row in it. Showing a
                table, a search field and type filters for one document is the
@@ -1456,6 +1683,36 @@ export function Browse({
         />
       ) : null}
 
+      {confirmRecovery ? (
+        <Dialog
+          title={`Restore “${confirmRecovery.name}”?`}
+          onClose={() => setConfirmRecovery(null)}
+          actions={
+            <>
+              <button className="btn btn-ghost" onClick={() => setConfirmRecovery(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  const item = confirmRecovery;
+                  setConfirmRecovery(null);
+                  void restoreDeleted(item);
+                }}
+              >
+                Restore
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">
+            The verified copy kept as revision {confirmRecovery.version_rev} returns to{' '}
+            <span className="mono">{confirmRecovery.rel_path}</span>. The restore is written as a
+            new revision rather than rewinding history.
+          </p>
+        </Dialog>
+      ) : null}
+
       {deleting && rootId ? (
         <DeleteDialog
           entries={deleting}
@@ -1738,6 +1995,9 @@ function DeleteDialog({
   const [busy, setBusy] = useState(false);
   const folders = entries.filter((entry) => entry.kind === 'folder').length;
   const files = entries.length - folders;
+  const hasUnrestorableFile = entries.some(
+    (entry) => entry.kind === 'file' && !snapshotEligible(entry.size),
+  );
 
   const submit = async () => {
     if (busy) return;
@@ -1778,7 +2038,9 @@ function DeleteDialog({
     >
       <p className="small muted">
         {files > 0
-          ? 'Deleted files leave this folder and stay listed as Missing, where opening one restores the saved version. Files up to 8 MB are kept in version history.'
+          ? hasUnrestorableFile
+            ? 'Deleted files leave this folder. Non-empty files up to 8 MB keep a restorable copy; empty or larger files will not.'
+            : 'Deleted files leave this folder. Each selected file keeps a restorable copy in version history.'
           : 'This removes the selected folders.'}
         {folders > 0 ? ' Folders are only removed when they are empty.' : ''}
       </p>

@@ -15,6 +15,7 @@ export type IconName =
   | 'check'
   | 'alert'
   | 'refresh'
+  | 'restore'
   | 'lock'
   | 'chevron'
   | 'arrow-left'
@@ -75,6 +76,12 @@ const PATHS: Record<IconName, ReactNode> = {
   alert: <path d="M12 4.4 21 19.6H3L12 4.4Zm0 5.2v4.6m0 3.1v.1" />,
   refresh: (
     <path d="M20 12a8 8 0 1 1-2.6-5.9M20 4.4v3.8h-3.9" />
+  ),
+  restore: (
+    <>
+      <path d="M4.8 9.8A7.4 7.4 0 1 1 4.1 14" />
+      <path d="M4.2 5v4.8h4.8" />
+    </>
   ),
   lock: (
     <>
