@@ -62,7 +62,7 @@ data class DocPalette(
 
 private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
-private val LightPalette = DocPalette(
+internal val LightPalette = DocPalette(
     // Warm paper. One surface for the page, one for raised sheets, and
     // hairlines that separate sections instead of boxes around them.
     background = Color(0xFFF6F4EF),
@@ -71,8 +71,8 @@ private val LightPalette = DocPalette(
     inset = Color(0xFFE7E4DA),
     foreground = Color(0xFF17202E),
     muted = Color(0xFF525B68),
-    // 12.5sp metadata must clear 4.5:1 on paper and on a raised card.
-    faint = Color(0xFF666F7A),
+    // 12.5sp metadata must clear 4.5:1 on paper, raised cards and quiet fills.
+    faint = Color(0xFF626B76),
     border = Color(0xFFE3E0D6),
     borderStrong = Color(0xFFCFCCC0),
     ink = Color(0xFF17202E),
@@ -92,7 +92,7 @@ private val LightPalette = DocPalette(
     infoSoft = Color(0xFFEAF2FC),
 )
 
-private val DarkPalette = DocPalette(
+internal val DarkPalette = DocPalette(
     // Neutral near-black paper. Raised surfaces lift by step, not by blue.
     background = Color(0xFF101216),
     elevated = Color(0xFF171A1F),

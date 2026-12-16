@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
+import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.EntryRefresh
 import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
@@ -2347,6 +2348,38 @@ private fun DetailsPane(
     }
 }
 
+internal fun browseRowDescription(
+    entry: EntryDto,
+    state: DocState?,
+    fraction: Float?,
+    restoring: Boolean,
+    location: String?,
+    selected: Boolean,
+): String {
+    val parts = mutableListOf(entry.name)
+    if (selected) parts += "selected"
+    if (!location.isNullOrBlank() && location != entry.name) parts += "in $location"
+    when {
+        entry.missing -> parts += if (restoring) {
+            "restoring the last saved version"
+        } else {
+            "missing, tap to restore"
+        }
+        entry.isDir -> parts += "folder"
+        else -> {
+            val format = Capabilities.resolve(entry.capability, entry.name)
+            parts += Capabilities.label(format)
+            parts += StoragePolicy.formatBytes(entry.size)
+            parts += fileDate(entry.mtime)
+        }
+    }
+    if (fraction != null) parts += "${(fraction * 100).toInt()} percent complete"
+    if (state != null && state != DocState.REMOTE && state != DocState.RECONCILED_WITH_HOST) {
+        parts += DocumentStateResolver.label(state)
+    }
+    return parts.joinToString(", ")
+}
+
 @Composable
 private fun BrowseRow(
     entry: EntryDto,
@@ -2377,7 +2410,16 @@ private fun BrowseRow(
                 onClick = onClick,
             )
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
-            .semantics { contentDescription = entry.name },
+            .semantics {
+                contentDescription = browseRowDescription(
+                    entry = entry,
+                    state = state,
+                    fraction = fraction,
+                    restoring = restoring,
+                    location = location,
+                    selected = selected,
+                )
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectionMode && !entry.isDir) {

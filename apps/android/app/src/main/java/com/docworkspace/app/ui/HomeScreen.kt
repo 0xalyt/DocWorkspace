@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
+import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.HomeAction
 import com.docworkspace.app.core.HomeRootResolver
 import com.docworkspace.app.core.HomeRootsState
@@ -489,6 +490,19 @@ private fun SetupFolderCard(onRefresh: () -> Unit, onOpenFiles: () -> Unit) {
     }
 }
 
+internal fun recentRowDescription(entry: CacheEntry, parent: String, state: DocState?): String {
+    val parts = mutableListOf(entry.name, parent)
+    if (state != null && state != DocState.RECONCILED_WITH_HOST) {
+        parts += DocumentStateResolver.label(state)
+    }
+    return parts.joinToString(", ")
+}
+
+internal fun workspaceRowDescription(title: String, body: String): String = "$title, $body"
+
+internal fun attentionRowDescription(title: String, body: String, action: String): String =
+    "$title, $body, action: $action"
+
 @Composable
 private fun RecentRow(
     entry: CacheEntry,
@@ -506,7 +520,7 @@ private fun RecentRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Open ${entry.name}" }
+            .semantics { contentDescription = recentRowDescription(entry, parent, state) }
             .pressable(label = "Open ${entry.name}", onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -613,7 +627,7 @@ private fun WorkspaceRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Open $title" }
+            .semantics { contentDescription = workspaceRowDescription(title, body) }
             .pressable(label = "Open $title", onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -660,6 +674,7 @@ private fun AttentionRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .semantics { contentDescription = attentionRowDescription(title, body, action) }
             .pressable(label = "$action $title", onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
