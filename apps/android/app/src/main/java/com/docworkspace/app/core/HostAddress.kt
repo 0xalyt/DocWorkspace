@@ -1,6 +1,7 @@
 package com.docworkspace.app.core
 
 import java.io.IOException
+import java.net.Inet6Address
 import java.io.InterruptedIOException
 
 /**
@@ -36,12 +37,19 @@ object HostAddress {
             ?.lowercase()
             ?: return RouteKind.CUSTOM_ROUTE
         if (host.endsWith(".ts.net")) return RouteKind.PRIVATE_OVERLAY
-        if (host.endsWith(".local")) return RouteKind.LOCAL_NETWORK
+        if (host.endsWith(".local") || host == "localhost") return RouteKind.LOCAL_NETWORK
+        if (host.startsWith('[') && host.endsWith(']')) {
+            val literal = host.removeSurrounding("[", "]")
+            if (literal.startsWith("fd7a:115c:a1e0")) return RouteKind.PRIVATE_OVERLAY
+            if (literal.startsWith("fe80")) return RouteKind.LOCAL_NETWORK
+            if (literal.startsWith("fc") || literal.startsWith("fd")) return RouteKind.LOCAL_NETWORK
+            return RouteKind.CUSTOM_ROUTE
+        }
         val parts = host.split('.')
         if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
             val a = parts[0].toInt()
             val b = parts[1].toInt()
-            if (a == 10 || a == 192 && b == 168 || a == 172 && b in 16..31 || a == 169 && b == 254) {
+            if (a == 127 || a == 10 || a == 192 && b == 168 || a == 172 && b in 16..31 || a == 169 && b == 254) {
                 return RouteKind.LOCAL_NETWORK
             }
             if (a == 100 && b in 64..127) return RouteKind.PRIVATE_OVERLAY
@@ -81,6 +89,28 @@ object HostAddress {
         if (text.startsWith("https://", ignoreCase = true)) text = text.substring(8)
         text = text.trimEnd('/')
         if (text.isEmpty() || text.contains('/') || text.contains('@')) return null
+
+        if (text.startsWith('[')) {
+            val close = text.indexOf(']')
+            if (close <= 1) return null
+            val literal = text.substring(1, close)
+            if (literal.contains('%')) return null
+            val address = runCatching { java.net.InetAddress.getByName(literal) }.getOrNull()
+            if (address !is Inet6Address) return null
+            val remainder = text.substring(close + 1)
+            val portText = when {
+                remainder.isEmpty() -> DEFAULT_PORT.toString()
+                remainder.startsWith(':') -> remainder.substring(1)
+                else -> return null
+            }
+            val port = portText.toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+            return "https://[${literal.lowercase()}]:$port"
+        }
+        // Multiple colons without brackets are an ambiguous IPv6 literal, not
+        // a hostname plus port. Require the URL-safe bracketed form above.
+        if (text.count { it == ':' } > 1) return null
+
         val colon = text.lastIndexOf(':')
         val host = if (colon > 0) text.substring(0, colon) else text
         val portText = if (colon > 0) text.substring(colon + 1) else DEFAULT_PORT.toString()
@@ -112,6 +142,35 @@ object HostAddress {
         val ordered = routes(primary, urls.joinToString("|"))
         return ordered.joinToString("|")
     }
+
+    /** Parses a pipe-separated route list without inventing a primary route. */
+    fun routeList(encoded: String?): List<String> =
+        encoded.orEmpty().split('|').mapNotNull(::parse).distinct()
+
+    /**
+     * Merges routes the PC currently reports with routes already saved on the
+     * phone. A manually added Tailnet/forwarded address must not disappear just
+     * because the PC cannot see that path through its own interfaces. Routes in
+     * [hidden] stay hidden because the person explicitly removed them.
+     */
+    fun mergeObservedRouteList(
+        primary: String,
+        reported: List<String>,
+        existing: List<String>,
+        hidden: List<String> = emptyList(),
+    ): List<String> {
+        val hiddenSet = hidden.toSet()
+        val merged = routes(primary, (reported + existing).joinToString("|"))
+        val visible = merged.filter { it !in hiddenSet }
+        return visible.ifEmpty { listOfNotNull(parse(primary)) }
+    }
+
+    fun mergeObservedRoutes(
+        primary: String,
+        reported: List<String>,
+        existing: List<String>,
+        hidden: List<String> = emptyList(),
+    ): String = mergeObservedRouteList(primary, reported, existing, hidden).joinToString("|")
 
     /** Encodes optional interface evidence as stable newline-separated rows. */
     fun encodeRouteMeta(entries: Map<String, String>): String =

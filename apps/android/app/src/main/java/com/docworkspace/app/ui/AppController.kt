@@ -193,26 +193,62 @@ class AppController(
     }
 
     /**
-     * Changes only the route to the paired PC. The identity and the pinned
-     * certificate are untouched, so this cannot silently trust a different PC.
+     * Adds or promotes only a route to the paired PC. The identity and the
+     * pinned certificate are untouched, so this cannot silently trust a
+     * different PC. An unreachable route may be saved intentionally, but the
+     * notice says so instead of pretending remote access was proven.
      */
-    fun changeHostAddress(raw: String) {
+    fun addHostRoute(raw: String) {
         scope.launch {
-            val result = withContext(Dispatchers.IO) { repo.updateHostAddress(raw) }
-            result.onSuccess { url ->
+            val result = withContext(Dispatchers.IO) { repo.addHostRoute(raw) }
+            result.onSuccess { addition ->
+                host = repo.host()
+                connection = Connection.CHECKING
+                notice = if (addition.verified) {
+                    Notice(
+                        if (addition.alreadySaved) "Route verified" else "Route verified and saved",
+                        "${addition.url} answered with the pinned certificate for ${host?.name ?: "your PC"}.",
+                        Tone.SUCCESS,
+                    )
+                } else {
+                    Notice(
+                        "Route saved — not answering now",
+                        "${addition.url} was saved for later, but it did not answer from this phone just now. " +
+                            "It will be tried only with the same pinned certificate.",
+                        Tone.WARNING,
+                    )
+                }
+                checkConnection()
+            }.onFailure { error ->
+                val detail = (error as? HostFailure)
+                    ?.let { "${it.detail} ${it.action}" }
+                    ?: error.message ?: "Use https://address:port"
+                notice = Notice(
+                    "That route was not saved",
+                    detail,
+                    Tone.WARNING,
+                )
+            }
+        }
+    }
+
+    /** Removes a dead fallback route while always keeping one route to the PC. */
+    fun removeHostRoute(raw: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.removeHostRoute(raw) }
+            result.onSuccess { removed ->
                 host = repo.host()
                 connection = Connection.CHECKING
                 notice = Notice(
-                    "Address saved",
-                    "This phone now looks for ${host?.name ?: "your PC"} at $url. " +
-                        "The pairing and the pinned certificate did not change.",
+                    "Route removed",
+                    "$removed will no longer be tried. The pairing and pinned certificate did not change.",
                     Tone.INFO,
                 )
                 checkConnection()
             }.onFailure { error ->
                 notice = Notice(
-                    "That address will not work",
-                    error.message ?: "Use https://address:port",
+                    "Route was not removed",
+                    error.message ?: "The route list was not changed.",
                     Tone.WARNING,
                 )
             }

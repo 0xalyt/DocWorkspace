@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DatabaseMigrationTest {
     @Test
-    fun migration6To10KeepsQueuedWorkAndAddsHostRouteEvidence() {
+    fun migration6To12KeepsQueuedWorkAndAddsHostRouteEvidence() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(TEST_DB)
         val callback = object : SupportSQLiteOpenHelper.Callback(6) {
@@ -58,7 +58,7 @@ class DatabaseMigrationTest {
         )
 
         com.docworkspace.app.data.AppDatabase.MIGRATIONS
-            .filter { it.startVersion >= 6 && it.endVersion <= 10 }
+            .filter { it.startVersion >= 6 && it.endVersion <= 12 }
             .sortedBy { it.startVersion }
             .forEach { it.migrate(raw) }
 
@@ -76,10 +76,16 @@ class DatabaseMigrationTest {
         }
         raw.query("PRAGMA table_info(hosts)").use { cursor ->
             var sawRouteMeta = false
+            var sawHiddenRoutes = false
+            var sawManualRoutes = false
             while (cursor.moveToNext()) {
                 if (cursor.getString(1) == "routeMeta") sawRouteMeta = true
+                if (cursor.getString(1) == "hiddenRoutes") sawHiddenRoutes = true
+                if (cursor.getString(1) == "manualRoutes") sawManualRoutes = true
             }
             assertEquals(true, sawRouteMeta)
+            assertEquals(true, sawHiddenRoutes)
+            assertEquals(true, sawManualRoutes)
         }
         raw.close()
         helper.close()

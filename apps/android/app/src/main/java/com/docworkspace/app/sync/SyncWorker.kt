@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.docworkspace.app.data.AppDatabase
 import com.docworkspace.app.data.FileStore
+import com.docworkspace.app.data.HostRouteStore
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.data.SecureStore
 import com.docworkspace.app.net.HostApi
@@ -47,20 +48,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             return if (HostAddress.isRouteMiss(error)) Result.retry() else Result.success()
         }
         val (route, health) = selected
-        val merged = HostAddress.encodeRoutes(route, health.urls)
-        val freshMeta = health.routeInfo.mapNotNull { info ->
-            HostAddress.parse(info.url)?.let { it to info.interfaceName }
-        }.filter { it.second.isNotBlank() }.toMap()
-        val routeMeta = HostAddress.encodeRouteMeta(HostAddress.decodeRouteMeta(host.routeMeta) + freshMeta)
-        if (route != host.baseUrl || merged != host.routes || routeMeta != host.routeMeta) {
-            db.hostDao().insert(
-                host.copy(
-                    baseUrl = route,
-                    routes = merged.ifBlank { host.routes },
-                    routeMeta = routeMeta,
-                ),
-            )
-        }
+        HostRouteStore.persistObservedRoutes(db, route, health)
         val engine = SyncEngine(db, files) { HostApi(route, host.fingerprint, token) }
         // Push local edits first, then pull PC-side changes into every cached copy.
         val report = engine.syncAll()

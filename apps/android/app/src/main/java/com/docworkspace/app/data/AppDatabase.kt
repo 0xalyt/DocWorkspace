@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConflictEntity::class,
         MirrorEntity::class,
     ],
-    version = 10,
+    version = 12,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -148,6 +148,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Routes the person explicitly removed. Empty for existing
+                // pairings, so an upgrade changes no current connectivity.
+                db.execSQL("ALTER TABLE hosts ADD COLUMN hiddenRoutes TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Manual provenance lets the interface say "added on this
+                // phone" instead of guessing why an address exists.
+                db.execSQL("ALTER TABLE hosts ADD COLUMN manualRoutes TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         internal val MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -158,6 +176,8 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_7_8,
             MIGRATION_8_9,
             MIGRATION_9_10,
+            MIGRATION_10_11,
+            MIGRATION_11_12,
         )
 
         @Volatile
