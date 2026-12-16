@@ -17,6 +17,10 @@ data class HostEntity(
     val routes: String = "",
     /** Optional PC-reported interface evidence for routes, newline rows of url<TAB>interface. */
     val routeMeta: String = "",
+    /** Routes the person removed; PC advertisements must not silently resurrect them. */
+    val hiddenRoutes: String = "",
+    /** Routes explicitly entered on this phone, used for honest provenance in the interface. */
+    val manualRoutes: String = "",
     /** Lowercase hex SHA-256 of the host certificate, pinned at pairing time. */
     val fingerprint: String,
     val pairedAt: Long,

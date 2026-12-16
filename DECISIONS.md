@@ -542,7 +542,7 @@ Delete needs to feel decisive without becoming unrecoverable. Mixing deliberatel
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule. A-24 records the implemented filesystem-freshness rule. A-25 records the implemented automatic-backup safety rule. A-26 records the implemented crash-safe editor-journal rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule. A-24 records the implemented filesystem-freshness rule. A-25 records the implemented automatic-backup safety rule. A-26 records the implemented crash-safe editor-journal rule. A-27 records the implemented user-managed PC route rule.
 
 
 ---
@@ -701,3 +701,27 @@ The PC remains the source of truth after synchronization, but before synchroniza
 ### Trade-offs
 - No local implementation can promise zero loss for a kill in the few milliseconds before a write starts or power loss during storage flush; the rule removes the deliberate window and prevents corruption, not physics.
 - Large documents cost more flash and I/O because snapshots are whole-file writes. The current 1.5 MB editable ceiling bounds that cost.
+
+
+---
+
+## A-27 — User-Managed PC Routes Are Fallbacks, Never Identity
+
+**Status:** IMPLEMENTED IN MANAGE-PC-ROUTES WORK
+
+**Category:** Android connectivity/Remote access
+
+### Decision
+- A manually entered PC route is only a route. It may lead the fallback list, but it never changes trust: host identity remains host id plus the pinned certificate.
+- A route that answers with the wrong certificate or a different workspace identity must not be saved. A route that merely does not answer may be saved intentionally because the phone may not currently be on that network; the UI must say it was not verified now.
+- Routes learned manually must not disappear merely because the PC's own interface advertisement does not include them. A PC cannot always see the path by which the phone reaches it.
+- The user may remove dead fallback routes, but the last remaining route cannot be removed while the pairing exists. A removed route stays hidden and is not silently resurrected by later PC interface advertisements; explicitly adding it again is the way to restore it.
+- Routes explicitly entered on the phone keep manual provenance so the interface does not guess whether they are host-advertised or user-configured.
+- Removing a route must never remove pairing, tokens, drafts, offline files or certificate trust.
+
+### Rationale
+Access away from home often depends on a Tailnet, WireGuard endpoint or user-managed forward that the PC cannot prove from its own interface list. Treating only PC-advertised addresses as durable makes remote access fragile; treating addresses as identity would be unsafe. The correct boundary is user-managed routes plus pinned-certificate proof.
+
+### Trade-offs
+- Saving a route that is currently unreachable can add a bounded probe delay before fallback. The user can remove it.
+- Route classification remains evidence-based and cannot prove that a custom public hostname is safe or permanently reachable.

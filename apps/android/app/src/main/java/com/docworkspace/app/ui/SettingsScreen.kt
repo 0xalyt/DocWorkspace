@@ -54,6 +54,7 @@ fun SettingsScreen(controller: AppController) {
     var showSecurity by remember { mutableStateOf(false) }
     var showAddress by remember { mutableStateOf(false) }
     var addressDraft by remember { mutableStateOf("") }
+    var confirmRemoveRoute by remember { mutableStateOf<String?>(null) }
     var showLicenses by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val fontLicense = remember {
@@ -198,61 +199,99 @@ fun SettingsScreen(controller: AppController) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "Address",
+                                "Routes to your PC",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DocColors.Faint,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                "Change",
+                                "Add route",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = DocColors.Accent,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(DocRadii.sm))
-                                    .pressable(label = "Change address") {
-                                        addressDraft = host.baseUrl
+                                    .pressable(label = "Add route to PC") {
+                                        addressDraft = ""
                                         showAddress = true
                                     }
                                     .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
                             )
                         }
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            host.baseUrl,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            color = DocColors.Foreground,
+                            "The phone tries these addresses in order and still requires the same pinned certificate on every one.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
                         )
-                        controller.activeRoute?.takeIf { it != host.baseUrl }?.let { active ->
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Answering now at $active",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = DocColors.Success,
-                            )
-                        }
                         val knownRoutes = (listOf(host.baseUrl) + host.routes.split('|'))
                             .filter { it.isNotBlank() }
                             .distinct()
-                        if (knownRoutes.size > 1) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "${knownRoutes.size} known routes are saved. The phone tries them in order and still requires the same certificate.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DocColors.Muted,
-                            )
-                        }
                         val routeMeta = HostAddress.decodeRouteMeta(host.routeMeta)
+                        val manualRoutes = HostAddress.routeList(host.manualRoutes).toSet()
+                        knownRoutes.forEachIndexed { index, route ->
+                            val active = controller.activeRoute == route
+                            val kind = HostAddress.routeKind(route, routeMeta[route])
+                            val kindLabel = when (kind) {
+                                HostAddress.RouteKind.LOCAL_NETWORK -> "local-network address"
+                                HostAddress.RouteKind.PRIVATE_OVERLAY -> "private-network address"
+                                HostAddress.RouteKind.CUSTOM_ROUTE -> "custom route"
+                            }
+                            val labels = mutableListOf(kindLabel)
+                            if (route in manualRoutes) labels += "added on this phone"
+                            if (index == 0) labels += "tried first"
+                            if (active) labels += "answering now"
+                            Spacer(Modifier.height(11.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        route,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                        color = DocColors.Foreground,
+                                    )
+                                    Text(
+                                        labels.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) DocColors.Success else DocColors.Muted,
+                                    )
+                                }
+                                if (knownRoutes.size > 1 && !active) {
+                                    Text(
+                                        "Remove",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = DocColors.Danger,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(DocRadii.sm))
+                                            .pressable(label = "Remove $route") { confirmRemoveRoute = route }
+                                            .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+                                    )
+                                }
+                            }
+                        }
                         val privateRoutes = knownRoutes.filter {
                             HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.PRIVATE_OVERLAY
                         }
                         val customRoutes = knownRoutes.filter {
                             HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.CUSTOM_ROUTE
                         }
-                        Spacer(Modifier.height(7.dp))
+                        Spacer(Modifier.height(12.dp))
+                        DividerLine()
+                        Spacer(Modifier.height(10.dp))
+                        val manualPrivateRoutes = privateRoutes.filter { it in manualRoutes }
                         when {
+                            manualPrivateRoutes.isNotEmpty() -> Text(
+                                "A private-network address you added is saved. It has not proven remote reachability until it answers away from home.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Warning,
+                            )
                             privateRoutes.isNotEmpty() -> Text(
                                 "Private-network route saved: ${privateRoutes.first()}. The phone can try it away from home.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Success,
+                            )
+                            manualRoutes.isNotEmpty() -> Text(
+                                "A route added on this phone is saved. If it is meant for remote access, test it away from home; DocWorkspace cannot prove future reachability.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Warning,
                             )
                             customRoutes.isNotEmpty() -> Text(
                                 "A custom route is saved, but DocWorkspace cannot prove it reaches the PC away from home. Prefer a private-network route.",
@@ -260,7 +299,7 @@ fun SettingsScreen(controller: AppController) {
                                 color = DocColors.Warning,
                             )
                             else -> Text(
-                                "No remote route is known. Pair again after the PC and phone join the same private network, such as Tailscale.",
+                                "No route is known to be a private network. Add the PC's private-network address after both devices join a network such as Tailscale.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Warning,
                             )
@@ -464,7 +503,7 @@ fun SettingsScreen(controller: AppController) {
                     onDismissRequest = { showAddress = false },
                     shape = RoundedCornerShape(DocRadii.xl),
                     containerColor = DocColors.Elevated,
-                    title = { Text("Address of your PC", style = MaterialTheme.typography.titleLarge) },
+                    title = { Text("Add a route to your PC", style = MaterialTheme.typography.titleLarge) },
                     text = {
                         Column {
                             OutlinedTextField(
@@ -476,8 +515,8 @@ fun SettingsScreen(controller: AppController) {
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "Leave the port off to use 47821. The PC may listen on 47821–47840, and the " +
-                                    "Windows app shows the address it is using.",
+                                "Leave the port off to use 47821. The phone checks the route now when possible. " +
+                                    "If it does not answer, it can still be saved for another network; a wrong certificate is never saved.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Muted,
                             )
@@ -486,11 +525,41 @@ fun SettingsScreen(controller: AppController) {
                     confirmButton = {
                         TextButton(onClick = {
                             showAddress = false
-                            controller.changeHostAddress(addressDraft)
+                            controller.addHostRoute(addressDraft)
                         }) { Text("Save") }
                     },
                     dismissButton = {
                         TextButton(onClick = { showAddress = false }) { Text("Cancel") }
+                    },
+                )
+            }
+
+            confirmRemoveRoute?.let { route ->
+                AlertDialog(
+                    onDismissRequest = { confirmRemoveRoute = null },
+                    shape = RoundedCornerShape(DocRadii.xl),
+                    containerColor = DocColors.Elevated,
+                    title = { Text("Remove this route?", style = MaterialTheme.typography.titleLarge) },
+                    text = {
+                        Text(
+                            "$route will no longer be tried. The pairing and pinned certificate stay unchanged. Add it again later if you want it back." +
+                                if (controller.activeRoute == route) {
+                                    " This is the route answering now; the phone will try the remaining routes."
+                                } else {
+                                    ""
+                                },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DocColors.Foreground,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmRemoveRoute = null
+                            controller.removeHostRoute(route)
+                        }) { Text("Remove") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmRemoveRoute = null }) { Text("Cancel") }
                     },
                 )
             }

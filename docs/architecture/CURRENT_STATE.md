@@ -17,7 +17,7 @@ machine. Nothing is described as working without a pointer to evidence.
 │  └── data/backups/<file_id>/<rev>  revision snapshots (plaintext)                │
 └──────────────────────────────────────────────────────────────────────────────────┘
                     ▲ TLS 1.3, pinned, token auth, JSON + bytes
-                    │ LAN only today
+                    │ reachable route list: LAN first, private/custom routes when configured
 ┌──────────────────────────────────────────────────────────────────────────────────┐
 │  Android (Kotlin/Compose, 14,510 LOC)                                            │
 │  ├── net/       HostApi (OkHttp?), PinnedTrustManager, HostFailure classification │
@@ -65,7 +65,7 @@ Phone (Room):
 
 | Table | Columns |
 | --- | --- |
-| `hosts` | id, name, baseUrl, fingerprint, pairedAt |
+| `hosts` | id, name, baseUrl, routes, routeMeta, hiddenRoutes, manualRoutes, fingerprint, pairedAt |
 | `cache_entries` | fileId, hostId, rootId, relPath, name, size, rev, contentHash, localPath, cachedAt, lastAccess, pinned, pinReason, acknowledged, hostDeleted |
 | `drafts` | fileId, baseRev, content, updatedAt |
 | `outbox` | opId, fileId, baseRev, content, hostHash, state, attempts, lastError, createdAt, lastAttemptAt, kind, rootId, dirPath, fileName |
@@ -104,10 +104,9 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 
 ## 7. Structural weaknesses
 
-1. **One address, no route abstraction.** Fixed by editable address, but no automatic selection.
-2. **Full listing per folder.** No pagination; a 20k-file directory is one response.
-3. **No push channel.** Change detection is polling; the UI cannot be live.
-4. **No phone-side management ops.** Rename/move/delete exist only as Windows commands.
-5. **Snapshots are plaintext** and only on the same disk as the originals.
-6. **Protocol has no version negotiation beyond major.** `proto_version` checked at pairing only.
-7. **The Rust test suite cannot run as one command** because modules share a process-wide DB.
+1. **Full listing per folder.** No pagination; a 20k-file directory is one response.
+2. **No push channel.** Change detection is polling; the UI cannot be live.
+3. **No phone-side management ops.** Rename/move/delete exist only as Windows commands.
+4. **Snapshots are plaintext** and only on the same disk as the originals.
+5. **Protocol has no version negotiation beyond major.** `proto_version` checked at pairing only.
+6. **The Rust test suite cannot run as one command** because modules share a process-wide DB.

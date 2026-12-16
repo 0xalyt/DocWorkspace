@@ -48,6 +48,14 @@ sealed class ConnectionProbe {
     data class Unreachable(val failure: HostFailure) : ConnectionProbe()
 }
 
+
+/** How a manually entered route fared when it was saved. */
+data class RouteAddition(
+    val url: String,
+    val verified: Boolean,
+    val alreadySaved: Boolean,
+)
+
 class Repository(
     context: Context,
     private val db: AppDatabase,
@@ -104,12 +112,15 @@ class Repository(
         val (route, value) = HostAddress.firstRoute(first) { clientFor(host, it, token).let(block) }
         if (route != workingRoute) {
             workingRoute = route
-            // Promote the answering route and merge in any routes the PC now
-            // reports, so a new overlay address is learned without re-pairing.
-            val known = HostAddress.routes(host.baseUrl, host.routes)
-            db.hostDao().insert(
-                host.copy(baseUrl = route, routes = known.joinToString("|")),
-            )
+            HostRouteLock.mutex.withLock {
+                val current = db.hostDao().first()
+                if (current != null) {
+                    val known = HostAddress.routes(current.baseUrl, current.routes)
+                    if (route in known) {
+                        db.hostDao().insert(current.copy(baseUrl = route, routes = known.joinToString("|")))
+                    }
+                }
+            }
         }
         value
     }
@@ -150,26 +161,25 @@ class Repository(
     private suspend fun <T> routed(label: String, block: (HostApi) -> T): Result<T> =
         withContext(Dispatchers.IO) { guarded(label) { withRoute(block) } }
 
-    private fun healthRouteMeta(health: HealthDto): Map<String, String> =
-        health.routeInfo.mapNotNull { info ->
-            HostAddress.parse(info.url)?.let { it to info.interfaceName }
-        }.filter { it.second.isNotBlank() }.toMap()
-
-    private fun mergedRouteMeta(host: HostEntity, health: HealthDto): String {
-        val merged = HostAddress.decodeRouteMeta(host.routeMeta) + healthRouteMeta(health)
-        return HostAddress.encodeRouteMeta(merged)
-    }
-
     /**
      * Merges a fresh address list from the PC into the saved routes. The
      * answering route leads; hosts that report no list change nothing.
      */
     suspend fun learnRoutes(urls: List<String>) = withContext(Dispatchers.IO) {
-        val host = db.hostDao().first() ?: return@withContext
-        val primary = workingRoute ?: host.baseUrl
-        val merged = HostAddress.encodeRoutes(primary, urls)
-        if (merged != host.routes && merged.isNotBlank()) {
-            db.hostDao().insert(host.copy(baseUrl = primary, routes = merged))
+        HostRouteLock.mutex.withLock {
+            val host = db.hostDao().first() ?: return@withLock
+            val primary = workingRoute ?: host.baseUrl
+            val hidden = HostAddress.routeList(host.hiddenRoutes)
+            val mergedRoutes = HostAddress.mergeObservedRouteList(
+                primary,
+                urls,
+                HostAddress.routes(host.baseUrl, host.routes),
+                hidden,
+            )
+            val merged = mergedRoutes.joinToString("|")
+            if (merged != host.routes && merged.isNotBlank()) {
+                db.hostDao().insert(host.copy(baseUrl = mergedRoutes.first(), routes = merged))
+            }
         }
     }
 
@@ -195,11 +205,7 @@ class Repository(
         } ?: return@withContext null
         workingRoute = route
         if (route != host.baseUrl || health.urls.isNotEmpty()) {
-            val merged = HostAddress.encodeRoutes(route, health.urls)
-            val routeMeta = mergedRouteMeta(host, health)
-            if ((merged.isNotBlank() && merged != host.routes) || routeMeta != host.routeMeta) {
-                db.hostDao().insert(host.copy(baseUrl = route, routes = merged.ifBlank { host.routes }, routeMeta = routeMeta))
-            }
+            HostRouteStore.persistObservedRoutes(db, route, health)
         }
         health
     }
@@ -234,13 +240,7 @@ class Repository(
                 client.roots()
                 workingRoute = route
                 if (route != host.baseUrl || health.urls.isNotEmpty()) {
-                    val merged = HostAddress.encodeRoutes(route, health.urls)
-                    val routeMeta = mergedRouteMeta(host, health)
-                    if ((merged.isNotBlank() && merged != host.routes) || routeMeta != host.routeMeta) {
-                        db.hostDao().insert(host.copy(baseUrl = route, routes = merged.ifBlank { host.routes }, routeMeta = routeMeta))
-                    } else if (route != host.baseUrl) {
-                        db.hostDao().insert(host.copy(baseUrl = route))
-                    }
+                    HostRouteStore.persistObservedRoutes(db, route, health)
                 }
                 return@withContext ConnectionProbe.Online(route, health)
             } catch (error: Throwable) {
@@ -277,6 +277,7 @@ class Repository(
             ?: return@withContext false
         val url = "https://${found.address}:${found.port}"
         val normalized = normalizeHostUrl(url) ?: return@withContext false
+        if (normalized in HostAddress.routeList(host.hiddenRoutes)) return@withContext false
         // Verify the route before storing it. TXT metadata is public, so a
         // hostile service could copy it; only a host holding the pinned
         // certificate key may turn a discovery answer into a saved route.
@@ -286,21 +287,27 @@ class Repository(
         } catch (_: Throwable) {
             return@withContext false
         }
-        val merged = HostAddress.encodeRoutes(normalized, HostAddress.routes(host.baseUrl, host.routes))
-        db.hostDao().insert(host.copy(baseUrl = normalized, routes = merged))
-        workingRoute = normalized
-        true
+        val saved = HostRouteLock.mutex.withLock {
+            val current = db.hostDao().first() ?: return@withLock false
+            if (normalized in HostAddress.routeList(current.hiddenRoutes)) {
+                false
+            } else {
+                val merged = HostAddress.encodeRoutes(normalized, HostAddress.routes(current.baseUrl, current.routes))
+                db.hostDao().insert(current.copy(baseUrl = normalized, routes = merged))
+                true
+            }
+        }
+        if (saved) workingRoute = normalized
+        saved
     }
 
     /**
-     * Points the paired PC at a different address without re-pairing.
-     *
-     * What was trusted is the identity — host id plus the pinned certificate —
-     * and the address is only a route to it. Keeping them separate is what lets
-     * the same pairing survive the PC moving off the LAN: onto a private network
-     * such as Tailscale, behind a forwarded port, or onto a new subnet.
+     * Adds or promotes a route after proving what can be proved now. A route
+     * that does not answer may still be saved intentionally — the phone may
+     * simply not be on that network yet — but a certificate/identity refusal is
+     * never saved. The pinned certificate remains the identity boundary.
      */
-    suspend fun updateHostAddress(raw: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun addHostRoute(raw: String): Result<RouteAddition> = withContext(Dispatchers.IO) {
         val host = db.hostDao().first()
             ?: return@withContext Result.failure(IllegalStateException("Pair with a PC first."))
         val normalized = normalizeHostUrl(raw)
@@ -309,12 +316,86 @@ class Repository(
                     "Use https://address:port, for example https://garv-pc.tailnet.ts.net:47821",
                 ),
             )
-        // The new address leads the route list; the old ones stay behind it,
-        // so a typo does not strand the pairing at the old network.
-        val routes = HostAddress.encodeRoutes(normalized, HostAddress.routes(host.baseUrl, host.routes))
-        db.hostDao().insert(host.copy(baseUrl = normalized, routes = routes))
-        workingRoute = normalized
-        Result.success(normalized)
+        val verified = try {
+            // Health is deliberately unauthenticated, but the pinned TLS
+            // certificate plus the returned workspace id prove this is a route
+            // to the same PC. Device authorization is checked by normal use.
+            val health = HostApi(normalized, host.fingerprint, connectTimeoutMs = 2_500).health()
+            if (health.hostId != host.id) {
+                return@withContext Result.failure(
+                    IllegalStateException("That address answers with a different workspace identity, so it was not saved."),
+                )
+            }
+            true
+        } catch (error: Throwable) {
+            if (!HostAddress.isRouteMiss(error)) {
+                return@withContext Result.failure(HostFailure.from(error))
+            }
+            false
+        }
+        HostRouteLock.mutex.withLock {
+            val current = db.hostDao().first()
+                ?: return@withLock Result.failure(IllegalStateException("Pair with a PC first."))
+            val existing = HostAddress.routes(current.baseUrl, current.routes)
+            val alreadySaved = normalized in existing
+            val ordered = if (verified) {
+                listOf(normalized) + existing.filter { it != normalized }
+            } else {
+                existing.filter { it != normalized } + normalized
+            }
+            val newBase = if (verified) normalized else current.baseUrl
+            val hidden = HostAddress.routeList(current.hiddenRoutes).filter { it != normalized }
+            val manual = (HostAddress.routeList(current.manualRoutes) + normalized).distinct()
+            db.hostDao().insert(
+                current.copy(
+                    baseUrl = newBase,
+                    routes = ordered.joinToString("|"),
+                    hiddenRoutes = hidden.joinToString("|"),
+                    manualRoutes = manual.joinToString("|"),
+                ),
+            )
+            if (verified) workingRoute = normalized
+            Result.success(RouteAddition(normalized, verified, alreadySaved))
+        }
+    }
+
+    /**
+     * Removes one fallback route. The last route cannot be removed because an
+     * empty route list would make the paired PC impossible to find even though
+     * its trusted identity remains on the phone.
+     */
+    suspend fun removeHostRoute(raw: String): Result<String> = withContext(Dispatchers.IO) {
+        val normalized = normalizeHostUrl(raw)
+            ?: return@withContext Result.failure(IllegalArgumentException("That is not a valid route."))
+        HostRouteLock.mutex.withLock {
+            val host = db.hostDao().first()
+                ?: return@withContext Result.failure(IllegalStateException("Pair with a PC first."))
+            val existing = HostAddress.routes(host.baseUrl, host.routes)
+            if (normalized !in existing) {
+                return@withContext Result.failure(IllegalStateException("That route is not saved."))
+            }
+            if (existing.size == 1) {
+                return@withContext Result.failure(
+                    IllegalStateException("Keep at least one address for this PC."),
+                )
+            }
+            val remaining = existing.filter { it != normalized }
+            val newBase = if (host.baseUrl == normalized) remaining.first() else host.baseUrl
+            val meta = HostAddress.decodeRouteMeta(host.routeMeta) - normalized
+            val hidden = (HostAddress.routeList(host.hiddenRoutes) + normalized).distinct()
+            val manual = HostAddress.routeList(host.manualRoutes).filter { it != normalized }
+            db.hostDao().insert(
+                host.copy(
+                    baseUrl = newBase,
+                    routes = remaining.joinToString("|"),
+                    routeMeta = HostAddress.encodeRouteMeta(meta),
+                    hiddenRoutes = hidden.joinToString("|"),
+                    manualRoutes = manual.joinToString("|"),
+                ),
+            )
+            if (workingRoute == normalized) workingRoute = null
+            Result.success(normalized)
+        }
     }
 
     /** Parsing lives in [HostAddress] so it is testable without a database. */
@@ -387,7 +468,7 @@ class Repository(
                     // QR candidates too: an interface can disappear from the
                     // host list without making the pinned route foreign.
                     routes = HostAddress.encodeRoutes(url, health.urls + routes),
-                    routeMeta = HostAddress.encodeRouteMeta(routeInterfaces + healthRouteMeta(health)),
+                    routeMeta = HostAddress.encodeRouteMeta(routeInterfaces + HostRouteStore.healthRouteMeta(health)),
                     fingerprint = normalizedFingerprint,
                     pairedAt = System.currentTimeMillis(),
                 )

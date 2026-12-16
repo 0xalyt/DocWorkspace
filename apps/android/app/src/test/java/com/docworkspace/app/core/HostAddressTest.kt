@@ -35,6 +35,24 @@ class HostAddressTest {
     }
 
     @Test
+    fun acceptsBracketedIpv6Routes() {
+        assertEquals(
+            "https://[fd7a:115c:a1e0::2]:47821",
+            HostAddress.parse("[fd7a:115c:a1e0::2]:47821"),
+        )
+        assertEquals(
+            "https://[fd7a:115c:a1e0::2]:443",
+            HostAddress.parse("https://[fd7a:115c:a1e0::2]:443"),
+        )
+    }
+
+    @Test
+    fun refusesUnbracketedIpv6BecauseThePortIsAmbiguous() {
+        assertNull(HostAddress.parse("fd7a:115c:a1e0::2"))
+        assertNull(HostAddress.parse("fd7a:115c:a1e0::2]:47821"))
+    }
+
+    @Test
     fun refusesPlainHttpBecauseEveryRequestIsPinned() {
         assertNull(HostAddress.parse("http://garv-pc:47821"))
     }
@@ -84,6 +102,38 @@ class HostAddressTest {
         assertEquals(
             listOf("https://lan.example:47821", "https://overlay.example:47821"),
             HostAddress.routes("https://lan.example:47821", encoded),
+        )
+    }
+
+    @Test
+    fun observedRoutesKeepManuallySavedFallbacks() {
+        val merged = HostAddress.mergeObservedRoutes(
+            primary = "https://lan.example:47821",
+            reported = listOf("https://lan.example:47821"),
+            existing = listOf(
+                "https://lan.example:47821",
+                "https://garv-pc.tailnet.ts.net:47821",
+            ),
+        )
+
+        assertEquals(
+            listOf("https://lan.example:47821", "https://garv-pc.tailnet.ts.net:47821"),
+            HostAddress.routes("https://lan.example:47821", merged),
+        )
+    }
+
+    @Test
+    fun observedRoutesDoNotResurrectRemovedRoutes() {
+        val merged = HostAddress.mergeObservedRouteList(
+            primary = "https://lan.example:47821",
+            reported = listOf("https://lan.example:47821", "https://dead.example:47821"),
+            existing = listOf("https://lan.example:47821", "https://manual.example:47821"),
+            hidden = listOf("https://dead.example:47821"),
+        )
+
+        assertEquals(
+            listOf("https://lan.example:47821", "https://manual.example:47821"),
+            merged,
         )
     }
 
@@ -145,6 +195,10 @@ class HostAddressTest {
             HostAddress.routeKind("https://garv-pc.local:47821"),
         )
         assertEquals(
+            HostAddress.RouteKind.LOCAL_NETWORK,
+            HostAddress.routeKind("https://127.0.0.1:47821"),
+        )
+        assertEquals(
             HostAddress.RouteKind.PRIVATE_OVERLAY,
             HostAddress.routeKind("https://100.101.102.103:47821"),
         )
@@ -155,6 +209,22 @@ class HostAddressTest {
         assertEquals(
             HostAddress.RouteKind.CUSTOM_ROUTE,
             HostAddress.routeKind("https://pc.example.com:47821"),
+        )
+    }
+
+    @Test
+    fun ipv6RouteKindsRecogniseTailscaleUlaWithoutTrustingTheAddress() {
+        assertEquals(
+            HostAddress.RouteKind.PRIVATE_OVERLAY,
+            HostAddress.routeKind("https://[fd7a:115c:a1e0::2]:47821"),
+        )
+        assertEquals(
+            HostAddress.RouteKind.LOCAL_NETWORK,
+            HostAddress.routeKind("https://[fd42::2]:47821"),
+        )
+        assertEquals(
+            HostAddress.RouteKind.CUSTOM_ROUTE,
+            HostAddress.routeKind("https://[2001:db8::2]:47821"),
         )
     }
 
