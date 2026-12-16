@@ -991,6 +991,7 @@ async fn host_protocol_end_to_end() {
         "base_rev": 0,
         "content_b64": base64::engine::general_purpose::STANDARD.encode(pdf_bytes),
         "content_hash": util::blake3_hex(pdf_bytes),
+        "payload_sha256": util::sha256_hex(pdf_bytes),
     });
     let (_, created) = send(
         &router,
@@ -1036,6 +1037,32 @@ async fn host_protocol_end_to_end() {
     .await;
     assert_eq!(created_again["status"], "APPLIED");
     assert_eq!(created_again["file_id"], created_id);
+
+    // If the phone's staged payload changed after import was queued, the frozen
+    // end-to-end SHA-256 refuses the write before the host commits corrupt bytes.
+    let changed_bytes: &[u8] = b"%PDF-1.4\n% corrupted after queueing\n";
+    let (_, changed) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-create-payload-changed",
+                "kind": "create_file",
+                "root_id": root.root_id.clone(),
+                "dir_path": "Phone uploads",
+                "name": "changed-after-queue.pdf",
+                "base_rev": 0,
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(changed_bytes),
+                "payload_sha256": util::sha256_hex(pdf_bytes),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(changed["status"], "REJECTED", "{changed}");
+    assert_eq!(changed["error"], "PAYLOAD_CHANGED");
+    assert!(!root_dir.join("Phone uploads/changed-after-queue.pdf").exists());
 
     // The same name from another operation is refused and never overwrites.
     let (_, collision) = send(

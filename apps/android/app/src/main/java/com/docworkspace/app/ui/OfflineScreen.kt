@@ -214,7 +214,7 @@ fun OfflineScreen(controller: AppController) {
                     label = "Sync now",
                     enabled = !controller.syncing && controller.host != null,
                     onClick = {
-                        controller.syncNow()
+                        controller.syncNow(force = true, manual = true)
                         scope.launch { reload() }
                     },
                 )

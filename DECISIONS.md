@@ -406,7 +406,7 @@ Automatic reconnection must not weaken pairing or let a copied multicast adverti
 - A file chosen for import is copied into app-owned payload storage and fsynced before its `create_file` outbox row is written.
 - The outbox row must never depend on the original content URI or source file remaining available.
 - Payload bytes are streamed, never decoded as text and never held as one full in-memory base64 string.
-- A missing or length-changed staged payload becomes a visible terminal failure; sync must not upload partial bytes as if they were the file.
+- A missing, length-changed or hash-mismatched staged payload becomes a visible terminal failure; sync must not upload partial or altered bytes as if they were the file.
 - Successful reconciliation, explicit discard, unpair cleanup and startup orphan cleanup must remove staged payload bytes.
 
 ### Rationale
@@ -426,7 +426,7 @@ The Android picker grants access to files owned by other applications, and that 
 **Category:** Sync/Data protection
 
 ### Decision
-- Imports up to 40 MiB may continue through the single `POST /v1/ops` create request. Larger binary imports use immutable chunked uploads: `POST /v1/uploads`, sequential `PUT /v1/uploads/:op_id/chunk?offset=…`, and `POST /v1/uploads/:op_id/complete`.
+- Imports up to 40 MiB may continue through the single `POST /v1/ops` create request, but that request carries the frozen payload SHA-256 so the PC can reject bytes altered after queueing. Larger binary imports use immutable chunked uploads: `POST /v1/uploads`, sequential `PUT /v1/uploads/:op_id/chunk?offset=…`, and `POST /v1/uploads/:op_id/complete`.
 - The upload id is the same durable operation id as the eventual create. Repeating initiation with different metadata is `OP_ID_REUSED`; repeating it with identical metadata returns the host-confirmed byte count.
 - The host writes chunks only at the confirmed end of host-owned staging, fsyncs before recording `received`, and truncates unconfirmed extra bytes before another append. A lost chunk response can therefore be retried without duplication.
 - Android stores the copied payload's SHA-256 and last confirmed byte count in the outbox. Completion verifies that end-to-end SHA-256 before the host derives BLAKE3 and folds the bytes into the existing idempotent create-operation ledger.

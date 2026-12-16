@@ -6,6 +6,7 @@ import com.docworkspace.app.net.ApiJson
 import com.docworkspace.app.net.DeletedRecoveryResponse
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.PurgeRecoveryResponse
 import com.docworkspace.app.net.RootsResponse
 import com.docworkspace.app.net.TreeResponse
@@ -351,4 +352,23 @@ class HostContractTest {
         val failure = HostFailure.from(kotlinx.coroutines.CancellationException("stop"))
         assertFalse(failure.kind == FailureKind.OFFLINE)
     }
+
+    @Test
+    fun binaryCreateCarriesFrozenPayloadHash() {
+        val json = gson.toJson(
+            OpPushRequest(
+                opId = "op",
+                fileId = "file",
+                baseRev = 0,
+                kind = "create_file",
+                contentB64 = "",
+                payloadSha256 = "a".repeat(64),
+                rootId = "root",
+                dirPath = "",
+                name = "photo.jpg",
+            ),
+        )
+        assertTrue(json.contains("\"payload_sha256\":\"" + "a".repeat(64) + "\""))
+    }
+
 }

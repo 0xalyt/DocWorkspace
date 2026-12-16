@@ -175,7 +175,7 @@ fun HomeScreen(controller: AppController) {
                     label = if (controller.syncing) "Syncing" else "Sync now",
                     enabled = !controller.syncing && !controller.syncPaused,
                     container = true,
-                    onClick = { controller.syncNow() },
+                    onClick = { controller.syncNow(force = true, manual = true) },
                 )
             },
         )
@@ -275,7 +275,7 @@ fun HomeScreen(controller: AppController) {
                     onRefresh = {
                         scope.launch {
                             controller.checkConnection()
-                            controller.syncNow()
+                            controller.syncNow(force = true, manual = true)
                             reload()
                         }
                     },
@@ -438,7 +438,7 @@ private fun HomeStatusLine(
                         when (status.action) {
                             HomeAction.REVIEW -> onNavigate(Tab.CONFLICTS)
                             HomeAction.SETTINGS -> onNavigate(Tab.SETTINGS)
-                            HomeAction.SYNC -> controller.syncNow()
+                            HomeAction.SYNC -> controller.syncNow(force = true, manual = true)
                             HomeAction.RECONNECT -> controller.checkConnection()
                             null -> onNavigate(Tab.BROWSE)
                         }

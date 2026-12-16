@@ -1011,7 +1011,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         icon = DocIconKind.Sync,
                         label = "Sync now",
                         enabled = !controller.syncing,
-                        onClick = { controller.syncNow() },
+                        onClick = { controller.syncNow(force = true, manual = true) },
                     )
                 }
             },

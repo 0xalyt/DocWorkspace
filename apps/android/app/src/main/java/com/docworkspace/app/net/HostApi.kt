@@ -492,6 +492,7 @@ class HostApi(
             "base_rev" to op.baseRev,
             "kind" to op.kind,
             "content_hash" to op.contentHash,
+            "payload_sha256" to op.payloadSha256,
             "root_id" to op.rootId,
             "dir_path" to op.dirPath,
             "name" to op.name,

@@ -1578,6 +1578,11 @@ struct OpPushBody {
     content_b64: String,
     #[serde(default)]
     content_hash: Option<String>,
+    /// Frozen end-to-end hash of the phone's staged binary payload. Unlike a
+    /// hash computed from the transported bytes, this can prove the payload did
+    /// not change on the phone after import was queued.
+    #[serde(default)]
+    payload_sha256: Option<String>,
     #[serde(default)]
     kind: String,
     #[serde(default)]
@@ -1704,6 +1709,16 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
                 return Json(json!({
                     "status": "REJECTED", "op_id": body.op_id,
                     "error": "HASH_MISMATCH", "detail": "declared content_hash does not match payload",
+                }))
+                .into_response();
+            }
+        }
+        if let Some(declared) = body.payload_sha256.as_deref() {
+            if !declared.is_empty() && !declared.eq_ignore_ascii_case(&util::sha256_hex(&content)) {
+                return Json(json!({
+                    "status": "REJECTED", "op_id": body.op_id,
+                    "error": "PAYLOAD_CHANGED",
+                    "detail": "the phone's saved copy changed before it reached the PC; nothing was written",
                 }))
                 .into_response();
             }
