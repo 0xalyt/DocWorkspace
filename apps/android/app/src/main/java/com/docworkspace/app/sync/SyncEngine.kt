@@ -194,6 +194,7 @@ class SyncEngine(
                 } else {
                     android.util.Base64.encodeToString(payload ?: ByteArray(0), android.util.Base64.NO_WRAP)
                 },
+                payloadSha256 = if (binaryPayload) op.payloadSha256.ifBlank { null } else null,
                 rootId = op.rootId.ifBlank { null },
                 dirPath = op.dirPath,
                 name = op.fileName.ifBlank { null },

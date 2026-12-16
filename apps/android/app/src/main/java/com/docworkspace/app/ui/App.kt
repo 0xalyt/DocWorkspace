@@ -391,7 +391,7 @@ private fun RailStatus(controller: AppController) {
             icon = DocIconKind.Sync,
             label = "Sync now",
             enabled = !controller.syncing && controller.host != null,
-            onClick = { controller.syncNow() },
+            onClick = { controller.syncNow(force = true, manual = true) },
         )
         Spacer(Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

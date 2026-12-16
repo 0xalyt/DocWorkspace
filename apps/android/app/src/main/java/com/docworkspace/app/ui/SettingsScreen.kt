@@ -115,7 +115,7 @@ fun SettingsScreen(controller: AppController) {
                             text = if (controller.syncing) "Syncing…" else "Sync now",
                             modifier = Modifier.weight(1f),
                             enabled = !controller.syncing && host != null,
-                            onClick = { controller.syncNow() },
+                            onClick = { controller.syncNow(force = true, manual = true) },
                         )
                         QuietButton(
                             if (controller.connection == Connection.CHECKING) "Checking…" else "Check connection",

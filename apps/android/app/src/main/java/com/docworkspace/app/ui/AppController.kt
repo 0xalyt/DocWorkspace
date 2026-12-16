@@ -404,11 +404,12 @@ class AppController(
 
     /**
      * Push edits, then pull PC-side changes. [announce] is false for the quiet
-     * sync triggered when a screen opens, so the user is not interrupted.
+     * sync triggered when a screen opens. [force] bypasses automatic retry
+     * backoff; [manual] means a deliberate user tap, which may override paused sync.
      */
-    fun syncNow(announce: Boolean = true, force: Boolean = false) {
+    fun syncNow(announce: Boolean = true, force: Boolean = false, manual: Boolean = false) {
         if (syncing || host == null) return
-        if (syncPaused && !force) {
+        if (syncPaused && !manual) {
             if (announce) {
                 notice = Notice(
                     "Sync is paused",
@@ -494,7 +495,7 @@ class AppController(
     fun retrySync() {
         scope.launch {
             withContext(Dispatchers.IO) { repo.retryFailed() }
-            syncNow(announce = true, force = true)
+            syncNow(announce = true, force = true, manual = true)
         }
     }
 
