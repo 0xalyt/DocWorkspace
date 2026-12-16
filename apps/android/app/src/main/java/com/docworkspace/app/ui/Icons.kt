@@ -43,6 +43,7 @@ enum class DocIconKind {
     Key,
     Plus,
     Home,
+    Review,
 }
 
 /** The document glyph that matches the format family. */
@@ -100,6 +101,27 @@ fun DocIcon(
                     lineTo(19f * s, 8.5f * s)
                 }
                 drawPath(p, tint, style = stroke)
+            }
+
+            DocIconKind.Review -> {
+                val page = path {
+                    moveTo(6f * s, 3.5f * s)
+                    lineTo(14f * s, 3.5f * s)
+                    lineTo(19f * s, 8.5f * s)
+                    lineTo(19f * s, 20.5f * s)
+                    lineTo(6f * s, 20.5f * s)
+                    close()
+                    moveTo(14f * s, 3.5f * s)
+                    lineTo(14f * s, 8.5f * s)
+                    lineTo(19f * s, 8.5f * s)
+                }
+                drawPath(page, tint, style = stroke)
+                val check = path {
+                    moveTo(9f * s, 13.6f * s)
+                    lineTo(11.4f * s, 16f * s)
+                    lineTo(15.7f * s, 11.2f * s)
+                }
+                drawPath(check, tint, style = stroke)
             }
 
             DocIconKind.Home -> {

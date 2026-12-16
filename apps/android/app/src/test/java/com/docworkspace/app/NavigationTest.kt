@@ -1,5 +1,6 @@
 package com.docworkspace.app
 
+import com.docworkspace.app.ui.DocIconKind
 import com.docworkspace.app.ui.Tab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,4 +36,18 @@ class NavigationTest {
             assertTrue(tab.label.length <= 8)
         }
     }
+
+    @Test
+    fun reviewNavigationIsCalmUntilThereIsWork() {
+        assertEquals(DocIconKind.Review, Tab.CONFLICTS.navigationIcon(0))
+        assertEquals(DocIconKind.Alert, Tab.CONFLICTS.navigationIcon(1))
+        assertEquals(DocIconKind.Alert, Tab.CONFLICTS.navigationIcon(9))
+    }
+
+    @Test
+    fun otherNavigationIconsDoNotChangeWithBadgeCount() {
+        assertEquals(DocIconKind.Cloud, Tab.OFFLINE.navigationIcon(0))
+        assertEquals(DocIconKind.Cloud, Tab.OFFLINE.navigationIcon(4))
+    }
+
 }

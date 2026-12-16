@@ -343,7 +343,7 @@ private fun RailTabItem(tab: Tab, active: Boolean, badge: Int, onClick: () -> Un
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            DocIcon(kind = tab.icon, tint = tint, size = 21.dp)
+            DocIcon(kind = tab.navigationIcon(badge), tint = tint, size = 21.dp)
             if (badge > 0) {
                 Box(
                     Modifier
@@ -485,7 +485,7 @@ private fun TabItem(
             contentAlignment = Alignment.Center,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                DocIcon(kind = tab.icon, tint = tint, size = 21.dp)
+                DocIcon(kind = tab.navigationIcon(badge), tint = tint, size = 21.dp)
                 if (badge > 0) {
                     Box(
                         Modifier
