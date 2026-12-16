@@ -503,7 +503,8 @@ DocWorkspace is one workspace across Windows and Android, not two loosely relate
 - Cache presence must never be presented as a complete last-known folder listing, current PC state, or durable offline protection.
 - When the PC is unreachable, Files may offer the verified copies currently present on the phone even if they are not pinned; the copy must distinguish “protected from cleanup” from “may be cleaned up”.
 - Protecting an already verified cached copy is a local move into offline storage and must not require the PC or a second download. It does not prove the PC still has the same revision.
-- Local cache/offline moves stream bytes and keep the previous database path usable until Room has been updated to the verified new path; a failed move must never strand the only usable copy.
+- Local cache/offline moves stream bytes and keep the previous database path usable until Room has been updated to the verified new path; a failed move must never strand the only usable copy. Replacing verified bytes uses same-disk rename rather than partial overwrite, so refusal leaves the previous target intact.
+- If the backing file for a cache/offline row is missing or its length no longer matches the recorded copy, the row is damaged attention rather than “ready offline”. The offered recovery is a fresh verified download, not opening or protecting those bytes.
 
 ### Rationale
 A document the phone already verified should not become artificially unavailable merely because the PC is away. At the same time, calling every cache entry “offline” would silently promise durability the cache does not have.

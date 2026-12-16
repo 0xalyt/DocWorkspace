@@ -31,18 +31,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
+import com.docworkspace.app.core.OfflineIntegrity
 import com.docworkspace.app.core.OfflineSummary
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.CacheEntry
 import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.data.Repository
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class OfflineGroup(val label: String, val hint: String) {
-    ATTENTION("Needs your decision", "A change could not be applied automatically."),
+    ATTENTION("Needs attention", "A copy or change cannot be trusted yet."),
     PENDING("Waiting for your PC", "Saved on this phone. Sent when the PC is reachable."),
     OFFLINE("Ready offline", "Downloaded in full and protected from cleanup."),
     CACHED("Cached copies", "Opened recently. Can be removed when space is needed."),
@@ -62,6 +64,8 @@ fun OfflineScreen(controller: AppController) {
     var entries by remember { mutableStateOf<List<CacheEntry>>(emptyList()) }
     var pending by remember { mutableStateOf<List<OutboxEntity>>(emptyList()) }
     var states by remember { mutableStateOf<Map<String, DocState>>(emptyMap()) }
+    var integrity by remember { mutableStateOf<Map<String, OfflineIntegrity>>(emptyMap()) }
+    var integrityBytes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var totalBytes by remember { mutableStateOf(0L) }
@@ -72,12 +76,30 @@ fun OfflineScreen(controller: AppController) {
         val map = withContext(Dispatchers.IO) {
             stats.entries.associate { it.fileId to repo.stateFor(it.fileId) }
         }
+        val integrityResult = withContext(Dispatchers.IO) {
+            var presentBytes = 0L
+            val actualById = mutableMapOf<String, Long>()
+            val map = stats.entries.associate { entry ->
+                val file = File(entry.localPath)
+                val actualBytes = if (file.isFile) file.length() else 0
+                presentBytes += actualBytes
+                actualById[entry.fileId] = actualBytes
+                entry.fileId to OfflineIntegrity.inspect(
+                    filePresent = file.isFile,
+                    actualBytes = actualBytes,
+                    recordedBytes = entry.size,
+                )
+            }
+            Triple(map, presentBytes, actualById)
+        }
         entries = stats.entries.sortedWith(
             compareByDescending<CacheEntry> { it.pinned }.thenByDescending { it.lastAccess },
         )
-        totalBytes = stats.entries.sumOf { it.size }
+        totalBytes = integrityResult.second
         pending = ops
         states = map
+        integrity = integrityResult.first
+        integrityBytes = integrityResult.third
         loading = false
     }
 
@@ -119,6 +141,35 @@ fun OfflineScreen(controller: AppController) {
         }
     }
 
+    fun downloadAgain(entry: CacheEntry) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repo.download(
+                    fileId = entry.fileId,
+                    rootId = entry.rootId,
+                    relPath = entry.relPath,
+                    name = entry.name,
+                    // Zero asks the PC for its current size rather than pinning the damaged row's old size.
+                    expectedSize = 0,
+                    pin = entry.pinned,
+                )
+            }
+            busy = false
+            reload()
+            controller.setNotice(
+                if (result.success) "Copy downloaded again" else "Could not download again",
+                result.message ?: if (result.success) {
+                    "${entry.name} is verified on this phone again."
+                } else {
+                    "The damaged copy was not replaced. Check the PC connection and try again."
+                },
+                if (result.success) Tone.SUCCESS else Tone.DANGER,
+            )
+        }
+    }
+
     fun retryUnknown() {
         if (busy) return
         busy = true
@@ -135,7 +186,9 @@ fun OfflineScreen(controller: AppController) {
         }
     }
 
-    fun groupOf(entry: CacheEntry): OfflineGroup = when (states[entry.fileId]) {
+    fun groupOf(entry: CacheEntry): OfflineGroup = if (integrity[entry.fileId] != OfflineIntegrity.READY) {
+        OfflineGroup.ATTENTION
+    } else when (states[entry.fileId]) {
         DocState.CONFLICT, DocState.ERROR, DocState.UNKNOWN_OUTCOME ->
             OfflineGroup.ATTENTION
         DocState.DELETED -> OfflineGroup.REMOVED
@@ -267,6 +320,8 @@ fun OfflineScreen(controller: AppController) {
                                 OfflineRow(
                                     entry = entry,
                                     state = states[entry.fileId],
+                                    integrity = integrity[entry.fileId] ?: OfflineIntegrity.MISSING,
+                                    actualBytes = integrityBytes[entry.fileId] ?: 0,
                                     busy = busy,
                                     onOpen = {
                                         controller.openEditor(
@@ -280,6 +335,7 @@ fun OfflineScreen(controller: AppController) {
                                         )
                                     },
                                     onTogglePin = { setPinned(entry, !entry.pinned) },
+                                    onDownloadAgain = { downloadAgain(entry) },
                                 )
                                 if (index < rows.lastIndex) DividerLine(insetStart = 58)
                             }
@@ -304,9 +360,12 @@ fun OfflineScreen(controller: AppController) {
 private fun OfflineRow(
     entry: CacheEntry,
     state: DocState?,
+    integrity: OfflineIntegrity,
+    actualBytes: Long,
     busy: Boolean,
     onOpen: () -> Unit,
     onTogglePin: () -> Unit,
+    onDownloadAgain: () -> Unit,
 ) {
     val parent = entry.relPath.substringBeforeLast('/', missingDelimiterValue = "")
     val detail = listOfNotNull(
@@ -314,6 +373,20 @@ private fun OfflineRow(
         if (entry.pinned) "ready offline" else "cached",
         parent.ifBlank { null },
     ).joinToString(" · ")
+    val integrityLabel = when (integrity) {
+        OfflineIntegrity.MISSING -> "copy missing · ${StoragePolicy.formatBytes(entry.size)} expected"
+        OfflineIntegrity.INCOMPLETE ->
+            "copy incomplete · ${StoragePolicy.formatBytes(actualBytes)} of ${StoragePolicy.formatBytes(entry.size)}"
+        OfflineIntegrity.READY -> null
+    }
+    val shownDetail = if (integrityLabel == null) {
+        detail
+    } else {
+        listOfNotNull(
+            integrityLabel,
+            parent.ifBlank { null },
+        ).joinToString(" · ")
+    }
     val showState = state != null &&
         state != DocState.RECONCILED_WITH_HOST &&
         state != DocState.OFFLINE_PREPARED
@@ -322,7 +395,7 @@ private fun OfflineRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .pressable(label = "Open ${entry.name}", onClick = onOpen)
+                .pressable(enabled = integrity == OfflineIntegrity.READY, label = "Open ${entry.name}", onClick = onOpen)
                 .padding(start = 13.dp, end = 5.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -330,12 +403,12 @@ private fun OfflineRow(
                 Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (entry.pinned) DocColors.SuccessSoft else DocColors.Subtle),
+                    .background(if (integrity != OfflineIntegrity.READY) DocColors.WarningSoft else if (entry.pinned) DocColors.SuccessSoft else DocColors.Subtle),
                 contentAlignment = Alignment.Center,
             ) {
                 DocIcon(
-                    if (entry.pinned) DocIconKind.Check else fileIcon(Capabilities.forName(entry.name)),
-                    if (entry.pinned) DocColors.Success else DocColors.Muted,
+                    if (integrity != OfflineIntegrity.READY) DocIconKind.Alert else if (entry.pinned) DocIconKind.Check else fileIcon(Capabilities.forName(entry.name)),
+                    if (integrity != OfflineIntegrity.READY) DocColors.Warning else if (entry.pinned) DocColors.Success else DocColors.Muted,
                     size = 16.dp,
                 )
             }
@@ -350,7 +423,7 @@ private fun OfflineRow(
                 )
                 Spacer(Modifier.height(1.dp))
                 Text(
-                    detail,
+                    shownDetail,
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
                     maxLines = 1,
@@ -362,21 +435,24 @@ private fun OfflineRow(
                 StatusPill(state!!)
             }
             Spacer(Modifier.width(4.dp))
+            val damaged = integrity != OfflineIntegrity.READY
             Text(
-                if (entry.pinned) "Remove protection" else "Keep offline",
+                if (damaged) "Download again" else if (entry.pinned) "Remove protection" else "Keep offline",
                 style = MaterialTheme.typography.labelMedium,
-                color = if (entry.pinned) DocColors.Muted else DocColors.Accent,
+                color = if (damaged) DocColors.Accent else if (entry.pinned) DocColors.Muted else DocColors.Accent,
                 maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .pressable(
                         enabled = !busy,
-                        label = if (entry.pinned) {
+                        label = if (damaged) {
+                            "Download ${entry.name} again"
+                        } else if (entry.pinned) {
                             "Remove offline protection from ${entry.name}"
                         } else {
                             "Keep ${entry.name} offline"
                         },
-                        onClick = onTogglePin,
+                        onClick = if (damaged) onDownloadAgain else onTogglePin,
                     )
                     .padding(horizontal = 9.dp, vertical = 14.dp),
             )
