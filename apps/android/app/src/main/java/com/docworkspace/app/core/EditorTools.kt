@@ -91,6 +91,102 @@ class EditorHistory(
 
 object EditorTools {
 
+    /** The dominant newline sequence in an existing document. Ties favour CRLF
+        because the PC is the source of truth and mixed files are usually the
+        result of an editor inserting LF into a Windows document. */
+    fun preferredLineEnding(text: String): String {
+        var crlf = 0
+        var lf = 0
+        var i = 0
+        while (i < text.length) {
+            when {
+                text[i] == '\r' && i + 1 < text.length && text[i + 1] == '\n' -> {
+                    crlf += 1
+                    i += 2
+                }
+                text[i] == '\n' -> {
+                    lf += 1
+                    i += 1
+                }
+                else -> i += 1
+            }
+        }
+        return if (crlf > 0 && crlf >= lf) "\r\n" else "\n"
+    }
+
+    private fun normalizeNewlines(text: String, newline: String): String =
+        text
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace("\n", newline)
+
+    /**
+     * Converts only the newline sequences introduced by one edit. The unchanged
+     * prefix and suffix keep their original bytes, so opening and saving a file
+     * never rewrites lines the person did not touch. Selection offsets are
+     * mapped through the inserted text rather than merely shifted at the end.
+     */
+    fun normalizeInsertedLineEndings(
+        beforeText: String,
+        afterText: String,
+        selectionStart: Int,
+        selectionEnd: Int,
+        newline: String,
+    ): TextEdit {
+        if (newline == "\n" || beforeText == afterText) {
+            return TextEdit(afterText, selectionStart, selectionEnd)
+        }
+        // Ordinary typing is the hot path. When one character appeared and the
+        // caret sits directly after it, a non-newline character cannot affect
+        // line endings, so do not diff the whole document for every keystroke.
+        if (
+            afterText.length == beforeText.length + 1 &&
+            selectionStart == selectionEnd &&
+            selectionEnd in 1..afterText.length
+        ) {
+            val inserted = afterText[selectionEnd - 1]
+            if (inserted != '\n' && inserted != '\r') {
+                return TextEdit(afterText, selectionStart, selectionEnd)
+            }
+        }
+
+        var prefix = 0
+        val prefixLimit = minOf(beforeText.length, afterText.length)
+        while (prefix < prefixLimit && beforeText[prefix] == afterText[prefix]) prefix += 1
+
+        var suffix = 0
+        val suffixLimit = minOf(beforeText.length - prefix, afterText.length - prefix)
+        while (
+            suffix < suffixLimit &&
+            beforeText[beforeText.length - 1 - suffix] == afterText[afterText.length - 1 - suffix]
+        ) {
+            suffix += 1
+        }
+
+        val insertedEnd = afterText.length - suffix
+        if (insertedEnd < prefix) return TextEdit(afterText, selectionStart, selectionEnd)
+        val inserted = afterText.substring(prefix, insertedEnd)
+        val normalizedInserted = normalizeNewlines(inserted, newline)
+        if (normalizedInserted == inserted) {
+            return TextEdit(afterText, selectionStart, selectionEnd)
+        }
+
+        val normalizedText = afterText.substring(0, prefix) +
+            normalizedInserted +
+            afterText.substring(insertedEnd)
+        val delta = normalizedInserted.length - inserted.length
+
+        fun mapOffset(offset: Int): Int = when {
+            offset <= prefix -> offset
+            offset >= insertedEnd -> offset + delta
+            else -> prefix + normalizeNewlines(inserted.substring(0, offset - prefix), newline).length
+        }
+
+        val start = mapOffset(selectionStart).coerceIn(0, normalizedText.length)
+        val end = mapOffset(selectionEnd).coerceIn(start, normalizedText.length)
+        return TextEdit(normalizedText, start, end)
+    }
+
     fun findMatches(text: String, query: String, matchCase: Boolean = false): List<IntRange> {
         if (query.isEmpty()) return emptyList()
         val matches = ArrayList<IntRange>()

@@ -71,7 +71,7 @@ does not claim that no P0 exists outside those paths.
 
 | ID | Area | Issue |
 |---|---|---|
-| LIM-29 | Text fidelity | Android writes its own line endings; the host file can become mixed CRLF/LF after an edit. Text tools tolerate it, but diffs may show every changed line. Decide whether the host should normalize line endings or preserve the client's bytes exactly. |
+| LIM-29 | Text fidelity | **Resolved for new edits:** Android detects the document's dominant newline style and applies it only to newly inserted/pasted/programmatic newlines without rewriting unchanged bytes. Runtime-verified for CRLF and LF files on emulator + isolated host. Files already mixed before this fix are not automatically rewritten. |
 | LIM-30 | Long names | Conflict filenames and very long document names truncate in Android lists; the full name is not always visible without opening/details. |
 | LIM-31 | Navigation | The Review tab uses a warning triangle and a badge even when the user has no conflicts; after resolution the tab remains a permanent destination. |
 | LIM-32 | Version strings | Product versions are displayed from hardcoded UI strings rather than one runtime source; they are aligned now but can drift again. |

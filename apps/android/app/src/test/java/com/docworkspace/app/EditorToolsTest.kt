@@ -12,6 +12,106 @@ import org.junit.Test
 class EditorToolsTest {
 
     @Test
+    fun preferredLineEndingFollowsTheDocumentMajority() {
+        assertEquals("\r\n", EditorTools.preferredLineEnding("one\r\ntwo\r\n"))
+        assertEquals("\r\n", EditorTools.preferredLineEnding("one\r\ntwo\nthree\r\n"))
+        assertEquals("\n", EditorTools.preferredLineEnding("one\ntwo\n"))
+        assertEquals("\n", EditorTools.preferredLineEnding("plain"))
+    }
+
+    @Test
+    fun typedNewlineInCrlfDocumentBecomesCrlfAndMovesCaretPastBothBytes() {
+        val before = "one\r\ntwo"
+        val after = before + "\n"
+        val edit = EditorTools.normalizeInsertedLineEndings(
+            beforeText = before,
+            afterText = after,
+            selectionStart = after.length,
+            selectionEnd = after.length,
+            newline = "\r\n",
+        )
+        assertEquals("one\r\ntwo\r\n", edit.text)
+        assertEquals(edit.text.length, edit.selectionStart)
+        assertEquals(edit.selectionStart, edit.selectionEnd)
+    }
+
+    @Test
+    fun pastedLfBlockIsConvertedWithoutRewritingUnchangedCrlfBytes() {
+        val before = "a\r\nz"
+        val at = 3
+        val pasted = "one\ntwo\n"
+        val after = before.substring(0, at) + pasted + before.substring(at)
+        val caret = at + pasted.length
+        val edit = EditorTools.normalizeInsertedLineEndings(
+            beforeText = before,
+            afterText = after,
+            selectionStart = caret,
+            selectionEnd = caret,
+            newline = "\r\n",
+        )
+        assertEquals("a\r\none\r\ntwo\r\nz", edit.text)
+        assertEquals("a\r\none\r\ntwo\r\n".length, edit.selectionStart)
+        assertEquals('z', edit.text[edit.selectionStart])
+    }
+
+    @Test
+    fun newlineSelectionInsideAPasteMapsThroughTheLongerCrlfBytes() {
+        val before = "a\r\nz"
+        val at = 3
+        val pasted = "ab\ncd"
+        val after = before.substring(0, at) + pasted + before.substring(at)
+        val caretAfterNewline = at + 3
+        val edit = EditorTools.normalizeInsertedLineEndings(
+            beforeText = before,
+            afterText = after,
+            selectionStart = caretAfterNewline,
+            selectionEnd = caretAfterNewline,
+            newline = "\r\n",
+        )
+        assertEquals("a\r\nab\r\ncdz", edit.text)
+        assertEquals(at + 4, edit.selectionStart)
+    }
+
+    @Test
+    fun lfDocumentsAndDeletionsAreNotRewritten() {
+        val lf = "one\ntwo\n"
+        val typed = EditorTools.normalizeInsertedLineEndings(
+            beforeText = "one\ntwo",
+            afterText = lf,
+            selectionStart = lf.length,
+            selectionEnd = lf.length,
+            newline = "\n",
+        )
+        assertEquals(lf, typed.text)
+
+        val before = "a\r\nb"
+        val deleted = "a\r\n"
+        val removal = EditorTools.normalizeInsertedLineEndings(
+            beforeText = before,
+            afterText = deleted,
+            selectionStart = deleted.length,
+            selectionEnd = deleted.length,
+            newline = "\r\n",
+        )
+        assertEquals(deleted, removal.text)
+    }
+
+    @Test
+    fun wholeDocumentFormattingUsesThePreferredEnding() {
+        val before = "a\r\nb"
+        val formatted = "a\nb\n"
+        val edit = EditorTools.normalizeInsertedLineEndings(
+            beforeText = before,
+            afterText = formatted,
+            selectionStart = formatted.length,
+            selectionEnd = formatted.length,
+            newline = "\r\n",
+        )
+        assertEquals("a\r\nb\r\n", edit.text)
+        assertEquals(edit.text.length, edit.selectionStart)
+    }
+
+    @Test
     fun findIsCaseSensitiveOnlyWhenAsked() {
         val text = "One one ONE one"
         assertEquals(4, EditorTools.findMatches(text, "one").size)

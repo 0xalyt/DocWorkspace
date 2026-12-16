@@ -164,6 +164,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
     var baseline by rememberSaveable(target.fileId, stateSaver = BaselineSaver) {
         mutableStateOf("")
     }
+    var preferredLineEnding by rememberSaveable(target.fileId) { mutableStateOf("\n") }
     var baseRev by remember(target.fileId) { mutableStateOf(0L) }
     var state by remember(target.fileId) { mutableStateOf(DocState.REMOTE) }
     var permissionEditable by remember(target.fileId) { mutableStateOf(target.editable) }
@@ -217,6 +218,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         val end = (saved?.second ?: field.selection.end).coerceIn(start, content.length)
         field = TextFieldValue(content, TextRange(start, end))
         baseline = content
+        preferredLineEnding = EditorTools.preferredLineEnding(content)
         rememberSelection()
     }
 
@@ -385,9 +387,16 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             end = field.selection.end,
             now = SystemClock.uptimeMillis(),
         )
-        val start = edit.selectionStart.coerceIn(0, edit.text.length)
-        val end = edit.selectionEnd.coerceIn(start, edit.text.length)
-        field = TextFieldValue(edit.text, TextRange(start, end))
+        val newlineAdjusted = EditorTools.normalizeInsertedLineEndings(
+            beforeText = field.text,
+            afterText = edit.text,
+            selectionStart = edit.selectionStart,
+            selectionEnd = edit.selectionEnd,
+            newline = preferredLineEnding,
+        )
+        val start = newlineAdjusted.selectionStart.coerceIn(0, newlineAdjusted.text.length)
+        val end = newlineAdjusted.selectionEnd.coerceIn(start, newlineAdjusted.text.length)
+        field = TextFieldValue(newlineAdjusted.text, TextRange(start, end))
         previewing = false
     }
 
@@ -401,7 +410,25 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 now = SystemClock.uptimeMillis(),
             )
         }
-        field = next
+        val newlineAdjusted = EditorTools.normalizeInsertedLineEndings(
+            beforeText = field.text,
+            afterText = next.text,
+            selectionStart = next.selection.start,
+            selectionEnd = next.selection.end,
+            newline = preferredLineEnding,
+        )
+        field = if (
+            newlineAdjusted.text == next.text &&
+            newlineAdjusted.selectionStart == next.selection.start &&
+            newlineAdjusted.selectionEnd == next.selection.end
+        ) {
+            next
+        } else {
+            next.copy(
+                text = newlineAdjusted.text,
+                selection = TextRange(newlineAdjusted.selectionStart, newlineAdjusted.selectionEnd),
+            )
+        }
     }
 
     fun undo() {
