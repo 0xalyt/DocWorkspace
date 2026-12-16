@@ -525,7 +525,7 @@ A document the phone already verified should not become artificially unavailable
 - A file deleted deliberately through DocWorkspace must leave the folder listing immediately; it must not reappear there as though it vanished externally.
 - The PC keeps a recovery inventory of deleted files that still have version snapshots. That inventory is authenticated and per-share, and it is the explicit place Android/Windows recovery actions come from.
 - Restore uses the existing verified version-restore operation and creates a new revision; it never rewinds history.
-- Version snapshots exist only for non-empty files up to 8 MiB. Interface copy before deletion must say when no restorable copy will exist instead of promising one for every file.
+- Version snapshots exist for files up to 8 MiB, including zero-byte files whose names and paths still carry user meaning. Interface copy before deletion must say when no restorable copy will exist instead of promising one for every file.
 - A row whose backup file is missing may be shown as unrecoverable, but never offered as a normal restore.
 
 ### Rationale

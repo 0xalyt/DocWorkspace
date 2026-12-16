@@ -4,5 +4,5 @@ package com.docworkspace.app.core
 object RecoveryPolicy {
     const val SNAPSHOT_MAX_BYTES: Long = 8L * 1024 * 1024
 
-    fun snapshotEligible(sizeBytes: Long): Boolean = sizeBytes in 1..SNAPSHOT_MAX_BYTES
+    fun snapshotEligible(sizeBytes: Long): Boolean = sizeBytes in 0..SNAPSHOT_MAX_BYTES
 }

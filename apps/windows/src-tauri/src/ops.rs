@@ -654,7 +654,7 @@ fn external_change_conflict(
 
 /// Capture the bytes a write is about to replace.
 ///
-/// `Ok(None)` means the policy chose not to keep a copy: the file is empty or
+/// `Ok(None)` means the policy chose not to keep a copy: the file is
 /// larger than `SNAPSHOT_MAX_BYTES`, or this exact content is already stored.
 /// `Err` means a copy was needed and failed, which must reject the write rather
 /// than proceed unprotected.
@@ -666,7 +666,7 @@ fn backup_version(file: &index::FileRow, source: &Path) -> Result<Option<PathBuf
     let size = std::fs::metadata(source)
         .map(|meta| meta.len() as i64)
         .unwrap_or(file.size);
-    if size <= 0 || size > index::SNAPSHOT_MAX_BYTES || file.content_hash.is_empty() {
+    if size < 0 || size > index::SNAPSHOT_MAX_BYTES || file.content_hash.is_empty() {
         return Ok(None);
     }
 

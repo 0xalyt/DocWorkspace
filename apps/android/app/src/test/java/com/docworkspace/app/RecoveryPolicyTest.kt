@@ -7,8 +7,8 @@ import org.junit.Test
 
 class RecoveryPolicyTest {
     @Test
-    fun onlyNonEmptyFilesWithinTheHostSnapshotCapArePromisedAsRestorable() {
-        assertFalse(RecoveryPolicy.snapshotEligible(0))
+    fun emptyAndNonEmptyFilesWithinTheHostSnapshotCapArePromisedAsRestorable() {
+        assertTrue(RecoveryPolicy.snapshotEligible(0))
         assertTrue(RecoveryPolicy.snapshotEligible(1))
         assertTrue(RecoveryPolicy.snapshotEligible(RecoveryPolicy.SNAPSHOT_MAX_BYTES))
         assertFalse(RecoveryPolicy.snapshotEligible(RecoveryPolicy.SNAPSHOT_MAX_BYTES + 1))

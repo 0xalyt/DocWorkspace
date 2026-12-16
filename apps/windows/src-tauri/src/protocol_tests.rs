@@ -8,7 +8,7 @@ use base64::Engine as _;
 use serde_json::json;
 use tower::ServiceExt;
 
-use crate::{db, index, ops, recovery, server, util};
+use crate::{db, index, ops, recovery, server, util, versions};
 
 fn test_data_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("dw-test-{name}-{}", uuid::Uuid::now_v7()));
@@ -1746,6 +1746,36 @@ async fn host_protocol_end_to_end() {
         b"quarterly numbers",
         "the deleted file can be restored from history"
     );
+
+    // Zero-byte files still carry their name and place in the workspace. They
+    // cost nothing to protect, so delete recovery must not treat them as
+    // unrecoverable merely because they have no payload bytes.
+    std::fs::write(fileops_dir.join("empty.txt"), b"").unwrap();
+    index::scan_roots().unwrap();
+    let empty = index::list_dir(&fileops_root.root_id, "")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == "empty.txt")
+        .expect("empty file is indexed");
+    let empty_id = empty.file_id.clone().expect("indexed empty file");
+    let empty_deleted = index::delete_entry(&fileops_root.root_id, "empty.txt").unwrap();
+    assert!(empty_deleted.restorable, "an empty file delete is restorable");
+    assert!(!fileops_dir.join("empty.txt").exists());
+    let empty_recovery = versions::deleted_with_snapshots(&fileops_root.root_id)
+        .into_iter()
+        .find(|row| row["file_id"] == empty_id)
+        .expect("empty file appears in recovery");
+    assert_eq!(empty_recovery["version_size"], 0);
+    assert_eq!(empty_recovery["backup_available"], true);
+    let empty_version = empty_recovery["version_id"].as_str().unwrap().to_string();
+    let empty_restore = versions::restore(
+        &empty_version,
+        "windows-host",
+        uuid::Uuid::now_v7().to_string(),
+    )
+    .expect("empty snapshot restores");
+    assert_eq!(empty_restore["outcome"]["status"], "APPLIED");
+    assert_eq!(std::fs::read(fileops_dir.join("empty.txt")).unwrap(), b"");
 
     // Devices name their identity and the shares they may actually read.
     let devices = crate::commands::list_devices();

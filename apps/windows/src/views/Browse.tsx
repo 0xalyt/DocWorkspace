@@ -2039,7 +2039,7 @@ function DeleteDialog({
       <p className="small muted">
         {files > 0
           ? hasUnrestorableFile
-            ? 'Deleted files leave this folder. Non-empty files up to 8 MB keep a restorable copy; empty or larger files will not.'
+            ? 'Deleted files leave this folder. Files up to 8 MB keep a restorable copy; larger files will not.'
             : 'Deleted files leave this folder. Each selected file keeps a restorable copy in version history.'
           : 'This removes the selected folders.'}
         {folders > 0 ? ' Folders are only removed when they are empty.' : ''}

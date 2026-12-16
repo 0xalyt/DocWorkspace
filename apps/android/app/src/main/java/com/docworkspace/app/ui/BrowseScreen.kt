@@ -1943,8 +1943,6 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         deleteTarget.isDir -> "A folder must be empty first, and removing it does not create a restorable copy."
                         RecoveryPolicy.snapshotEligible(deleteTarget.size) ->
                             "This file keeps a restorable copy in version history."
-                        deleteTarget.size <= 0L ->
-                            "This empty file will not have a restorable copy in version history."
                         else ->
                             "This file is too large for version history, so deleting it will not leave a restorable copy."
                     },

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { canPreviewRecovery, snapshotEligible, SNAPSHOT_MAX_BYTES } from '../recovery';
 
 describe('recovery rules', () => {
-  it('promises snapshots only for non-empty files within the host cap', () => {
-    expect(snapshotEligible(0)).toBe(false);
+  it('promises snapshots for empty and non-empty files within the host cap', () => {
+    expect(snapshotEligible(0)).toBe(true);
     expect(snapshotEligible(1)).toBe(true);
     expect(snapshotEligible(SNAPSHOT_MAX_BYTES)).toBe(true);
     expect(snapshotEligible(SNAPSHOT_MAX_BYTES + 1)).toBe(false);
