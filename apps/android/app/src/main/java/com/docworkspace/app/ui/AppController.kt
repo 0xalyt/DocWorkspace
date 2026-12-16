@@ -11,6 +11,7 @@ import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ProbeSchedule
 import com.docworkspace.app.data.ConnectionProbe
+import com.docworkspace.app.data.Diagnostics
 import com.docworkspace.app.data.Repository
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
@@ -69,6 +70,7 @@ class AppController(
     private val context: Context,
 ) {
     private val prefs = context.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
+    private val diagnostics = Diagnostics.get(context)
 
     var host by mutableStateOf<HostEntity?>(null)
         private set
@@ -83,6 +85,7 @@ class AppController(
     var connectionFailure by mutableStateOf<HostFailure?>(null)
         private set
     private var connectionProbeGeneration = 0
+    private var lastLoggedConnection: Connection? = null
 
     @Volatile
     private var foreground = false
@@ -121,9 +124,14 @@ class AppController(
         scope.launch {
             // Rebuild drafts whose journal file survived a crash that killed the
             // process before the Room row was written.
-            withContext(Dispatchers.IO) {
-                repo.recoverOrphanDrafts()
+            diagnostics.record("startup", "Android app started")
+            val recoveredDrafts = withContext(Dispatchers.IO) {
+                val recovered = repo.recoverOrphanDrafts()
                 repo.cleanupOrphanImportPayloads()
+                recovered
+            }
+            if (recoveredDrafts > 0) {
+                diagnostics.record("startup", "recovered $recoveredDrafts journaled drafts after an interrupted app shutdown")
             }
             refreshHost()
         }
@@ -202,6 +210,7 @@ class AppController(
         scope.launch {
             val result = withContext(Dispatchers.IO) { repo.addHostRoute(raw) }
             result.onSuccess { addition ->
+                diagnostics.record("routes", "route ${addition.url} saved; verified=${addition.verified}")
                 host = repo.host()
                 connection = Connection.CHECKING
                 notice = if (addition.verified) {
@@ -237,6 +246,7 @@ class AppController(
         scope.launch {
             val result = withContext(Dispatchers.IO) { repo.removeHostRoute(raw) }
             result.onSuccess { removed ->
+                diagnostics.record("routes", "route $removed removed")
                 host = repo.host()
                 connection = Connection.CHECKING
                 notice = Notice(
@@ -259,6 +269,12 @@ class AppController(
         val (pending, conflicts) = withContext(Dispatchers.IO) { repo.counts() }
         pendingCount = pending
         conflictCount = conflicts
+    }
+
+    private fun logConnectionState(state: Connection, message: String, level: String = "info") {
+        if (lastLoggedConnection == state) return
+        lastLoggedConnection = state
+        diagnostics.record("connection", message, level = level)
     }
 
     /**
@@ -307,6 +323,7 @@ class AppController(
                     activeRoute = probe.route
                     activeRouteKind = HostAddress.routeKind(probe.route)
                     connectionFailure = null
+                    logConnectionState(Connection.ONLINE, "PC reachable through ${probe.route}")
                     // Routes can be promoted by the probe; surface the learned
                     // primary in Settings without waiting for the next launch.
                     host = repo.host()
@@ -327,12 +344,18 @@ class AppController(
                         FailureKind.REVOKED, FailureKind.NOT_PAIRED -> Connection.ACCESS_REFUSED
                         else -> Connection.OFFLINE
                     }
+                    logConnectionState(
+                        connection,
+                        "access state is $connection through ${probe.route}: ${probe.failure.kind}",
+                        level = "error",
+                    )
                 }
                 is ConnectionProbe.Unreachable -> {
                     connection = Connection.OFFLINE
                     activeRoute = null
                     activeRouteKind = null
                     connectionFailure = probe.failure
+                    logConnectionState(Connection.OFFLINE, "PC became unreachable", level = "error")
                 }
             }
         }
@@ -485,6 +508,11 @@ class AppController(
                 }
             }
             lastSyncSummary = report.message
+            diagnostics.record(
+                "sync",
+                "sync finished: applied=${report.applied} pulled=${report.pulled} conflicts=${report.conflicts} failed=${report.failed} unknown=${report.unknown} waiting=${report.waiting}; ${report.message ?: "no message"}",
+                level = if (report.failed > 0 || report.unknown > 0) "error" else "info",
+            )
             if (announce) {
                 notice = Notice(
                     title = when {

@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.docworkspace.app.data.AppDatabase
+import com.docworkspace.app.data.Diagnostics
 import com.docworkspace.app.data.FileStore
 import com.docworkspace.app.data.HostRouteStore
 import com.docworkspace.app.core.HostAddress
@@ -27,6 +28,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val prefs = applicationContext.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
         if (prefs.getBoolean("sync_paused", false)) return Result.success()
 
+        val diagnostics = Diagnostics.get(applicationContext)
         val db = AppDatabase.get(applicationContext)
         val secrets = SecureStore(applicationContext)
         val files = FileStore(applicationContext)
@@ -45,13 +47,33 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // No answer is transient; a certificate refusal is not. The latter
             // must stop quietly until the person pairs again, not wake the radio
             // every few minutes forever.
-            return if (HostAddress.isRouteMiss(error)) Result.retry() else Result.success()
+            val routeMiss = HostAddress.isRouteMiss(error)
+            diagnostics.record(
+                "sync",
+                if (routeMiss) "background sync found no answering PC route" else "background sync stopped after certificate or access refusal",
+                level = if (routeMiss) "info" else "error",
+            )
+            return if (routeMiss) Result.retry() else Result.success()
         }
         val (route, health) = selected
         HostRouteStore.persistObservedRoutes(db, route, health)
         val engine = SyncEngine(db, files) { HostApi(route, host.fingerprint, token) }
         // Push local edits first, then pull PC-side changes into every cached copy.
-        val report = engine.syncAll()
+        val report = try {
+            engine.syncAll()
+        } catch (error: Throwable) {
+            diagnostics.record(
+                "sync",
+                "background sync stopped with an unexpected error: ${error.message ?: error.javaClass.simpleName}",
+                level = "error",
+            )
+            return Result.failure()
+        }
+        diagnostics.record(
+            "sync",
+            "background sync finished: applied=${report.applied} pulled=${report.pulled} conflicts=${report.conflicts} failed=${report.failed} unknown=${report.unknown} waiting=${report.waiting}",
+            level = if (report.failed > 0 || report.unknown > 0) "error" else "info",
+        )
         // Only an unreachable PC is worth an automatic retry. A rejected op
         // will not change by itself, and an UNKNOWN outcome needs the host's
         // recovery or a person's decision; retrying either in the background

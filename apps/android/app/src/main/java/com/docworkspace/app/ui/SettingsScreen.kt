@@ -39,18 +39,23 @@ import androidx.compose.ui.unit.dp
 import com.docworkspace.app.BuildConfig
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.Tone
+import com.docworkspace.app.data.Diagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.io.File
 
 @Composable
 fun SettingsScreen(controller: AppController) {
     val scope = rememberCoroutineScope()
     var confirmUnpair by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var diagnosticsBusy by remember { mutableStateOf(false) }
+    var diagnosticsReport by remember { mutableStateOf<String?>(null) }
+    var diagnosticsFile by remember { mutableStateOf<File?>(null) }
     var showSecurity by remember { mutableStateOf(false) }
     var showAddress by remember { mutableStateOf(false) }
     var addressDraft by remember { mutableStateOf("") }
@@ -498,6 +503,58 @@ fun SettingsScreen(controller: AppController) {
                 }
             }
 
+            CardSurface(padding = 16) {
+                Column {
+                    Text(
+                        "Diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DocColors.Foreground,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Create a plain-text support report with recent sync and connection events, counts and route information. It never includes document contents, file or folder listings, device tokens or pairing codes. Text that looks like a user path is redacted; PC routes and this phone's model remain because connectivity cannot be diagnosed without them.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    QuietButton(if (diagnosticsBusy) "Preparing…" else "Export diagnostics", enabled = !diagnosticsBusy) {
+                        diagnosticsBusy = true
+                        scope.launch {
+                            val result = Diagnostics.get(context).export(
+                                connectionLabel = controller.connectionLabel(),
+                                activeRoute = controller.activeRoute,
+                            )
+                            diagnosticsBusy = false
+                            result.onSuccess { file ->
+                                val text = runCatching { file.readText() }.getOrNull()
+                                if (text == null) {
+                                    controller.setNotice(
+                                        "Diagnostics could not be reviewed",
+                                        "The report was written, but Android could not read it back for review.",
+                                        Tone.WARNING,
+                                    )
+                                } else {
+                                    diagnosticsFile = file
+                                    diagnosticsReport = text
+                                }
+                            }.onFailure { error ->
+                                controller.setNotice(
+                                    "Diagnostics could not be exported",
+                                    error.message ?: "The report could not be written on this phone.",
+                                    Tone.DANGER,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Nothing is sent automatically. Review the report first; Android opens the share sheet only if you tap Share report.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Faint,
+                    )
+                }
+            }
+
             if (showAddress && host != null) {
                 AlertDialog(
                     onDismissRequest = { showAddress = false },
@@ -592,6 +649,67 @@ fun SettingsScreen(controller: AppController) {
             )
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (diagnosticsReport != null) {
+        AlertDialog(
+            onDismissRequest = {
+                diagnosticsReport = null
+                diagnosticsFile = null
+            },
+            shape = RoundedCornerShape(DocRadii.xl),
+            containerColor = DocColors.Elevated,
+            title = { Text("Review diagnostics", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column {
+                    Text(
+                        "Nothing has been sent. Read the report, then choose whether to share it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp)
+                            .clip(RoundedCornerShape(DocRadii.md))
+                            .background(DocColors.Subtle)
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            diagnosticsReport ?: "",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = DocColors.Foreground,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val file = diagnosticsFile
+                    diagnosticsReport = null
+                    diagnosticsFile = null
+                    if (file != null) {
+                        runCatching {
+                            context.startActivity(Diagnostics.shareIntent(context, file))
+                        }.onFailure {
+                            controller.setNotice(
+                                "Share sheet unavailable",
+                                "The report exists, but Android could not open the share sheet on this device.",
+                                Tone.WARNING,
+                            )
+                        }
+                    }
+                }) { Text("Share report") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    diagnosticsReport = null
+                    diagnosticsFile = null
+                }) { Text("Close") }
+            },
+        )
     }
 
     if (showLicenses) {

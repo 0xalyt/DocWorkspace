@@ -89,6 +89,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
   LAN IPs), pinned by fingerprint on the phone. `X25519MLKEM768` is the host's preferred group, proven
   by a test that inspects the *negotiated* group.
 - Paths: `paths::validate_rel` + canonicalisation; symlink escapes rejected in `protocol_tests`.
+- Diagnostics: both apps keep bounded local diagnostic events and export only user-reviewed redacted reports; nothing is telemetry or automatic upload.
 - Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
 
 ## 6. What has been measured (this machine)
