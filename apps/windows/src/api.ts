@@ -192,3 +192,23 @@ export async function pickFiles(): Promise<string[]> {
   if (Array.isArray(result)) return result;
   return typeof result === 'string' ? [result] : [];
 }
+
+export async function pickBackupFolder(): Promise<string | null> {
+  const result = await open({ directory: true, multiple: false, title: 'Choose where to save the index backup' });
+  return typeof result === 'string' ? result : null;
+}
+
+export async function pickIndexBackupFile(): Promise<string | null> {
+  const result = await open({
+    directory: false,
+    multiple: false,
+    title: 'Choose a DocWorkspace index backup',
+    filters: [{ name: 'Index backup', extensions: ['db'] }],
+  });
+  return typeof result === 'string' ? result : null;
+}
+
+export const exportIndexBackup = (directory: string) =>
+  invoke<{ path: string; bytes: number }>('export_index_backup', { directory });
+export const stageIndexRestore = (path: string) =>
+  invoke<{ path: string; restart_required: boolean }>('stage_index_restore', { path });

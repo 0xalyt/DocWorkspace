@@ -502,6 +502,10 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       return { running: true, port: host.port, url: host.url, proto_version: host.proto_version };
     case 'workspace_stats':
       return stats;
+    case 'export_index_backup':
+      return { path: `${String(args.directory)}\docworkspace-index-backup.db`, bytes: stats.db_bytes };
+    case 'stage_index_restore':
+      return { path: 'C:\Users\Ada\AppData\Roaming\DocWorkspace\docworkspace.db.restore', restart_required: true };
     case 'list_roots':
       return roots;
     case 'list_dir':

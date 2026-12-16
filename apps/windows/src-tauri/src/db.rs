@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use rusqlite::{backup::Backup, Connection};
+use rusqlite::{backup::Backup, Connection, OpenFlags};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -436,6 +436,58 @@ pub fn snapshot_index() -> Result<PathBuf> {
     Ok(path)
 }
 
+
+pub fn staged_restore_path() -> PathBuf {
+    data_dir().join("docworkspace.db.restore")
+}
+
+fn validate_index_file(path: &std::path::Path) -> Result<()> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .with_context(|| format!("opening index backup {}", path.display()))?;
+    let integrity: String = conn
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .context("checking index backup integrity")?;
+    if integrity != "ok" {
+        anyhow::bail!("index backup integrity check failed: {integrity}");
+    }
+    conn.query_row("SELECT COUNT(*) FROM roots", [], |_| Ok(()))
+        .context("index backup does not contain the workspace schema")?;
+    Ok(())
+}
+
+/// A restore staged by the interface is applied before the live database is
+/// opened. The current index is preserved beside the data rather than erased.
+pub fn apply_staged_index_restore() -> Result<bool> {
+    let staged = staged_restore_path();
+    if !staged.exists() {
+        return Ok(false);
+    }
+    validate_index_file(&staged)?;
+    let live = db_path();
+    let preserved = live.with_file_name(format!("docworkspace.db.before-restore-{}", now_ms()));
+    if live.exists() {
+        std::fs::rename(&live, &preserved).context("preserving current index before restore")?;
+    }
+    for suffix in ["-wal", "-shm"] {
+        let sibling = PathBuf::from(format!("{}{suffix}", live.display()));
+        let archived = PathBuf::from(format!("{}{suffix}", preserved.display()));
+        if sibling.exists() {
+            let _ = std::fs::rename(&sibling, &archived);
+        }
+    }
+    std::fs::copy(&staged, &live).context("restoring staged index backup")?;
+    std::fs::remove_file(&staged).context("removing applied staged index backup")?;
+    eprintln!("[db] restored index backup; previous index preserved at {}", preserved.display());
+    Ok(true)
+}
+
+pub fn stage_index_restore(source: &std::path::Path) -> Result<PathBuf> {
+    validate_index_file(source)?;
+    let staged = staged_restore_path();
+    std::fs::copy(source, &staged).context("copying index backup into place")?;
+    Ok(staged)
+}
+
 pub fn uploads_dir() -> PathBuf {
     let dir = data_dir().join("uploads");
     let _ = std::fs::create_dir_all(&dir);
@@ -481,6 +533,19 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM roots", [], |row| row.get(0))
             .unwrap();
         assert_eq!(roots, 1, "pairing/share metadata should survive index corruption");
+    }
+
+    #[test]
+    fn index_backup_validation_accepts_schema_and_rejects_other_files() {
+        let dir = std::env::temp_dir().join(format!("docworkspace-backup-validation-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let valid = dir.join("valid.db");
+        let invalid = dir.join("invalid.db");
+        let db = Db::open(&valid).unwrap();
+        drop(db);
+        std::fs::write(&invalid, b"not an index backup").unwrap();
+        assert!(validate_index_file(&valid).is_ok());
+        assert!(validate_index_file(&invalid).is_err());
     }
 
     #[test]
