@@ -1,6 +1,7 @@
 package com.docworkspace.app.ui
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -8,6 +9,7 @@ import com.docworkspace.app.core.OnboardingFlow
 import com.docworkspace.app.core.OnboardingStep
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.HostEntity
+import com.docworkspace.app.data.IncomingShareEntity
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ProbeSchedule
 import com.docworkspace.app.data.ConnectionProbe
@@ -108,9 +110,9 @@ class AppController(
         private set
 
     /** Last folder visited in Browse; survives rotation, resizes and tab changes. */
-    var browseRootId by mutableStateOf<String?>(null)
+    var browseRootId by mutableStateOf<String?>(prefs.getString("browse_root", null))
         private set
-    var browsePath by mutableStateOf("")
+    var browsePath by mutableStateOf(prefs.getString("browse_path", "") ?: "")
         private set
     var pendingCount by mutableStateOf(0)
         private set
@@ -127,6 +129,21 @@ class AppController(
         private set
     var notice by mutableStateOf<Notice?>(null)
 
+    /** Shared bytes already copied privately on this phone but not yet assigned to a PC folder. */
+    var incomingShares by mutableStateOf<List<IncomingShareEntity>>(emptyList())
+        private set
+    var incomingSharePreparing by mutableStateOf(false)
+        private set
+    var incomingShareBusy by mutableStateOf(false)
+        private set
+    var incomingShareProblem by mutableStateOf<String?>(null)
+        private set
+    /** A redelivered/already handled share awaiting the user's explicit choice to receive it again. */
+    var blockedShareRetry by mutableStateOf<Pair<String, List<Uri>>?>(null)
+        private set
+    private var hiddenIncomingShareBatches by mutableStateOf(setOf<String>())
+    private var incomingSharePreparationJobs = 0
+
     fun start() {
         scope.launch {
             // Rebuild drafts whose journal file survived a crash that killed the
@@ -140,6 +157,7 @@ class AppController(
             if (recoveredDrafts > 0) {
                 diagnostics.record("startup", "recovered $recoveredDrafts journaled drafts after an interrupted app shutdown")
             }
+            refreshIncomingShares()
             refreshHost()
         }
         scope.launch {
@@ -475,6 +493,144 @@ class AppController(
     fun rememberBrowseLocation(rootId: String?, path: String) {
         browseRootId = rootId
         browsePath = path
+        prefs.edit()
+            .putString("browse_root", rootId)
+            .putString("browse_path", path)
+            .apply()
+    }
+
+
+    fun refreshIncomingShares() {
+        scope.launch {
+            incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
+        }
+    }
+
+    fun hiddenIncomingShareBatches(): Set<String> = hiddenIncomingShareBatches
+
+    fun hideIncomingShareBatch(batchId: String) {
+        hiddenIncomingShareBatches = hiddenIncomingShareBatches + batchId
+    }
+
+    fun revealIncomingShareBatch(batchId: String) {
+        hiddenIncomingShareBatches = hiddenIncomingShareBatches - batchId
+    }
+
+    fun shareHadNoFile() {
+        notice = Notice(
+            "Nothing was received",
+            "Android did not include a file with that share. DocWorkspace does not guess text or links into documents.",
+            Tone.WARNING,
+        )
+    }
+
+
+    fun receiveBlockedShareAnyway() {
+        val retry = blockedShareRetry ?: return
+        blockedShareRetry = null
+        receiveSharedFiles(retry.second, allowHandled = true)
+    }
+
+    fun dismissBlockedShareRetry() {
+        blockedShareRetry = null
+    }
+
+    /**
+     * Copying starts as soon as Android delivers the share, because the source
+     * app's URI permission is temporary. The durable staged rows are only a
+     * staging area; nothing becomes a PC operation until the user chooses where.
+     */
+    fun receiveSharedFiles(uris: List<Uri>, allowHandled: Boolean = false) {
+        if (uris.isEmpty()) return
+        incomingSharePreparationJobs++
+        incomingSharePreparing = true
+        incomingShareProblem = null
+        scope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) { repo.prepareIncomingShares(uris, allowHandled) }
+                incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
+                if (report.alreadyHandled) {
+                    blockedShareRetry = report.batchId to uris
+                    return@launch
+                }
+                if (report.failed.isNotEmpty()) {
+                    incomingShareProblem = report.failed.take(3).joinToString("\n") { "• ${it.name}: ${it.reason}" } +
+                        if (report.failed.size > 3) "\n• ${report.failed.size - 3} more" else ""
+                }
+                if (report.prepared == 0 && report.failed.isNotEmpty()) {
+                    notice = Notice(
+                        "Nothing was received",
+                        incomingShareProblem ?: "Android could not copy the shared files.",
+                        Tone.WARNING,
+                    )
+                }
+            } finally {
+                incomingSharePreparationJobs = (incomingSharePreparationJobs - 1).coerceAtLeast(0)
+                incomingSharePreparing = incomingSharePreparationJobs > 0
+                incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
+            }
+        }
+    }
+
+    fun queueIncomingShare(batchId: String, rootId: String, dirPath: String, rootName: String) {
+        if (incomingShareBusy) return
+        incomingShareBusy = true
+        scope.launch {
+            val report = withContext(Dispatchers.IO) { repo.queueIncomingShareBatch(batchId, rootId, dirPath) }
+            incomingShareBusy = false
+            incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
+            if (report.queued > 0) {
+                hiddenIncomingShareBatches = hiddenIncomingShareBatches - batchId
+                rememberBrowseLocation(rootId, dirPath)
+                editing = null
+                tab = Tab.BROWSE
+                val keptText = if (report.kept.isEmpty()) {
+                    ""
+                } else {
+                    "\n\nStill waiting for a different destination:\n" + report.kept.take(3).joinToString("\n") {
+                        "• ${it.name}: ${it.reason}"
+                    }
+                }
+                notice = Notice(
+                    if (report.queued == 1) "Shared file saved on this phone" else "Shared files saved on this phone",
+                    (if (report.queued == 1) {
+                        "1 file is queued for $rootName"
+                    } else {
+                        "${report.queued} files are queued for $rootName"
+                    }) + (if (dirPath.isBlank()) "" else " / $dirPath") +
+                        ". Nothing is claimed as created until the PC confirms." + keptText,
+                    if (report.kept.isEmpty()) Tone.INFO else Tone.WARNING,
+                )
+                refreshCounts()
+                syncNow(announce = false)
+            } else {
+                notice = Notice(
+                    "Nothing was queued",
+                    report.kept.firstOrNull()?.reason ?: "Choose a destination for the shared files first.",
+                    Tone.WARNING,
+                )
+            }
+        }
+    }
+
+    fun discardIncomingShareBatch(batchId: String) {
+        if (incomingShareBusy) return
+        incomingShareBusy = true
+        scope.launch {
+            val discarded = withContext(Dispatchers.IO) { repo.discardIncomingShareBatch(batchId) }
+            incomingShareBusy = false
+            incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
+            hiddenIncomingShareBatches = hiddenIncomingShareBatches - batchId
+            notice = Notice(
+                "Shared copy discarded",
+                if (discarded == 1) {
+                    "The private copy on this phone was removed. No PC operation was created."
+                } else {
+                    "$discarded private copies on this phone were removed. No PC operations were created."
+                },
+                Tone.INFO,
+            )
+        }
     }
 
     fun openEditor(target: EditTarget) {

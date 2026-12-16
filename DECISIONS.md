@@ -902,3 +902,26 @@ A copy that silently uses older PC bytes can surprise a user who just edited on 
 ### Trade-offs
 - Exporting a legacy offline copy can require one fresh download even though the bytes were originally verified before the upgrade.
 - Byte verification requires reading large files more than once. This is deliberate: correctness matters more than hiding the cost of a user-initiated export.
+
+---
+
+## A-36 — Android Shares Are Staged Before Destination Selection
+
+**Status:** IMPLEMENTED IN ANDROID-SHARE-INBOX WORK
+
+**Category:** Android file intake durability
+
+### Decision
+- Android may share one or more files into DocWorkspace with `ACTION_SEND` or `ACTION_SEND_MULTIPLE`.
+- The shared bytes are copied immediately into private application storage before the user is asked for a PC destination, because Android's URI permission is temporary.
+- A completed staged file is represented by a durable `incoming_shares` row with byte count and SHA-256. It is not yet an outbox operation and must not be described as created or queued for the PC.
+- Only after the user chooses a destination does the staged payload become a normal durable `create_file` outbox operation. Until then **Not now** leaves it reachable through a visible waiting strip, and **Discard** requires explicit confirmation.
+- Text or links without file bytes are refused honestly; DocWorkspace does not invent filenames or document contents for them.
+- Because Android may redeliver the original share intent after rotation or process death, a completed or discarded batch leaves a small opaque 30-day consumption record. Exact redelivery is not duplicated silently; the user is told it was already handled and may explicitly choose to receive it again.
+
+### Rationale
+Waiting until after destination selection to copy the source can silently lose the only accessible bytes if the other app's permission expires. Copying first makes the user's share action durable without pretending that a PC operation already exists.
+
+### Trade-offs
+- Large shared files temporarily occupy phone storage before a destination is chosen. Storage accounting counts them because they are real bytes in the app's payload area.
+- The first implementation protects completed staged copies. If Android kills the process in the middle of the initial copy from another app, that incomplete copy is removed rather than treated as received; the UI warns not to close DocWorkspace during that copy.

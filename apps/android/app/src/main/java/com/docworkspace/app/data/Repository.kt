@@ -72,6 +72,7 @@ class Repository(
     private val tokenForHost: (String) -> String? = { hostId -> secrets.token(hostId) },
 ) {
     private val appContext = context.applicationContext
+    private val shareIntakePrefs = appContext.getSharedPreferences("docworkspace_share_intake", Context.MODE_PRIVATE)
     private val remoteAccess = RemoteAccessStore(context)
 
     /** Serialises journal writes with queueing so an autosave cannot slip between. */
@@ -595,6 +596,7 @@ class Repository(
             db.draftDao().delete(it.fileId)
         }
         db.outboxDao().all().forEach { db.outboxDao().delete(it.opId) }
+        db.incomingShareDao().clear()
         db.conflictDao().open().forEach { db.conflictDao().resolve(it.id, System.currentTimeMillis()) }
         // Cache and journal cleanup above misses copies made by "Keep both" and
         // any abandoned .part file. Unpair is a privacy boundary: remove all.
@@ -1309,7 +1311,7 @@ class Repository(
      * Copies a content URI before any queue row exists. The source document is
      * allowed to disappear afterward; the outbox must never point back at it.
      */
-    private fun copyImportPayload(uri: Uri, target: File): CopiedImport {
+    private fun copyImportPayload(uri: Uri, target: File, preserveExistingTarget: Boolean = false): CopiedImport {
         val input = appContext.contentResolver.openInputStream(uri)
             ?: throw IOException("Android would not open the selected file")
         val temp = files.tempFor(target)
@@ -1336,7 +1338,7 @@ class Repository(
             return CopiedImport(total, sha256)
         } catch (error: Throwable) {
             temp.delete()
-            target.delete()
+            if (!preserveExistingTarget) target.delete()
             throw error
         }
     }
@@ -1347,12 +1349,293 @@ class Repository(
      * new import can begin; the import lock covers later calls.
      */
     suspend fun cleanupOrphanImportPayloads() = withContext(Dispatchers.IO) {
-        val referenced = db.outboxDao().all()
-            .map { it.payloadPath }
+        val referenced = (
+            db.outboxDao().all().map { it.payloadPath } +
+                db.incomingShareDao().all().map { it.payloadPath }
+            )
             .filter { it.isNotBlank() }
             .toSet()
         files.payloadDir.listFiles()?.forEach { file ->
             if (file.name.endsWith(".part") || file.absolutePath !in referenced) file.delete()
+        }
+    }
+
+    private fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256Uri(uri: Uri): String? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val input = runCatching { appContext.contentResolver.openInputStream(uri) }.getOrNull()
+            ?: return null
+        input.use { source ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val read = runCatching { source.read(buffer) }.getOrElse { return null }
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    data class IncomingSharePrepareReport(
+        val batchId: String,
+        val prepared: Int,
+        val failed: List<ImportFailure>,
+        val alreadyHandled: Boolean = false,
+    )
+
+    data class IncomingShareQueueReport(
+        val queued: Int,
+        val kept: List<ImportFailure>,
+    )
+
+    private fun stableUuid(value: String): String =
+        UUID.nameUUIDFromBytes(value.toByteArray(Charsets.UTF_8)).toString()
+
+
+    /**
+     * Android may redeliver the original share intent after rotation or process
+     * death. The outbox row that once proved consumption is deliberately deleted
+     * after the PC acknowledges it, so consumption needs its own small durable
+     * record. It stores only opaque batch ids and timestamps, never file names.
+     */
+    private fun markIncomingShareHandled(batchId: String) {
+        val now = System.currentTimeMillis()
+        val cutoff = now - 30L * 24L * 60L * 60L * 1000L
+        val keep = shareIntakePrefs.all.entries.mapNotNull { entry ->
+            val at = entry.value as? Long ?: return@mapNotNull null
+            if (at >= cutoff) entry.key to at else null
+        }.takeLast(500).toMap()
+        shareIntakePrefs.edit().apply {
+            clear()
+            keep.forEach { (key, at) -> putLong(key, at) }
+            putLong(batchId, now)
+        }.apply()
+    }
+
+    fun incomingShareAlreadyHandled(batchId: String): Boolean =
+        shareIntakePrefs.contains(batchId)
+
+    /**
+     * Copies bytes out of Android's temporary share permission immediately.
+     * First delivery uses deterministic ids so recreation with the same intent
+     * reuses the same durable batch. Explicitly receiving an already handled
+     * share again deliberately creates fresh operation ids; otherwise the PC
+     * would correctly treat the repeated op id as the same operation.
+     */
+    suspend fun prepareIncomingShares(uris: List<Uri>, allowHandled: Boolean = false): IncomingSharePrepareReport = importLock.withLock {
+        cleanupOrphanImportPayloads()
+        withContext(Dispatchers.IO) {
+            val sources = uris.map(::importSource)
+            val keyText = sources.joinToString("\n") { "${it.uri}|${it.name}|${it.sizeBytes ?: -1L}" }
+            val intentionalCopyKey = if (allowHandled) "|again|${UUID.randomUUID()}" else ""
+            val batchId = stableUuid("docworkspace-share-batch|$keyText$intentionalCopyKey")
+            if (!allowHandled && incomingShareAlreadyHandled(batchId)) {
+                return@withContext IncomingSharePrepareReport(
+                    batchId = batchId,
+                    prepared = 0,
+                    failed = emptyList(),
+                    alreadyHandled = true,
+                )
+            }
+            val duplicates = ImportPlan.duplicateNames(sources.map { it.name })
+            val failures = mutableListOf<ImportFailure>()
+            var prepared = 0
+            var reservedBytes = 0L
+            val usedAtBatchStart = files.usedBytes()
+            val createdAt = System.currentTimeMillis()
+
+            sources.forEachIndexed { position, source ->
+                val key = source.name.lowercase()
+                val opId = stableUuid("docworkspace-share-file|$batchId|$position|$key")
+                val existingOutbox = db.outboxDao().find(opId)
+                if (existingOutbox != null) return@forEachIndexed
+                val existingIncoming = db.incomingShareDao().find(opId)
+                val existingPayload = existingIncoming?.let { File(it.payloadPath) }
+                if (
+                    existingIncoming != null && existingPayload != null &&
+                    existingPayload.isFile && existingPayload.length() == existingIncoming.sizeBytes &&
+                    sha256File(existingPayload).equals(existingIncoming.sha256, ignoreCase = true) &&
+                    sha256Uri(source.uri).equals(existingIncoming.sha256, ignoreCase = true)
+                ) {
+                    prepared++
+                    return@forEachIndexed
+                }
+                when {
+                    key in duplicates -> failures += ImportFailure(
+                        source.name,
+                        "Another shared file has the same Windows name.",
+                    )
+                    else -> {
+                        val problem = ImportPlan.problemFor(source.name, source.sizeBytes)
+                        if (problem != null) {
+                            failures += ImportFailure(source.name, problem)
+                            return@forEachIndexed
+                        }
+                        val usedBefore = usedAtBatchStart + reservedBytes
+                        val declaredSize = source.sizeBytes
+                        if (declaredSize != null) {
+                            val storageCheck = StoragePolicy.canPrepare(
+                                declaredSize,
+                                usedBefore,
+                                secrets.storageQuotaBytes,
+                                files.freeBytes(),
+                            )
+                            if (!storageCheck.allowed) {
+                                failures += ImportFailure(
+                                    source.name,
+                                    storageCheck.reason ?: "Not enough space in your storage limit.",
+                                )
+                                return@forEachIndexed
+                            }
+                        }
+                        val target = files.payloadFile(opId)
+                        try {
+                            val copied = copyImportPayload(source.uri, target, preserveExistingTarget = existingIncoming != null)
+                            val storageCheck = StoragePolicy.canPrepare(
+                                copied.bytes,
+                                usedBefore,
+                                secrets.storageQuotaBytes,
+                                files.freeBytes() + copied.bytes,
+                            )
+                            if (!storageCheck.allowed) {
+                                throw IOException(storageCheck.reason ?: "Not enough space in your storage limit.")
+                            }
+                            db.incomingShareDao().upsertAll(
+                                listOf(
+                                    IncomingShareEntity(
+                                        opId = opId,
+                                        batchId = batchId,
+                                        name = source.name,
+                                        sizeBytes = copied.bytes,
+                                        sha256 = copied.sha256,
+                                        payloadPath = target.absolutePath,
+                                        createdAt = createdAt,
+                                        position = position,
+                                    ),
+                                ),
+                            )
+                            prepared++
+                            reservedBytes += copied.bytes
+                        } catch (error: Exception) {
+                            if (existingIncoming == null) target.delete()
+                            failures += ImportFailure(
+                                source.name,
+                                error.message ?: "Android could not copy this shared file into DocWorkspace.",
+                            )
+                        }
+                    }
+                }
+            }
+            IncomingSharePrepareReport(batchId, prepared, failures)
+        }
+    }
+
+    suspend fun incomingShares(): List<IncomingShareEntity> = withContext(Dispatchers.IO) {
+        db.incomingShareDao().all()
+    }
+
+    /**
+     * Turns staged shared bytes into normal durable create operations. The same
+     * payload file changes ownership atomically at the database level: either
+     * the incoming row and no outbox row remain, or the outbox owns it.
+     */
+    suspend fun queueIncomingShareBatch(
+        batchId: String,
+        rootId: String,
+        dirPath: String,
+    ): IncomingShareQueueReport = importLock.withLock {
+        withContext(Dispatchers.IO) {
+            val rows = db.incomingShareDao().batch(batchId)
+            if (rows.isEmpty()) return@withContext IncomingShareQueueReport(0, emptyList())
+            val activePending = db.outboxDao().creates()
+                .filter {
+                    it.rootId == rootId &&
+                        it.dirPath == dirPath.trim('/') &&
+                        it.kind == "create_file" &&
+                        it.state != "FAILED"
+                }
+                .map { it.fileName.lowercase() }
+                .toSet()
+            val duplicates = ImportPlan.duplicateNames(rows.map { it.name })
+            val failures = mutableListOf<ImportFailure>()
+            val validated = mutableListOf<IncomingShareEntity>()
+            for (row in rows) {
+                val key = row.name.lowercase()
+                when {
+                    key in duplicates -> failures += ImportFailure(
+                        row.name,
+                        "Another shared file has the same Windows name.",
+                    )
+                    key in activePending -> failures += ImportFailure(
+                        row.name,
+                        "A file with that name is already waiting to be created here.",
+                    )
+                    else -> {
+                        val payload = File(row.payloadPath)
+                        val valid = payload.isFile &&
+                            payload.length() == row.sizeBytes &&
+                            sha256File(payload).equals(row.sha256, ignoreCase = true)
+                        if (!valid) {
+                            failures += ImportFailure(
+                                row.name,
+                                "The private copy changed before it was queued. Discard it and share the file again.",
+                            )
+                        } else {
+                            validated += row
+                        }
+                    }
+                }
+            }
+            db.withTransaction {
+                validated.forEach { row ->
+                    db.outboxDao().upsert(
+                        OutboxEntity(
+                            opId = row.opId,
+                            fileId = UUID.randomUUID().toString(),
+                            baseRev = 0,
+                            content = "",
+                            hostHash = null,
+                            state = "QUEUED",
+                            attempts = 0,
+                            lastError = null,
+                            createdAt = System.currentTimeMillis(),
+                            kind = "create_file",
+                            rootId = rootId,
+                            dirPath = dirPath.trim('/'),
+                            fileName = row.name,
+                            payloadPath = row.payloadPath,
+                            payloadBytes = row.sizeBytes,
+                            payloadSha256 = row.sha256,
+                        ),
+                    )
+                    db.incomingShareDao().delete(row.opId)
+                }
+            }
+            markIncomingShareHandled(batchId)
+            IncomingShareQueueReport(validated.size, failures)
+        }
+    }
+
+    /** Explicit user choice: staged shared bytes are removed before any PC operation exists. */
+    suspend fun discardIncomingShareBatch(batchId: String): Int = importLock.withLock {
+        withContext(Dispatchers.IO) {
+            val rows = db.incomingShareDao().batch(batchId)
+            db.incomingShareDao().deleteBatch(batchId)
+            rows.forEach { File(it.payloadPath).delete() }
+            markIncomingShareHandled(batchId)
+            rows.size
         }
     }
 

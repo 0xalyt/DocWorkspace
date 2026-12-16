@@ -162,6 +162,30 @@ interface OutboxDao {
 }
 
 @Dao
+interface IncomingShareDao {
+    @Query("SELECT * FROM incoming_shares ORDER BY createdAt, position")
+    suspend fun all(): List<IncomingShareEntity>
+
+    @Query("SELECT * FROM incoming_shares WHERE batchId = :batchId ORDER BY position")
+    suspend fun batch(batchId: String): List<IncomingShareEntity>
+
+    @Query("SELECT * FROM incoming_shares WHERE opId = :opId")
+    suspend fun find(opId: String): IncomingShareEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rows: List<IncomingShareEntity>)
+
+    @Query("DELETE FROM incoming_shares WHERE opId = :opId")
+    suspend fun delete(opId: String)
+
+    @Query("DELETE FROM incoming_shares WHERE batchId = :batchId")
+    suspend fun deleteBatch(batchId: String)
+
+    @Query("DELETE FROM incoming_shares")
+    suspend fun clear()
+}
+
+@Dao
 interface MirrorDao {
     @Query("SELECT * FROM mirrors ORDER BY updatedAt DESC")
     suspend fun all(): List<MirrorEntity>
