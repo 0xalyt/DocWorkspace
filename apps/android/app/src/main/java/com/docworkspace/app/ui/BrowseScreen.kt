@@ -209,7 +209,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     suspend fun loadOffline() {
         offline = withContext(Dispatchers.IO) {
-            repo.pinnedEntries().sortedBy { it.name.lowercase() }
+            repo.availableCachedEntries().sortedWith(
+                compareByDescending<CacheEntry> { it.pinned }.thenBy { it.name.lowercase() },
+            )
         }
     }
 
@@ -847,14 +849,18 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     fun removeOffline(entry: EntryDto) {
         val id = entry.fileId ?: return
         scope.launch {
-            withContext(Dispatchers.IO) { repo.unpin(id) }
+            val removed = withContext(Dispatchers.IO) { repo.unpin(id) }
             detail = null
             rootId?.let { loadDir(it, path.joinToString("/")) }
             loadOffline()
             controller.setNotice(
-                "Protection removed",
-                "${entry.name} can now be cleaned up when space is needed.",
-                Tone.INFO,
+                if (removed) "Protection removed" else "Protection still active",
+                if (removed) {
+                    "${entry.name} can now be cleaned up when space is needed."
+                } else {
+                    "Finish or discard the unsent edit before removing protection. The copy is still here."
+                },
+                if (removed) Tone.INFO else Tone.WARNING,
             )
         }
     }
@@ -871,6 +877,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             subtitle = when {
                 controller.syncing -> "Syncing with $hostname…"
                 connected -> "From $hostname · live"
+                error != null -> "PC unreachable · showing verified copies on this phone"
                 else -> "Last known listing from $hostname"
             },
             trailing = {
@@ -879,7 +886,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         icon = DocIconKind.Check,
                         label = if (selectionMode) "Done selecting" else "Select documents",
                         tint = if (selectionMode) DocColors.Accent else DocColors.Faint,
-                        enabled = !singleFileRoot,
+                        enabled = !singleFileRoot && error == null,
                         onClick = {
                             selectionMode = !selectionMode
                             if (!selectionMode) selectedPaths = emptySet()
@@ -888,7 +895,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     IconAction(
                         icon = DocIconKind.Cloud,
                         label = "Keep this share on the phone",
-                        enabled = currentRoot != null && !sharePlanning,
+                        enabled = currentRoot != null && !sharePlanning && error == null,
                         onClick = {
                             val owner = currentRoot
                             if (owner != null) {
@@ -1001,7 +1008,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             Spacer(Modifier.height(10.dp))
         }
 
-        if (!singleFileRoot) {
+        if (!singleFileRoot && error == null) {
             BrowseToolbar(
                 query = query,
                 onQuery = { query = it },
@@ -1700,13 +1707,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             val id = shown.fileId ?: return@QuietButton
                             detail = null
                             scope.launch {
-                                withContext(Dispatchers.IO) { repo.unpin(id) }
+                                val removed = withContext(Dispatchers.IO) { repo.unpin(id) }
                                 loadDir(rootId ?: "", path.joinToString("/"))
                                 loadOffline()
                                 controller.setNotice(
-                                    "Protection removed",
-                                    "${shown.name} can now be cleaned up when space is needed.",
-                                    Tone.INFO,
+                                    if (removed) "Protection removed" else "Protection still active",
+                                    if (removed) {
+                                        "${shown.name} can now be cleaned up when space is needed."
+                                    } else {
+                                        "Finish or discard the unsent edit before removing protection. The copy is still here."
+                                    },
+                                    if (removed) Tone.INFO else Tone.WARNING,
                                 )
                             }
                         }
@@ -2313,12 +2324,6 @@ private fun BrowseRow(
                     when {
                         entry.missing -> "Missing on the PC"
                         entry.isDir -> "Folder"
-                        state == DocState.OFFLINE_PREPARED ->
-                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)} · offline"
-                        !entry.isText ->
-                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)} · ${Capabilities.actionLabel(format)}"
-                        entry.rev > 0 ->
-                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)} · rev ${entry.rev}"
                         else ->
                             "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)}"
                     },
@@ -2328,7 +2333,11 @@ private fun BrowseRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (state != null && state != DocState.REMOTE && state != DocState.OFFLINE_PREPARED) {
+                if (state != null &&
+                    state != DocState.REMOTE &&
+                    state != DocState.OFFLINE_PREPARED &&
+                    state != DocState.RECONCILED_WITH_HOST
+                ) {
                     Spacer(Modifier.width(8.dp))
                     StatusPill(state)
                 }
@@ -2514,13 +2523,13 @@ private fun DisconnectedContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Available without the PC",
+                        "Available without the PC right now",
                         style = MaterialTheme.typography.labelSmall,
                         color = DocColors.Muted,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        "${offline.size} kept",
+                        "${offline.size} on this phone",
                         style = MaterialTheme.typography.labelSmall,
                         color = DocColors.Faint,
                     )
@@ -2539,10 +2548,14 @@ private fun DisconnectedContent(
                         Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(DocColors.SuccessSoft),
+                            .background(if (entry.pinned) DocColors.SuccessSoft else DocColors.Subtle),
                         contentAlignment = Alignment.Center,
                     ) {
-                        DocIcon(DocIconKind.Document, DocColors.Success, size = 18.dp)
+                        DocIcon(
+                            if (entry.pinned) DocIconKind.Check else fileIcon(Capabilities.forName(entry.name)),
+                            if (entry.pinned) DocColors.Success else DocColors.Accent,
+                            size = 18.dp,
+                        )
                     }
                     Spacer(Modifier.width(11.dp))
                     Column(Modifier.weight(1f)) {
@@ -2554,7 +2567,11 @@ private fun DisconnectedContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "${StoragePolicy.formatBytes(entry.size)} · verified on this phone",
+                            if (entry.pinned) {
+                                "${StoragePolicy.formatBytes(entry.size)} · verified · protected from cleanup"
+                            } else {
+                                "${StoragePolicy.formatBytes(entry.size)} · verified copy · may be cleaned up"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Faint,
                         )
@@ -2565,7 +2582,7 @@ private fun DisconnectedContent(
         } else {
             item(key = "offline-empty") {
                 Text(
-                    "No documents are prepared for offline use yet. When the PC is reachable, tap Offline next to a document.",
+                    "No verified copies are on this phone yet. When the PC is reachable, open a document or tap Offline next to it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
                     modifier = Modifier.padding(top = 18.dp),

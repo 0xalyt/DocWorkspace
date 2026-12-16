@@ -144,4 +144,14 @@ class DocumentStateResolverTest {
             DocumentStateResolver.resolve(DocSignals(hasLocalContent = true, hostDeleted = true)),
         )
     }
+
+    @Test
+    fun offlinePreparedIsStorageStateNotUnsentWork() {
+        assertFalse(DocumentStateResolver.mayNeedHostAction(DocState.OFFLINE_PREPARED))
+        assertFalse(DocumentStateResolver.mayNeedHostAction(DocState.CACHED))
+        assertFalse(DocumentStateResolver.mayNeedHostAction(DocState.REMOTE))
+        assertTrue(DocumentStateResolver.mayNeedHostAction(DocState.SAVED_LOCALLY))
+        assertTrue(DocumentStateResolver.mayNeedHostAction(DocState.WAITING_TO_SYNC))
+        assertTrue(DocumentStateResolver.mayNeedHostAction(DocState.CONFLICT))
+    }
 }

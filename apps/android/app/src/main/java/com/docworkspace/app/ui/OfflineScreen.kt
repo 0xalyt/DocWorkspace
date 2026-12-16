@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,7 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
+import com.docworkspace.app.core.OfflineSummary
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.CacheEntry
@@ -63,7 +64,6 @@ fun OfflineScreen(controller: AppController) {
     var states by remember { mutableStateOf<Map<String, DocState>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
     var totalBytes by remember { mutableStateOf(0L) }
 
     suspend fun reload() {
@@ -91,25 +91,17 @@ fun OfflineScreen(controller: AppController) {
         busy = true
         scope.launch {
             val result = if (pin) {
-                progress = progress + (entry.fileId to 0f)
-                val prepared = withContext(Dispatchers.IO) {
-                    repo.download(
-                        fileId = entry.fileId,
-                        rootId = entry.rootId,
-                        relPath = entry.relPath,
-                        name = entry.name,
-                        expectedSize = entry.size,
-                        pin = true,
-                        onProgress = { fraction ->
-                            scope.launch { progress = progress + (entry.fileId to fraction) }
-                        },
-                    )
-                }
-                progress = progress - entry.fileId
-                prepared
+                // The bytes in this row are already downloaded and verified. Protecting
+                // them is a local move into durable offline storage, so it must work even
+                // when the PC is unreachable; no second network download is needed.
+                withContext(Dispatchers.IO) { repo.pinCached(entry.fileId) }
             } else {
-                withContext(Dispatchers.IO) { repo.unpin(entry.fileId) }
-                Repository.PrepareResult(true, null, false)
+                val removed = withContext(Dispatchers.IO) { repo.unpin(entry.fileId) }
+                Repository.PrepareResult(
+                    removed,
+                    if (removed) null else "Finish or discard the unsent edit before removing protection.",
+                    false,
+                )
             }
             busy = false
             reload()
@@ -161,7 +153,7 @@ fun OfflineScreen(controller: AppController) {
             subtitle = when {
                 loading -> "Reading this phone…"
                 entries.isEmpty() -> "Nothing kept on this phone yet"
-                else -> "$pinnedCount ready · ${StoragePolicy.formatBytes(totalBytes)} on this phone"
+                else -> OfflineSummary.subtitle(pinnedCount, entries.size, totalBytes)
             },
             trailing = {
                 IconAction(
@@ -268,25 +260,31 @@ fun OfflineScreen(controller: AppController) {
                         )
                     }
                 }
-                items(rows, key = { it.fileId }) { entry ->
-                    OfflineRow(
-                        entry = entry,
-                        state = states[entry.fileId],
-                        fraction = progress[entry.fileId],
-                        busy = busy,
-                        onOpen = {
-                            controller.openEditor(
-                                EditTarget(
-                                    fileId = entry.fileId,
-                                    name = entry.name,
-                                    rootId = entry.rootId,
-                                    relPath = entry.relPath,
-                                    editable = true,
-                                ),
-                            )
-                        },
-                        onTogglePin = { setPinned(entry, !entry.pinned) },
-                    )
+                item(key = "rows-${group.name}") {
+                    CardSurface(padding = 0) {
+                        Column {
+                            rows.forEachIndexed { index, entry ->
+                                OfflineRow(
+                                    entry = entry,
+                                    state = states[entry.fileId],
+                                    busy = busy,
+                                    onOpen = {
+                                        controller.openEditor(
+                                            EditTarget(
+                                                fileId = entry.fileId,
+                                                name = entry.name,
+                                                rootId = entry.rootId,
+                                                relPath = entry.relPath,
+                                                editable = true,
+                                            ),
+                                        )
+                                    },
+                                    onTogglePin = { setPinned(entry, !entry.pinned) },
+                                )
+                                if (index < rows.lastIndex) DividerLine(insetStart = 58)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -306,77 +304,82 @@ fun OfflineScreen(controller: AppController) {
 private fun OfflineRow(
     entry: CacheEntry,
     state: DocState?,
-    fraction: Float?,
     busy: Boolean,
     onOpen: () -> Unit,
     onTogglePin: () -> Unit,
 ) {
-    CardSurface(padding = 13) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (entry.pinned) DocColors.SuccessSoft else DocColors.Subtle),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    DocIcon(
-                        if (entry.pinned) DocIconKind.Check else DocIconKind.Document,
-                        if (entry.pinned) DocColors.Success else DocColors.Muted,
-                        size = 16.dp,
-                    )
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        entry.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = DocColors.Foreground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "${StoragePolicy.formatBytes(entry.size)} · ${if (entry.pinned) "ready offline" else "cached"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DocColors.Faint,
-                    )
-                }
-                if (state != null) StatusPill(state)
-            }
+    val parent = entry.relPath.substringBeforeLast('/', missingDelimiterValue = "")
+    val detail = listOfNotNull(
+        StoragePolicy.formatBytes(entry.size),
+        if (entry.pinned) "ready offline" else "cached",
+        parent.ifBlank { null },
+    ).joinToString(" · ")
+    val showState = state != null &&
+        state != DocState.RECONCILED_WITH_HOST &&
+        state != DocState.OFFLINE_PREPARED
 
-            if (fraction != null) {
-                Spacer(Modifier.height(8.dp))
-                ProgressLine(if (entry.pinned) "Preparing…" else "Downloading…", fraction)
-            } else {
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Open",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DocColors.Accent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(DocColors.AccentSoft)
-                            .pressable(label = "Open ${entry.name}", onClick = onOpen)
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        if (entry.pinned) "Remove protection" else "Keep offline",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (entry.pinned) DocColors.Muted else DocColors.Accent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .pressable(
-                                enabled = !busy,
-                                label = if (entry.pinned) "Remove offline protection" else "Keep offline",
-                                onClick = onTogglePin,
-                            )
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                    )
-                }
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .pressable(label = "Open ${entry.name}", onClick = onOpen)
+                .padding(start = 13.dp, end = 5.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (entry.pinned) DocColors.SuccessSoft else DocColors.Subtle),
+                contentAlignment = Alignment.Center,
+            ) {
+                DocIcon(
+                    if (entry.pinned) DocIconKind.Check else fileIcon(Capabilities.forName(entry.name)),
+                    if (entry.pinned) DocColors.Success else DocColors.Muted,
+                    size = 16.dp,
+                )
             }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    entry.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = DocColors.Foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (showState) {
+                Spacer(Modifier.width(6.dp))
+                StatusPill(state!!)
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                if (entry.pinned) "Remove protection" else "Keep offline",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (entry.pinned) DocColors.Muted else DocColors.Accent,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .pressable(
+                        enabled = !busy,
+                        label = if (entry.pinned) {
+                            "Remove offline protection from ${entry.name}"
+                        } else {
+                            "Keep ${entry.name} offline"
+                        },
+                        onClick = onTogglePin,
+                    )
+                    .padding(horizontal = 9.dp, vertical = 14.dp),
+            )
         }
     }
 }

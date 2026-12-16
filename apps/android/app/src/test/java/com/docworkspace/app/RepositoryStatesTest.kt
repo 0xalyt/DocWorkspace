@@ -18,6 +18,7 @@ import java.util.concurrent.Executor
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -113,4 +114,66 @@ class RepositoryStatesTest {
         val pinned = repo.pinnedEntries()
         assertEquals(listOf("pin-1.md", "pin-2.md"), pinned.map { it.name }.sorted())
     }
+
+    @Test
+    fun pinCachedMovesExistingBytesWithoutNetwork() = runBlocking {
+        val cached = entry("protect-me")
+        db.cacheDao().upsert(cached)
+        val original = File(cached.localPath)
+        original.writeText("bytes already verified on this phone")
+        db.cacheDao().upsert(cached.copy(size = original.length()))
+
+        val result = repo.pinCached(cached.fileId)
+
+        assertTrue(result.success)
+        val updated = db.cacheDao().find(cached.fileId)!!
+        assertTrue(updated.pinned)
+        assertEquals("OFFLINE", updated.pinReason)
+        assertFalse("volatile cache file must move, not duplicate", original.exists())
+        assertEquals(
+            "bytes already verified on this phone",
+            File(updated.localPath).readText(),
+        )
+    }
+
+    @Test
+    fun pinCachedRefusesATruncatedLocalCopy() = runBlocking {
+        val cached = entry("truncated")
+        db.cacheDao().upsert(cached)
+        File(cached.localPath).writeText("x")
+
+        val result = repo.pinCached(cached.fileId)
+
+        assertFalse(result.success)
+        assertFalse(db.cacheDao().find(cached.fileId)!!.pinned)
+    }
+    @Test
+    fun unpinMovesProtectedBytesBackToVolatileCache() = runBlocking {
+        val cached = entry("unpin-me")
+        db.cacheDao().upsert(cached)
+        assertTrue(repo.pinCached(cached.fileId).success)
+        val pinnedPath = db.cacheDao().find(cached.fileId)!!.localPath
+
+        assertTrue(repo.unpin(cached.fileId))
+
+        val updated = db.cacheDao().find(cached.fileId)!!
+        assertFalse(updated.pinned)
+        assertFalse(File(pinnedPath).exists())
+        assertEquals("# unpin-me\n", File(updated.localPath).readText())
+    }
+
+    @Test
+    fun unpinRefusesWhileAnUnsentDraftExists() = runBlocking {
+        val cached = entry("draft-protected")
+        db.cacheDao().upsert(cached)
+        assertTrue(repo.pinCached(cached.fileId).success)
+        db.draftDao().upsert(DraftEntity(cached.fileId, 1, "unsent", 1))
+
+        assertFalse(repo.unpin(cached.fileId))
+
+        val updated = db.cacheDao().find(cached.fileId)!!
+        assertTrue(updated.pinned)
+        assertTrue(File(updated.localPath).isFile)
+    }
+
 }

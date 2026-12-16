@@ -490,6 +490,31 @@ DocWorkspace is one workspace across Windows and Android, not two loosely relate
 
 ---
 
+
+## A-18 — Temporary Cache May Open Offline, But Never Looks Protected
+
+**Status:** IMPLEMENTED IN ANDROID OFFLINE-SURFACE WORK
+
+**Category:** Data protection/Offline UX
+
+### Decision
+- A pinned document is protected offline content: downloaded in full, verified, and excluded from automatic cleanup.
+- An unpinned cached document is temporary local content: while its verified bytes exist it may be opened without the PC, but the interface must say that it may be cleaned up.
+- Cache presence must never be presented as a complete last-known folder listing, current PC state, or durable offline protection.
+- When the PC is unreachable, Files may offer the verified copies currently present on the phone even if they are not pinned; the copy must distinguish “protected from cleanup” from “may be cleaned up”.
+- Protecting an already verified cached copy is a local move into offline storage and must not require the PC or a second download. It does not prove the PC still has the same revision.
+- Local cache/offline moves stream bytes and keep the previous database path usable until Room has been updated to the verified new path; a failed move must never strand the only usable copy.
+
+### Rationale
+A document the phone already verified should not become artificially unavailable merely because the PC is away. At the same time, calling every cache entry “offline” would silently promise durability the cache does not have.
+
+### Trade-offs
+- Temporary copies can disappear later during cleanup, so the user still needs explicit Keep offline for durable access.
+- Offline Files is not a full substitute for the PC folder listing until complete folder metadata snapshots are designed.
+
+
+---
+
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies.

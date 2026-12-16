@@ -579,7 +579,7 @@ private fun WorkspaceAccessPanel(
     if (pinnedCount > 0) offlineFacts += countLabel(pinnedCount.toLong(), "ready offline")
     if (pendingCount > 0) offlineFacts += "$pendingCount not yet confirmed"
     val offlineBody = if (offlineFacts.isEmpty()) {
-        "Nothing saved for offline use yet."
+        "Nothing protected from cleanup yet."
     } else {
         offlineFacts.joinToString(" · ")
     }

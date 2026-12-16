@@ -84,6 +84,24 @@ object DocumentStateResolver {
     /** The only state allowed to claim the PC has the bytes. */
     fun isSavedOnHost(state: DocState): Boolean = state == DocState.RECONCILED_WITH_HOST
 
+    /**
+     * True when the state represents local work or an outcome that may still
+     * need Windows. Storage-only states such as OFFLINE_PREPARED are durable
+     * copies, not unsent edits, and must not invite a meaningless send.
+     */
+    fun mayNeedHostAction(state: DocState): Boolean = when (state) {
+        DocState.SAVED_LOCALLY,
+        DocState.WAITING_TO_SYNC,
+        DocState.SYNCING,
+        DocState.HOST_COMMITTED_PENDING_RECONCILE,
+        DocState.PAUSED,
+        DocState.CONFLICT,
+        DocState.UNKNOWN_OUTCOME,
+        DocState.RECOVERY_REQUIRED,
+        DocState.ATTENTION_REQUIRED -> true
+        else -> false
+    }
+
     fun label(state: DocState): String = when (state) {
         DocState.REMOTE -> "On Windows only"
         DocState.CACHED -> "Cached copy"
