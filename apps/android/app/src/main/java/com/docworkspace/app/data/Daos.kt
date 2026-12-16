@@ -6,6 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 
+/** Aggregate count for diagnostics without loading document payloads. */
+data class StateCount(val state: String, val count: Int)
+
 @Dao
 interface HostDao {
     @Query("SELECT * FROM hosts LIMIT 1")
@@ -87,6 +90,9 @@ interface DraftDao {
     @Query("SELECT * FROM drafts")
     suspend fun all(): List<DraftEntity>
 
+    @Query("SELECT COUNT(*) FROM drafts")
+    suspend fun count(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(draft: DraftEntity)
 
@@ -104,6 +110,9 @@ interface OutboxDao {
 
     @Query("SELECT * FROM outbox ORDER BY createdAt DESC")
     suspend fun all(): List<OutboxEntity>
+
+    @Query("SELECT state AS state, COUNT(*) AS count FROM outbox GROUP BY state ORDER BY state")
+    suspend fun stateCounts(): List<StateCount>
 
     @Query("SELECT * FROM outbox WHERE state = 'FAILED' ORDER BY createdAt")
     suspend fun failed(): List<OutboxEntity>
@@ -156,6 +165,9 @@ interface OutboxDao {
 interface MirrorDao {
     @Query("SELECT * FROM mirrors ORDER BY updatedAt DESC")
     suspend fun all(): List<MirrorEntity>
+
+    @Query("SELECT state AS state, COUNT(*) AS count FROM mirrors GROUP BY state ORDER BY state")
+    suspend fun stateCounts(): List<StateCount>
 
     @Query("SELECT * FROM mirrors WHERE rootId = :rootId")
     suspend fun find(rootId: String): MirrorEntity?

@@ -857,4 +857,4 @@ Supportability cannot come at the cost of silent surveillance or accidental disc
 ### Trade-offs
 - Conservative redaction can remove some useful prose around paths.
 - Bounded logs mean very old events disappear. They are for recent diagnosis, not an audit archive.
-- Android logcat remains separate until the Android diagnostic surface is implemented.
+- Windows and Android keep separate local diagnostic artifacts because their failure modes and export mechanisms differ; neither sends anything automatically.
