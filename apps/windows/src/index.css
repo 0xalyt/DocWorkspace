@@ -3901,3 +3901,13 @@ main {
 .row-purpose.share-path {
   display: block;
 }
+
+.share-search-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 150px;
+  color: var(--text-2);
+  font-size: 13px;
+}

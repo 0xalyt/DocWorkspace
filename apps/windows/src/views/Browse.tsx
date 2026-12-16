@@ -645,6 +645,7 @@ export function Browse({
     (entry: Entry) => {
       setDir(parentOf(entry.rel_path));
       setQuery('');
+      setSearchScope('folder');
       setSelected([entry.rel_path]);
       setAnchor(entry.rel_path);
       setPrimary(entry.rel_path);
@@ -1189,6 +1190,7 @@ export function Browse({
                     setRootId(root.root_id);
                     setDir('');
                     setQuery('');
+                    setSearchScope('folder');
                     clearSelection();
                   }}
                   title={root.path}
@@ -1541,6 +1543,11 @@ export function Browse({
             </div>
           ) : loading ? (
             <SkeletonRows rows={5} countKey="files" />
+          ) : shareSearching && shareInventoryLoading ? (
+            <div className="share-search-loading" role="status">
+              <Spinner />
+              Searching every folder in this share…
+            </div>
           ) : visible.length === 0 ? (
             <Empty
               icon={filtered ? 'search' : 'folder'}
