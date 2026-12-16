@@ -542,7 +542,7 @@ Delete needs to feel decisive without becoming unrecoverable. Mixing deliberatel
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule. A-24 records the implemented filesystem-freshness rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule. A-24 records the implemented filesystem-freshness rule. A-25 records the implemented automatic-backup safety rule.
 
 
 ---
@@ -655,3 +655,26 @@ A minute-scale scan makes ordinary PC-side work feel invisible to the phone, whi
 ### Trade-offs
 - Filesystem watchers can be unavailable, hit OS watch limits, or miss events around unmounts; in those cases freshness falls back to the periodic scan.
 - Lightweight polling still costs a small foreground network/request budget, so it is scoped to open file screens rather than run as a global realtime channel.
+
+
+---
+
+## A-25 — Automatic Backups Are Managed Copies, Never Silent Cleanup
+
+**Status:** IMPLEMENTED IN AUTOMATIC-WORKSPACE-BACKUP WORK
+
+**Category:** Backup/Recovery/Data safety
+
+### Decision
+- Automatic workspace backups use the same verified portable backup format as a manual export: index, version payloads and current document copies are checked against recorded hashes.
+- A workspace-backup destination must be outside DocWorkspace's data folder and outside every approved folder. This prevents recursive self-backup growth and keeps recovery bytes independent of the workspace they protect.
+- Automatic backups run at most once at a time, once per day when healthy, and no sooner than one hour after a failed attempt. The schedule, destination, last error and last verified result are local machine state, not portable identity.
+- Retention applies only to backup folders whose manifest says they were created automatically by this same host identity. Manual exports, backups from another PC, symlinks and unrelated folders are never removed by retention.
+- Retention is applied only after a newer verified backup has completed. The Settings surface must show whether automatic backup is on, paused, running, when it last succeeded, what failed, and where the latest copy lives.
+
+### Rationale
+A backup that exists only when the user remembers to export it is not dependable protection. At the same time, automatic deletion is dangerous: broad cleanup rules could destroy the only surviving copy after a disk replacement. Restricting retention to verified managed backups from the same host keeps the feature useful without silently widening its destructive power.
+
+### Trade-offs
+- A full verified backup rereads and copies documents, so very large workspaces pay disk and I/O cost once per day.
+- Backups remain plaintext by design and must live on a private drive; automatic operation does not change that boundary.

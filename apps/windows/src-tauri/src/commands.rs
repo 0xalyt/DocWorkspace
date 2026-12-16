@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{backup, db, identity, index, ops, recovery, util, versions, SERVER_PORT};
+use crate::{auto_backup, backup, db, identity, index, ops, recovery, util, versions, SERVER_PORT};
 
 pub const HOST_DEVICE_ID: &str = "windows-host";
 
@@ -463,9 +463,37 @@ pub fn restore_version(version_id: String) -> Result<serde_json::Value, String> 
 }
 
 #[tauri::command]
+pub fn automatic_backup_state() -> serde_json::Value {
+    auto_backup::state()
+}
+
+#[tauri::command]
+pub fn configure_automatic_backup(directory: String) -> Result<serde_json::Value, String> {
+    auto_backup::configure(std::path::Path::new(&directory)).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn set_automatic_backup_enabled(enabled: bool) -> Result<serde_json::Value, String> {
+    auto_backup::set_enabled(enabled).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn set_automatic_backup_retention(retention_count: i64) -> Result<serde_json::Value, String> {
+    auto_backup::set_retention(retention_count).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub async fn run_automatic_backup_now() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(auto_backup::run_configured_backup)
+        .await
+        .map_err(|e| format!("backup task failed: {e}"))?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
 pub async fn export_workspace_backup(directory: String) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        backup::export_workspace_backup(std::path::Path::new(&directory))
+        auto_backup::export_manual(std::path::Path::new(&directory))
     })
     .await
     .map_err(|e| format!("backup task failed: {e}"))?

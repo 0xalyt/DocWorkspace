@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import type {
+  AutoBackupState,
   ActivityData,
   Device,
   DeleteResult,
@@ -244,6 +245,17 @@ export async function pickDocumentRecoveryDestination(): Promise<string | null> 
   });
   return typeof result === 'string' ? result : null;
 }
+
+
+export const automaticBackupState = () => invoke<AutoBackupState>('automatic_backup_state');
+export const configureAutomaticBackup = (directory: string) =>
+  invoke<AutoBackupState>('configure_automatic_backup', { directory });
+export const setAutomaticBackupEnabled = (enabled: boolean) =>
+  invoke<AutoBackupState>('set_automatic_backup_enabled', { enabled });
+export const setAutomaticBackupRetention = (retentionCount: number) =>
+  invoke<AutoBackupState>('set_automatic_backup_retention', { retentionCount });
+export const runAutomaticBackupNow = () =>
+  invoke<WorkspaceBackupExport>('run_automatic_backup_now');
 
 export const exportWorkspaceBackup = (directory: string) =>
   invoke<WorkspaceBackupExport>('export_workspace_backup', { directory });

@@ -217,6 +217,26 @@ export interface WorkspaceBackupSummary {
   version_bytes: number;
 }
 
+
+export interface AutoBackupState {
+  enabled: boolean;
+  directory: string | null;
+  interval_hours: number;
+  retention_count: number;
+  running: boolean;
+  next_due_at: number | null;
+  last_attempt_at: number;
+  last_success_at: number;
+  last_error_at: number;
+  last_error: string | null;
+  last_warning: string | null;
+  last_path: string | null;
+  last_bytes: number;
+  documents: number;
+  versions: number;
+  settings_error: string | null;
+}
+
 export interface WorkspaceBackupExport {
   path: string;
   bytes: number;
