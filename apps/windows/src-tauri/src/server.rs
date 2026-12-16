@@ -160,6 +160,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/pair", post(pair))
         .route("/v1/roots", get(roots))
         .route("/v1/tree", get(tree))
+        .route("/v1/index-state", get(index_state))
         .route("/v1/files", get(all_files))
         .route("/v1/recovery/deleted", get(deleted_recovery))
         .route("/v1/recovery/deleted/:file_id", delete(purge_deleted_recovery))
@@ -464,6 +465,41 @@ async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
         // contract code, not the PC's filesystem layout.
         Err(_) => ApiError::not_allowed("that folder is unavailable or outside the approved share")
             .into_response(),
+    }
+}
+
+
+#[derive(Deserialize)]
+struct IndexStateQuery {
+    root_id: String,
+}
+
+/// A cheap authenticated freshness hint for one approved share. Polling this
+/// small aggregate lets a phone notice filesystem changes without repeatedly
+/// downloading a large folder listing; it grants no paths or file metadata.
+async fn index_state(headers: HeaderMap, Query(q): Query<IndexStateQuery>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !index::device_can_access(&q.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    match index::root_index_state(&q.root_id) {
+        Ok(state) => Json(json!({
+            "root_id": state.root_id,
+            "files": state.files,
+            "updated_at": state.updated_at,
+            "bytes": state.bytes,
+            "revision_sum": state.revision_sum,
+            "mtime_sum": state.mtime_sum,
+        }))
+        .into_response(),
+        Err(_) => ApiError::internal("the workspace index state is unavailable").into_response(),
     }
 }
 

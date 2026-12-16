@@ -129,6 +129,14 @@ class HostApi(
             TreeResponse::class.java,
         )
 
+    /** Cheap indexed-state aggregate used to notice PC-side changes without refetching a folder blindly. */
+    fun indexState(rootId: String): IndexStateDto = ApiJson.decode(
+        "/v1/index-state",
+        get("/v1/index-state?root_id=${encode(rootId)}"),
+        gson,
+        IndexStateDto::class.java,
+    )
+
     /**
      * Flat inventory of a whole share. One request replaces one round trip per
      * folder, which is what makes "keep everything" feel like a download and

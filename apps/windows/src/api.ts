@@ -11,6 +11,7 @@ import type {
   EntryChange,
   GrantReport,
   HostInfo,
+  IndexState,
   PairingSession,
   RecentFile,
   ResourceDevice,
@@ -74,6 +75,7 @@ export const setResourceDevice = (rootId: string, deviceId: string, allowed: boo
 export const indexRoots = () => invoke<ScanSummary>('index_roots');
 export const listDir = (rootId: string, dir: string) =>
   invoke<Entry[]>('list_dir', { rootId, dir });
+export const indexState = (rootId: string) => invoke<IndexState>('index_state', { rootId });
 export const shareFiles = (rootId: string) =>
   invoke<{ root_id: string; total: number; total_bytes: number; truncated: boolean; files: Entry[] }>(
     'share_files',

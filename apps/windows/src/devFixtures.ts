@@ -527,13 +527,22 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
     case 'stage_workspace_restore':
       return { restart_required: true, versions: stats.versions };
     case 'export_index_backup':
-      return { path: `${String(args.directory)}\docworkspace-index-backup.db`, bytes: stats.db_bytes };
+      return { path: `${String(args.directory)}\\docworkspace-index-backup.db`, bytes: stats.db_bytes };
     case 'stage_index_restore':
-      return { path: 'C:\Users\Ada\AppData\Roaming\DocWorkspace\docworkspace.db.restore', restart_required: true };
+      return { path: 'C:\\Users\\Ada\\AppData\\Roaming\\DocWorkspace\\docworkspace.db.restore', restart_required: true };
     case 'list_roots':
       return roots;
     case 'list_dir':
       return entries[`${String(args.rootId)}::${String(args.dir ?? '')}`] ?? [];
+    case 'index_state':
+      return {
+        root_id: String(args.rootId),
+        files: 48,
+        updated_at: now - 4 * MIN,
+        bytes: 18 * 1024 * 1024,
+        revision_sum: 137,
+        mtime_sum: 123456789,
+      };
     case 'share_files': {
       const prefix = `${String(args.rootId)}::`;
       const files = Object.entries(entries)

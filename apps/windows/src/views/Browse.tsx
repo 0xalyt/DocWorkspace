@@ -17,6 +17,7 @@ import {
 import { FILTERS, matchesFilter } from '../fileFilters';
 import type { FilterKey } from '../fileFilters';
 import { formatBytes, plural, timeAgo } from '../format';
+import { indexStateFingerprint } from '../freshness';
 import { canPreviewRecovery } from '../recovery';
 import type {
   DeleteResult,
@@ -246,6 +247,49 @@ export function Browse({
       void scan(true);
     }
   }, [roots, scan]);
+
+
+  // The host filesystem watcher updates the index within a second or two of
+  // an external change. This very small aggregate poll is how the open window
+  // notices that without downloading the visible folder again every few
+  // seconds. Errors stay quiet: a manual Refresh/Rescan remains available and
+  // the next successful poll resumes automatically.
+  useEffect(() => {
+    if (!rootId) return;
+    let cancelled = false;
+    let baseline: string | null = null;
+    let inFlight = false;
+    const check = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const state = await api.indexState(rootId);
+        if (cancelled) return;
+        const fingerprint = indexStateFingerprint(state);
+        if (baseline === null) {
+          baseline = fingerprint;
+        } else if (baseline !== fingerprint) {
+          baseline = fingerprint;
+          setLastScan(
+            `${state.files} file${state.files === 1 ? '' : 's'} · index updated`,
+          );
+          setReloadKey((value) => value + 1);
+          void loadRoots();
+        }
+      } catch {
+        // The existing visible folder stays authoritative until a fresh state
+        // can be read; background polling must never flash an error over it.
+      } finally {
+        inFlight = false;
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 4_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [rootId, loadRoots]);
 
   useEffect(() => {
     if (!rootId) {
@@ -1060,7 +1104,7 @@ export function Browse({
             className="btn btn-ghost"
             onClick={() => void scan()}
             disabled={scanning}
-            title="Rescan shared folders for files changed outside DocWorkspace"
+            title="Force a fresh scan; automatic watching already checks files changed outside DocWorkspace"
             aria-label="Rescan shared folders"
           >
             <Icon name="refresh" size={15} />
@@ -1572,7 +1616,7 @@ export function Browse({
             >
               {filtered
                 ? 'Try a different word or type, or clear the filters to see everything here.'
-                : 'Documents added here appear after a scan. Hidden files and dependency folders are skipped.'}
+                : 'Documents added here are indexed automatically. Hidden files and dependency folders are skipped.'}
             </Empty>
           ) : (
             <div role="table" aria-label={shareSearching ? "Documents in this share" : "Documents in this folder"} aria-rowcount={visible.length}>
@@ -1640,7 +1684,7 @@ export function Browse({
                               : 'Missing from this PC · open to restore'}
                           </span>
                         ) : entry.kind === 'file' && !entry.file_id ? (
-                          <span className="item-sub">Waiting for a scan</span>
+                          <span className="item-sub">Indexing…</span>
                         ) : (
                           <span className={`item-sub row-purpose ${shareSearching ? 'share-path' : ''}`}>
                             {shareSearching && parentOf(entry.rel_path)
@@ -1787,7 +1831,7 @@ export function Browse({
                         : primaryEntry.kind === 'folder'
                           ? 'Shared folder'
                           : !primaryEntry.file_id
-                            ? 'Waiting for a scan'
+                            ? 'Indexing…'
                             : primaryEntry.editable
                               ? 'Editable here'
                               : 'View only'}

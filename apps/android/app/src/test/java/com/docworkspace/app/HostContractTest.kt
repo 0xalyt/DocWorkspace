@@ -6,6 +6,7 @@ import com.docworkspace.app.net.ApiJson
 import com.docworkspace.app.net.DeletedRecoveryResponse
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.IndexStateDto
 import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.PurgeRecoveryResponse
 import com.docworkspace.app.net.RootsResponse
@@ -44,6 +45,9 @@ class HostContractTest {
 
     private fun tree(body: String) = ApiJson.decode("/v1/tree", body, gson, TreeResponse::class.java)
 
+    private fun indexState(body: String) =
+        ApiJson.decode("/v1/index-state", body, gson, IndexStateDto::class.java)
+
     private fun contractFailure(body: String): HostFailure {
         val error = try {
             roots(body)
@@ -53,6 +57,24 @@ class HostContractTest {
             error
         }
         return HostFailure.from(error)
+    }
+
+
+    @Test
+    fun indexStateParsesAndFingerprintCoversEveryAggregate() {
+        val state = indexState(
+            """{"root_id":"root-1","files":3,"updated_at":1234,"bytes":99,"revision_sum":8,"mtime_sum":4321}""",
+        )
+        assertEquals("root-1", state.rootId)
+        assertEquals("3:1234:99:8:4321", state.fingerprint)
+        assertEquals(state.fingerprint, state.copy().fingerprint)
+        assertTrue(state.copy(files = 4).fingerprint != state.fingerprint)
+        assertTrue(state.copy(updatedAt = 1235).fingerprint != state.fingerprint)
+        assertTrue(state.copy(bytes = 100).fingerprint != state.fingerprint)
+        assertTrue(state.copy(revisionSum = 9).fingerprint != state.fingerprint)
+        assertTrue(state.copy(mtimeSum = 4322).fingerprint != state.fingerprint)
+        // The root is the scope of the request, not part of change detection.
+        assertEquals(state.fingerprint, state.copy(rootId = "root-2").fingerprint)
     }
 
     // ---- /v1/roots: the shape that used to crash Browse --------------------

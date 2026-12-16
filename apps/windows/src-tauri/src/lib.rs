@@ -19,6 +19,7 @@ mod secure_store;
 mod server;
 mod util;
 mod versions;
+mod watch;
 
 use std::sync::OnceLock;
 
@@ -95,6 +96,7 @@ pub fn run() {
         let _ = RECOVERY_REPORT.set(text);
     }
     identity::get();
+    watch::start();
 
     tauri::async_runtime::spawn(async move {
         // A port can be held briefly by a crashed instance or the stack can be
@@ -196,6 +198,7 @@ pub fn run() {
             commands::move_entry,
             commands::delete_entry,
             commands::list_dir,
+            commands::index_state,
             commands::share_files,
             commands::read_document,
             commands::save_document,

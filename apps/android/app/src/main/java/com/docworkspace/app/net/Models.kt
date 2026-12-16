@@ -94,6 +94,19 @@ data class EntryDto(
     }
 }
 
+
+/** Small aggregate freshness hint for one share; never a substitute for hash verification. */
+data class IndexStateDto(
+    @SerializedName("root_id") val rootId: String = "",
+    @SerializedName("files") val files: Long = 0,
+    @SerializedName("updated_at") val updatedAt: Long = 0,
+    @SerializedName("bytes") val bytes: Long = 0,
+    @SerializedName("revision_sum") val revisionSum: Long = 0,
+    @SerializedName("mtime_sum") val mtimeSum: Long = 0,
+) {
+    val fingerprint: String get() = "$files:$updatedAt:$bytes:$revisionSum:$mtimeSum"
+}
+
 data class TreeResponse(
     @SerializedName("root_id") val rootId: String = "",
     @SerializedName("dir") val dir: String = "",

@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -172,6 +173,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var sharePlan by remember { mutableStateOf<MirrorEngine.Plan?>(null) }
     var sharePlanning by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val currentPath = rememberUpdatedState(path)
+    val currentSearchScope = rememberUpdatedState(searchScope)
+    val currentQuery = rememberUpdatedState(query)
 
     val layout = DocLayout.current
     val wide = layout.supportsTwoPane
@@ -372,6 +376,39 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
         loadAll()
         loadPendingCreates()
+    }
+
+
+    // The PC watches approved locations and updates its index within seconds.
+    // While this screen is open, poll only the tiny aggregate fingerprint; a
+    // change then refreshes the visible listing without a progress skeleton or
+    // a full-folder request every few seconds. Failures intentionally leave
+    // the current truthful listing alone.
+    LaunchedEffect(rootId) {
+        val id = rootId ?: return@LaunchedEffect
+        var baseline: String? = null
+        while (true) {
+            val state = withContext(Dispatchers.IO) { repo.indexState(id) }
+            state.onSuccess {
+                val fingerprint = it.fingerprint
+                if (baseline == null) {
+                    baseline = fingerprint
+                } else if (baseline != fingerprint) {
+                    baseline = fingerprint
+                    loadDir(id, currentPath.value.joinToString("/"), showLoading = false)
+                    if (currentSearchScope.value == "share" && currentQuery.value.isNotBlank()) {
+                        loadShareInventory(id, force = true)
+                    }
+                    scope.launch {
+                        val shares = withContext(Dispatchers.IO) { repo.roots() }
+                        shares.onSuccess { list ->
+                            if (rootId == id) roots = list
+                        }
+                    }
+                }
+            }
+            kotlinx.coroutines.delay(5_000)
+        }
     }
 
     // Large imports report durable byte progress in Room. While a sync is
@@ -1214,7 +1251,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 body = if (query.isNotBlank() || typeFilter != "all") {
                     "Clear the search or choose All to see everything the PC approved. Nothing was removed."
                 } else {
-                    "Documents added on the PC appear here after its next scan. Every approved format is listed, including ones this app cannot edit."
+                    "New documents on the PC are indexed automatically. This screen checks while it is open; pull down to check now."
                 },
                 actionLabel = if (query.isNotBlank() || typeFilter != "all") "Clear filters" else "Refresh",
                 onAction = {
