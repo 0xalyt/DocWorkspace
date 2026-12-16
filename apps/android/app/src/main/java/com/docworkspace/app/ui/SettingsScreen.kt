@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.Tone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -218,7 +219,9 @@ fun SettingsScreen(controller: AppController) {
                                 color = DocColors.Success,
                             )
                         }
-                        val knownRoutes = host.routes.split('|').filter { it.isNotBlank() }
+                        val knownRoutes = (listOf(host.baseUrl) + host.routes.split('|'))
+                            .filter { it.isNotBlank() }
+                            .distinct()
                         if (knownRoutes.size > 1) {
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -227,11 +230,33 @@ fun SettingsScreen(controller: AppController) {
                                 color = DocColors.Muted,
                             )
                         }
+                        val privateRoutes = knownRoutes.filter {
+                            HostAddress.routeKind(it) == HostAddress.RouteKind.PRIVATE_OVERLAY
+                        }
+                        val customRoutes = knownRoutes.filter {
+                            HostAddress.routeKind(it) == HostAddress.RouteKind.CUSTOM_ROUTE
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        when {
+                            privateRoutes.isNotEmpty() -> Text(
+                                "Private-network route saved: ${privateRoutes.first()}. The phone can try it away from home.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Success,
+                            )
+                            customRoutes.isNotEmpty() -> Text(
+                                "A custom route is saved, but DocWorkspace cannot prove it reaches the PC away from home. Prefer a private-network route.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Warning,
+                            )
+                            else -> Text(
+                                "No remote route is known. Pair again after the PC and phone join the same private network, such as Tailscale.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Warning,
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "This is the PC's address on your network. Away from home, use an address " +
-                                "that reaches it from anywhere, such as a private network name. " +
-                                "A different certificate is still refused.",
+                            "The address is only a route. The pinned certificate proves the PC on every network; a different certificate is refused.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
