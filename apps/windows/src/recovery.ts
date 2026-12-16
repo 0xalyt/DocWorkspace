@@ -42,7 +42,7 @@ const TEXT_PREVIEW_EXTENSIONS = new Set([
 ]);
 
 export function snapshotEligible(sizeBytes: number): boolean {
-  return sizeBytes > 0 && sizeBytes <= SNAPSHOT_MAX_BYTES;
+  return sizeBytes >= 0 && sizeBytes <= SNAPSHOT_MAX_BYTES;
 }
 
 export function canPreviewRecovery(name: string): boolean {

@@ -1532,7 +1532,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
 /// Store one file version on its own connection. Used before a delete, where
 /// the caller is not already inside the scan's transaction.
 fn store_version_file(file_id: &str, rev: i64, hash: &str, size: i64, source: &Path) -> bool {
-    if size <= 0 || size > SNAPSHOT_MAX_BYTES || hash.is_empty() {
+    if size < 0 || size > SNAPSHOT_MAX_BYTES || hash.is_empty() {
         return false;
     }
     let conn = db::db().conn();
@@ -1602,7 +1602,7 @@ fn record_safety_snapshot(
     size: i64,
     source: &Path,
 ) -> bool {
-    if size <= 0 || size > SNAPSHOT_MAX_BYTES || hash.is_empty() {
+    if size < 0 || size > SNAPSHOT_MAX_BYTES || hash.is_empty() {
         return false;
     }
     let newest: Option<String> = tx
