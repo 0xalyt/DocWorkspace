@@ -746,3 +746,25 @@ The outbox operation and draft journal are two representations of the same user 
 ### Trade-offs
 - Reconciliation holds the journal lock slightly longer. That is necessary because correctness depends on the transition being indivisible to every journal writer.
 - The rule orders local queue state; it cannot remove the need for host-side idempotency or conflict copies when genuinely different bytes race.
+
+---
+
+## A-29 — Text Editors Preserve Newline Bytes, Not Just Logical Lines
+
+**Status:** IMPLEMENTED IN LINE-ENDING FIDELITY WORK
+
+**Category:** Text editing/Data fidelity
+
+### Decision
+- A document's dominant newline style is the style newly inserted line breaks must use. Empty documents default to LF because there is no existing style to preserve.
+- Editing must not rewrite newline bytes outside the user's changed span merely because the editing control canonicalises line endings.
+- Android input is reconciled at the model layer; Windows additionally keeps a byte-faithful model because HTML textareas always expose LF-only values.
+- Files already containing mixed newline styles are not automatically repaired or rewritten. Unchanged newline bytes remain exactly as they were, even when they are lone LF or lone CR.
+- This rule does not weaken conflict detection or byte hashing: synchronized content remains the exact UTF-8 bytes shown by the editor model.
+
+### Rationale
+CRLF and LF are user data in text files. An editor that silently turns a Windows document into LF creates noisy diffs, breaks tools that expect the original encoding shape, and violates the workspace rule that the original file is authoritative. Browser and mobile controls cannot be trusted to preserve these bytes by themselves, so fidelity belongs in the document model rather than in the widget.
+
+### Trade-offs
+- Newline identity inside a replaced span is fundamentally ambiguous when every control exposes only LF; the implementation treats newlines in that span as newly inserted and uses the dominant style.
+- The editors perform additional model diff work while typing. Android has a constant-time fast path for ordinary non-newline characters; Windows is bounded by its existing 2 MiB large-document editing ceiling.

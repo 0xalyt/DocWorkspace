@@ -11,6 +11,7 @@ import {
 import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
 import { formatBytes, formatTime, textStats } from '../format';
+import { mergeTextareaEdit, preferredLineEnding, textareaValue } from '../lineEndings';
 import { MarkdownView } from '../markdown';
 import type { DocumentView, VersionInfo } from '../types';
 
@@ -134,6 +135,9 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   // makes every key press walk the whole document before it can paint.
   const counted = useDeferredValue(text);
   const { words, lines } = useMemo(() => textStats(counted), [counted]);
+  // HTML textareas canonicalise CRLF to LF. The model keeps the document's
+  // bytes; only this derived value is allowed to be LF-only.
+  const editorValue = useMemo(() => textareaValue(text), [text]);
 
   const save = useCallback(
     async (baseRevOverride?: number): Promise<boolean> => {
@@ -444,8 +448,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               ) : (
                 <textarea
                   className={`editor ${data ? 'editor-mono' : 'editor-prose'}`}
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  value={editorValue}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setText((current) =>
+                      mergeTextareaEdit(current, next, preferredLineEnding(current)),
+                    );
+                  }}
                   readOnly={readOnly}
                   spellCheck={!data}
                   placeholder="Start typing…"
