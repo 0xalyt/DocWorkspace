@@ -118,9 +118,65 @@ fun SettingsScreen(controller: AppController) {
                             onClick = { controller.syncNow() },
                         )
                         QuietButton(
-                            if (controller.connection == Connection.CHECKING) "Checking…" else "Check again",
+                            if (controller.connection == Connection.CHECKING) "Checking…" else "Check connection",
                             enabled = !controller.syncing,
                         ) { controller.checkConnection() }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Automatic sync",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DocColors.Foreground,
+                            )
+                            Text(
+                                if (controller.syncPaused) {
+                                    "Paused. Edits stay here until you resume."
+                                } else {
+                                    "Sends edits and checks the PC in the background."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
+                        Switch(
+                            checked = !controller.syncPaused,
+                            onCheckedChange = { controller.setSyncPause(!it) },
+                        )
+                    }
+                    if (controller.pendingCount > 0 || controller.conflictCount > 0) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            if (controller.conflictCount > 0) {
+                                "${controller.conflictCount} document${if (controller.conflictCount == 1) "" else "s"} need your decision before they can sync."
+                            } else {
+                                "${controller.pendingCount} edit${if (controller.pendingCount == 1) "" else "s"} saved here, waiting for the PC."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (controller.conflictCount > 0) DocColors.Warning else DocColors.Muted,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (controller.conflictCount > 0) {
+                                Chip(
+                                    text = "Review ${controller.conflictCount}",
+                                    active = true,
+                                    icon = DocIconKind.Alert,
+                                    onClick = { controller.selectTab(Tab.CONFLICTS) },
+                                )
+                            }
+                            if (controller.pendingCount > 0) {
+                                Chip(
+                                    text = "See offline work",
+                                    active = false,
+                                    icon = DocIconKind.Cloud,
+                                    onClick = { controller.selectTab(Tab.OFFLINE) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -179,94 +235,6 @@ fun SettingsScreen(controller: AppController) {
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
-                    }
-                }
-            }
-
-            CardSurface(padding = 16) {
-                Column {
-                    Text(
-                        // The title has to match the sentence under it: a card
-                        // called "Waiting for Windows" that then says everything
-                        // is in step reads like a bug.
-                        when {
-                            controller.syncPaused -> "Sync is paused"
-                            controller.connection == Connection.CERTIFICATE_REFUSED -> "Certificate needs attention"
-                            controller.connection == Connection.ACCESS_REFUSED -> "Pairing needs attention"
-                            controller.connection == Connection.OFFLINE -> "PC not reachable"
-                            controller.pendingCount > 0 || controller.conflictCount > 0 ->
-                                "Waiting for Windows"
-                            else -> "In step with Windows"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = DocColors.Foreground,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        when {
-                            controller.syncPaused ->
-                                "Automatic sync is paused. Existing edits stay saved on this phone."
-                            controller.connection == Connection.CERTIFICATE_REFUSED ->
-                                "Document state cannot be confirmed until the PC certificate matches the pinned identity again. Local drafts stay saved here."
-                            controller.connection == Connection.ACCESS_REFUSED ->
-                                "Document state cannot be confirmed until this phone is paired again. Local drafts stay saved here."
-                            controller.connection == Connection.OFFLINE ->
-                                "Document state cannot be confirmed while the PC is unreachable. Offline copies and drafts stay saved here."
-                            controller.pendingCount == 0 && controller.conflictCount == 0 ->
-                                "Everything is in step. The app also checks quietly in the background when a network is available."
-                            controller.conflictCount > 0 ->
-                                "${controller.conflictCount} document${if (controller.conflictCount == 1) "" else "s"} need your decision before they can sync."
-                            else ->
-                                "${controller.pendingCount} edit${if (controller.pendingCount == 1) "" else "s"} saved here, waiting for the PC."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DocColors.Muted,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    DividerLine()
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Automatic sync",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = DocColors.Foreground,
-                            )
-                            Text(
-                                if (controller.syncPaused) {
-                                    "Paused. Edits stay here until you resume."
-                                } else {
-                                    "Sends edits and checks the PC in the background."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DocColors.Muted,
-                            )
-                        }
-                        Switch(
-                            checked = !controller.syncPaused,
-                            onCheckedChange = { controller.setSyncPause(!it) },
-                        )
-                    }
-                    if (controller.pendingCount > 0 || controller.conflictCount > 0) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (controller.conflictCount > 0) {
-                                Chip(
-                                    text = "Review ${controller.conflictCount}",
-                                    active = true,
-                                    icon = DocIconKind.Alert,
-                                    onClick = { controller.selectTab(Tab.CONFLICTS) },
-                                )
-                            }
-                            if (controller.pendingCount > 0) {
-                                Chip(
-                                    text = "See offline work",
-                                    active = false,
-                                    icon = DocIconKind.Cloud,
-                                    onClick = { controller.selectTab(Tab.OFFLINE) },
-                                )
-                            }
-                        }
                     }
                 }
             }

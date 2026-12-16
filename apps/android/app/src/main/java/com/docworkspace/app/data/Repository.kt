@@ -615,9 +615,67 @@ class Repository(
         db.cacheDao().pinned().filter { File(it.localPath).isFile }
     }
 
+    /**
+     * Every verified copy currently usable without the PC. Unpinned cache is
+     * less durable than a pinned copy, but while the bytes are present it is
+     * honest to offer them; the interface labels that difference explicitly.
+     */
+    suspend fun availableCachedEntries(): List<CacheEntry> = withContext(Dispatchers.IO) {
+        db.cacheDao().all().filter { !it.hostDeleted && File(it.localPath).isFile }
+    }
+
     suspend fun pinnedCount(): Int = withContext(Dispatchers.IO) { db.cacheDao().pinnedCount() }
 
     data class PrepareResult(val success: Boolean, val message: String?, val pinned: Boolean)
+
+    /**
+     * Protect bytes already verified on this phone without contacting the PC.
+     * This is a local move from volatile cache into protected offline storage;
+     * it is not a claim that the PC still has the same revision.
+     */
+    suspend fun pinCached(fileId: String): PrepareResult = withContext(Dispatchers.IO) {
+        val entry = db.cacheDao().find(fileId)
+            ?: return@withContext PrepareResult(false, "No verified copy is on this phone", false)
+        val source = File(entry.localPath)
+        if (!source.isFile) {
+            return@withContext PrepareResult(false, "The copy on this phone is missing", false)
+        }
+        if (entry.size >= 0 && source.length() != entry.size) {
+            return@withContext PrepareResult(false, "The copy on this phone is incomplete", false)
+        }
+        if (entry.pinned) return@withContext PrepareResult(true, null, true)
+        val target = files.offlineFile(fileId, entry.name)
+        try {
+            val sameLocation = source.absolutePath == target.absolutePath
+            val finalPath = if (sameLocation) {
+                source.absolutePath
+            } else {
+                val temp = files.tempFor(target)
+                try {
+                    files.copySynced(source, temp)
+                    files.promote(temp, target)
+                } catch (copyError: Exception) {
+                    files.deleteTempAndProgress(temp)
+                    throw copyError
+                }
+                target.absolutePath
+            }
+            db.cacheDao().upsert(
+                entry.copy(
+                    localPath = finalPath,
+                    pinned = true,
+                    pinReason = "OFFLINE",
+                    lastAccess = System.currentTimeMillis(),
+                ),
+            )
+            // Only retire the volatile copy after Room points at the protected
+            // one. If the database write fails, the original path still opens.
+            if (!sameLocation) files.delete(source)
+            PrepareResult(true, null, true)
+        } catch (_: Exception) {
+            PrepareResult(false, "The copy could not be protected on this phone", false)
+        }
+    }
 
     /** Downloads a document. [pin] keeps it for offline use and protects it from eviction. */
     suspend fun download(
@@ -662,9 +720,6 @@ class Repository(
             }
             files.promote(staging, target)
             temp = null
-            if (existing != null && existing.localPath != target.absolutePath) {
-                files.delete(File(existing.localPath))
-            }
             val entry = (existing ?: CacheEntry(
                 fileId = fileId,
                 hostId = db.hostDao().first()?.id ?: "",
@@ -692,6 +747,11 @@ class Repository(
                 hostDeleted = false,
             )
             db.cacheDao().upsert(entry)
+            // Retire the superseded copy only after Room points at the verified
+            // target. If the database write fails, the previous path still opens.
+            if (existing != null && existing.localPath != target.absolutePath) {
+                files.delete(File(existing.localPath))
+            }
             PrepareResult(true, null, entry.pinned)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -712,18 +772,34 @@ class Repository(
         }
     }
 
-    suspend fun unpin(fileId: String) = withContext(Dispatchers.IO) {
-        val entry = db.cacheDao().find(fileId) ?: return@withContext
-        if (db.draftDao().find(fileId) != null) return@withContext
+    /** Returns false when protection cannot be removed without risking unsent work or local bytes. */
+    suspend fun unpin(fileId: String): Boolean = withContext(Dispatchers.IO) {
+        val entry = db.cacheDao().find(fileId) ?: return@withContext false
+        if (db.draftDao().find(fileId) != null) return@withContext false
         val current = File(entry.localPath)
+        if (!current.isFile) return@withContext false
         val cacheTarget = files.cacheFile(fileId, entry.name)
-        if (current.absolutePath != cacheTarget.absolutePath && current.isFile) {
-            files.writeSynced(cacheTarget, current.readBytes())
-            files.delete(current)
+        try {
+            val sameLocation = current.absolutePath == cacheTarget.absolutePath
+            if (!sameLocation) {
+                val temp = files.tempFor(cacheTarget)
+                try {
+                    files.copySynced(current, temp)
+                    files.promote(temp, cacheTarget)
+                } catch (copyError: Exception) {
+                    files.deleteTempAndProgress(temp)
+                    throw copyError
+                }
+            }
+            db.cacheDao().upsert(
+                entry.copy(pinned = false, pinReason = null, localPath = cacheTarget.absolutePath, acknowledged = false),
+            )
+            // Room now points at the cache copy; only then retire the protected copy.
+            if (!sameLocation) files.delete(current)
+            true
+        } catch (_: Exception) {
+            false
         }
-        db.cacheDao().upsert(
-            entry.copy(pinned = false, pinReason = null, localPath = cacheTarget.absolutePath, acknowledged = false),
-        )
     }
 
     data class DocSnapshot(

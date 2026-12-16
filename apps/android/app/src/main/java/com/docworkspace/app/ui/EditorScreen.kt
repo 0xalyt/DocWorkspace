@@ -3,6 +3,7 @@ package com.docworkspace.app.ui
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -62,6 +64,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -84,6 +87,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
+import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.EditorHistory
 import com.docworkspace.app.core.EditorTools
 import com.docworkspace.app.core.JsonIssue
@@ -192,6 +196,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
 
     val history = remember(target.fileId) { EditorHistory(limit = HISTORY_LIMIT) }
     val focusRequester = remember { FocusRequester() }
+    val sheetInteraction = remember { MutableInteractionSource() }
     val scrollState = rememberScrollState()
     val imeVisible = WindowInsets.isImeVisible
     val canPreview = capability == "markdown"
@@ -620,7 +625,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         if (previewing) focusManager.clearFocus()
     }
 
-    val saveVisual = saveVisual(editable, saving, dirty, state)
+    val saveVisual = saveVisual(editable, saving, dirty, state, controller.connection)
     val hostName = controller.host?.name ?: "your Windows PC"
     val folder = target.relPath.substringBeforeLast('/', "").trim('/')
     val location = if (folder.isBlank()) "Shared on $hostName" else "$folder · $hostName"
@@ -684,7 +689,11 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         target.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = DocSerif,
+                            fontSize = 17.sp,
+                            lineHeight = 22.sp,
+                        ),
                         color = DocColors.Foreground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1009,6 +1018,9 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             )
         }
 
+        val sheetMinHeight = with(LocalDensity.current) {
+            (viewportHeight.toDp() - 22.dp).coerceAtLeast(320.dp)
+        }
         Box(
             Modifier
                 .weight(1f)
@@ -1026,9 +1038,15 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 320.dp)
+                            .heightIn(min = sheetMinHeight)
                             .clip(RoundedCornerShape(14.dp))
                             .background(DocColors.Elevated)
+                            .clickable(
+                                interactionSource = sheetInteraction,
+                                indication = null,
+                                enabled = editable && !previewing,
+                                onClickLabel = "Edit document",
+                            ) { focusRequester.requestFocus() }
                             .padding(14.dp),
                     ) {
                         when {
@@ -1088,7 +1106,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             compact = imeVisible,
         )
 
-        if (editable && !imeVisible) {
+        if (editable && !imeVisible && (dirty || DocumentStateResolver.mayNeedHostAction(state))) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1096,11 +1114,13 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                QuietButton(
-                    "Save on this phone",
-                    enabled = dirty && !busy && !saving,
-                    onClick = { saveDraftNow() },
-                )
+                if (dirty) {
+                    QuietButton(
+                        "Save on this phone",
+                        enabled = !busy && !saving,
+                        onClick = { saveDraftNow() },
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 PrimaryButton(
                     text = when {
@@ -1136,7 +1156,13 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
     }
 }
 
-private fun saveVisual(editable: Boolean, saving: Boolean, dirty: Boolean, state: DocState): SaveVisual {
+private fun saveVisual(
+    editable: Boolean,
+    saving: Boolean,
+    dirty: Boolean,
+    state: DocState,
+    connection: Connection,
+): SaveVisual {
     if (!editable) return SaveVisual("Read only", Tone.MUTED)
     if (saving) return SaveVisual("Saving here…", Tone.INFO)
     if (dirty) return SaveVisual("Unsaved changes", Tone.WARNING)
@@ -1149,7 +1175,11 @@ private fun saveVisual(editable: Boolean, saving: Boolean, dirty: Boolean, state
         DocState.WAITING_TO_SYNC, DocState.PAUSED -> SaveVisual("Waiting for Windows", Tone.WARNING)
         DocState.UNKNOWN_OUTCOME -> SaveVisual("Confirming…", Tone.WARNING)
         DocState.HOST_COMMITTED_PENDING_RECONCILE -> SaveVisual("Windows saved it · confirming", Tone.INFO)
-        DocState.RECONCILED_WITH_HOST -> SaveVisual("Saved to Windows", Tone.SUCCESS)
+        DocState.RECONCILED_WITH_HOST -> if (connection != Connection.ONLINE) {
+            SaveVisual("Confirmed on Windows", Tone.MUTED)
+        } else {
+            SaveVisual("Saved to Windows", Tone.SUCCESS)
+        }
         DocState.SAVED_LOCALLY -> SaveVisual("Saved on this phone", Tone.WARNING)
         DocState.OFFLINE_PREPARED -> SaveVisual("Ready offline", Tone.MUTED)
         DocState.REMOTE, DocState.CACHED -> SaveVisual("No unsaved edits", Tone.MUTED)
@@ -1465,14 +1495,14 @@ private fun textStyle(capability: String): TextStyle = when (capability) {
     )
 
     "markdown" -> TextStyle(
-        fontFamily = FontFamily.Serif,
+        fontFamily = DocSerif,
         fontSize = 17.sp,
         lineHeight = 26.sp,
         color = DocColors.Foreground,
     )
 
     else -> TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = DocSans,
         fontSize = 16.sp,
         lineHeight = 24.sp,
         color = DocColors.Foreground,

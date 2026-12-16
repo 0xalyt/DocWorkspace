@@ -155,7 +155,7 @@ fun ScreenHeader(
     eyebrow: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
@@ -164,38 +164,42 @@ fun ScreenHeader(
                 top = DocSpacing.lg,
                 bottom = DocSpacing.lg,
             ),
-        verticalAlignment = Alignment.Bottom,
     ) {
-        Column(Modifier.weight(1f)) {
-            if (eyebrow != null) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                if (eyebrow != null) {
+                    Text(
+                        text = eyebrow.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                        color = DocColors.Faint,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                }
                 Text(
-                    text = eyebrow.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
-                    color = DocColors.Faint,
+                    text = title,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = DocColors.Foreground,
                     maxLines = 1,
-                )
-                Spacer(Modifier.height(3.dp))
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.displaySmall,
-                color = DocColors.Foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() },
-            )
-            if (subtitle != null) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DocColors.Muted,
-                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
                 )
             }
+            trailing?.invoke()
         }
-        trailing?.invoke()
+        if (subtitle != null) {
+            // Actions belong beside the title, but the state sentence belongs to
+            // the whole screen. Keeping it in the leftover width used to orphan
+            // one word ("PC") under four toolbar icons on narrow phones.
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
