@@ -176,6 +176,10 @@ describe('Files workspace', () => {
     const row = await screen.findByRole('row', { name: /Decisions\.md/ }, FIND);
     expect(row.textContent).toContain('Projects/Atlas');
     expect(api.shareFiles).toHaveBeenCalledWith('root-1');
+
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Show in folder' }, FIND));
+    await waitFor(() => expect(api.listDir).toHaveBeenCalledWith('root-1', 'Projects/Atlas'));
   });
 
   it('shows a recoverable deleted file and previews its saved copy before restore', async () => {

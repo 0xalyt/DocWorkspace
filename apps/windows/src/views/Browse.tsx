@@ -640,6 +640,19 @@ export function Browse({
     [notify],
   );
 
+  /** Leave search and land on the result inside its real folder, with the row selected. */
+  const showInFolder = useCallback(
+    (entry: Entry) => {
+      setDir(parentOf(entry.rel_path));
+      setQuery('');
+      setSelected([entry.rel_path]);
+      setAnchor(entry.rel_path);
+      setPrimary(entry.rel_path);
+      if (!detailsPinned) setShowDetails(true);
+    },
+    [detailsPinned],
+  );
+
   /** Up one folder: the same move for the button and for Backspace. */
   const goUp = useCallback(() => {
     setDir((current) => (current.includes('/') ? current.slice(0, current.lastIndexOf('/')) : ''));
@@ -1957,6 +1970,14 @@ export function Browse({
             setMenu(null);
             void revealEntry(menu.entry);
           }}
+          onShowInFolder={
+            shareSearching
+              ? () => {
+                  setMenu(null);
+                  showInFolder(menu.entry);
+                }
+              : null
+          }
           onCopy={() => {
             setMenu(null);
             void copyPath(menu.entry);
@@ -2443,6 +2464,7 @@ function ContextMenu({
   onRename,
   onMove,
   onReveal,
+  onShowInFolder,
   onCopy,
   onDelete,
 }: {
@@ -2456,6 +2478,7 @@ function ContextMenu({
   onRename: () => void;
   onMove: () => void;
   onReveal: () => void;
+  onShowInFolder: (() => void) | null;
   onCopy: () => void;
   onDelete: () => void;
 }) {
@@ -2523,6 +2546,12 @@ function ContextMenu({
           <Icon name={entry.kind === 'folder' ? 'folder' : 'file'} size={15} />
           {entry.kind === 'folder' ? 'Open folder' : 'Open'}
         </button>
+        {onShowInFolder ? (
+          <button role="menuitem" onClick={onShowInFolder}>
+            <Icon name="folder" size={15} />
+            Show in folder
+          </button>
+        ) : null}
         <button role="menuitem" onClick={onReveal} disabled={!entry.file_id}>
           <Icon name="search" size={15} />
           Show in File Explorer
