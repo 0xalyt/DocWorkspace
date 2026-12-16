@@ -858,3 +858,25 @@ Supportability cannot come at the cost of silent surveillance or accidental disc
 - Conservative redaction can remove some useful prose around paths.
 - Bounded logs mean very old events disappear. They are for recent diagnosis, not an audit archive.
 - Windows and Android keep separate local diagnostic artifacts because their failure modes and export mechanisms differ; neither sends anything automatically.
+
+---
+
+## A-34 — Remote Access Claims Require Fresh Identity-Checked Evidence
+
+**Status:** IMPLEMENTED IN ANDROID-REMOTE-ROUTE-PROOF WORK
+
+**Category:** Connectivity honesty
+
+### Decision
+- A saved route is only a route. It must never be presented as proof that remote access works.
+- A positive remote-access indication requires the pinned certificate, the same workspace id and an authenticated device response over a route classified as a private overlay.
+- A successful private-overlay probe is evidence at a point in time, not a guarantee of future reachability. The interface must use wording such as “last answered” or “answering now,” never “remote access is set up forever.”
+- A route check that receives no answer is a truthful negative result, not a pairing or certificate failure. TLS, wrong-workspace and device-authorization failures remain hard identity/access failures.
+- If the proven route is removed or the PC is unpaired, its stored proof is removed too.
+
+### Rationale
+The product can support user-managed private networks without falsely claiming that DocWorkspace configures or guarantees those networks. Evidence must be precise enough for a user to diagnose travel, sleep and VPN membership problems.
+
+### Trade-offs
+- WireGuard routes using ordinary private IPv4 ranges cannot be called private-overlay routes without interface evidence; the product remains conservative rather than guessing.
+- Proof is stored only as route plus timestamp. It cannot capture every NAT, firewall or battery-policy change that may affect the next attempt.

@@ -56,13 +56,23 @@ data class RouteAddition(
     val alreadySaved: Boolean,
 )
 
+/** Result of checking one saved or manually entered route without changing it. */
+data class RouteTest(
+    val url: String,
+    val verified: Boolean,
+    val privateNetwork: Boolean,
+    val detail: String?,
+)
+
 class Repository(
     context: Context,
     private val db: AppDatabase,
     private val files: FileStore,
     private val secrets: SecureStore,
+    private val tokenForHost: (String) -> String? = { hostId -> secrets.token(hostId) },
 ) {
     private val appContext = context.applicationContext
+    private val remoteAccess = RemoteAccessStore(context)
 
     /** Serialises journal writes with queueing so an autosave cannot slip between. */
     private val draftLock = DraftJournalLock.mutex
@@ -210,6 +220,17 @@ class Repository(
         health
     }
 
+    /** A proof may be written only while that exact route is still a visible saved route. */
+    private suspend fun recordRemoteAccessProofIfCurrent(hostId: String, route: String) {
+        HostRouteLock.mutex.withLock {
+            val current = db.hostDao().first() ?: return@withLock
+            val visible = HostAddress.routes(current.baseUrl, current.routes)
+            if (current.id == hostId && route in visible) {
+                remoteAccess.record(hostId, route)
+            }
+        }
+    }
+
     /**
      * Probes connectivity the way the product means it: TLS must match the
      * pinned certificate and an authenticated request must be accepted. Health
@@ -241,6 +262,10 @@ class Repository(
                 workingRoute = route
                 if (route != host.baseUrl || health.urls.isNotEmpty()) {
                     HostRouteStore.persistObservedRoutes(db, route, health)
+                }
+                val routeMeta = HostAddress.decodeRouteMeta(host.routeMeta) + HostRouteStore.healthRouteMeta(health)
+                if (HostAddress.routeKind(route, routeMeta[route]) == HostAddress.RouteKind.PRIVATE_OVERLAY) {
+                    recordRemoteAccessProofIfCurrent(host.id, route)
                 }
                 return@withContext ConnectionProbe.Online(route, health)
             } catch (error: Throwable) {
@@ -283,7 +308,7 @@ class Repository(
         // certificate key may turn a discovery answer into a saved route.
         val token = secrets.token(host.id).orEmpty()
         try {
-            HostApi(normalized, host.fingerprint, token, connectTimeoutMs = 2_500).health()
+            HostApi(normalized, host.fingerprint, token, connectTimeoutMs = 2_500, readTimeoutMs = 2_500).health()
         } catch (_: Throwable) {
             return@withContext false
         }
@@ -360,6 +385,54 @@ class Repository(
     }
 
     /**
+     * Checks one route without reordering or saving it. Success requires the
+     * pinned certificate, the same workspace id and an authorized device token;
+     * an unreachable route is a truthful negative result rather than an error.
+     */
+    suspend fun testHostRoute(raw: String): Result<RouteTest> = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first()
+            ?: return@withContext Result.failure(IllegalStateException("Pair with a PC first."))
+        val normalized = normalizeHostUrl(raw)
+            ?: return@withContext Result.failure(IllegalArgumentException("Use https://address:port"))
+        val routeMeta = HostAddress.decodeRouteMeta(host.routeMeta)
+        val staticPrivateNetwork = HostAddress.routeKind(normalized, routeMeta[normalized]) == HostAddress.RouteKind.PRIVATE_OVERLAY
+        val token = tokenForHost(host.id).orEmpty()
+        try {
+            val client = HostApi(normalized, host.fingerprint, token, connectTimeoutMs = 2_500, readTimeoutMs = 2_500)
+            val health = client.health()
+            if (health.hostId != host.id) {
+                return@withContext Result.failure(
+                    IllegalStateException("That address answers with a different workspace identity."),
+                )
+            }
+            client.roots()
+            val responseMeta = routeMeta + HostRouteStore.healthRouteMeta(health)
+            val privateNetwork = HostAddress.routeKind(normalized, responseMeta[normalized]) == HostAddress.RouteKind.PRIVATE_OVERLAY
+            if (privateNetwork) recordRemoteAccessProofIfCurrent(host.id, normalized)
+            Result.success(RouteTest(normalized, verified = true, privateNetwork = privateNetwork, detail = null))
+        } catch (error: Throwable) {
+            if (HostAddress.isRouteMiss(error)) {
+                Result.success(
+                    RouteTest(
+                        normalized,
+                        verified = false,
+                        privateNetwork = staticPrivateNetwork,
+                        detail = "No answer arrived. The PC may be asleep, DocWorkspace may be closed, or this network cannot carry that route.",
+                    ),
+                )
+            } else {
+                Result.failure(HostFailure.from(error))
+            }
+        }
+    }
+
+    /** The latest proof that a private-network route reached this pinned PC. */
+    suspend fun remoteAccessProof(): RemoteAccessProof? = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: return@withContext null
+        remoteAccess.proof(host.id)
+    }
+
+    /**
      * Removes one fallback route. The last route cannot be removed because an
      * empty route list would make the paired PC impossible to find even though
      * its trusted identity remains on the phone.
@@ -394,6 +467,7 @@ class Repository(
                 ),
             )
             if (workingRoute == normalized) workingRoute = null
+            if (remoteAccess.proof(host.id)?.route == normalized) remoteAccess.clear(host.id)
             Result.success(normalized)
         }
     }
@@ -510,6 +584,7 @@ class Repository(
             db.hostDao().clear()
             db.shareDao().clear()
             secrets.clearToken(host.id)
+            remoteAccess.clear(host.id)
         }
         db.cacheDao().all().forEach {
             files.delete(File(it.localPath))

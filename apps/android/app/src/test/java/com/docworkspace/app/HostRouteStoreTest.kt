@@ -9,6 +9,7 @@ import com.docworkspace.app.data.FileStore
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.data.HostRouteStore
 import com.docworkspace.app.net.HealthDto
+import com.docworkspace.app.data.RemoteAccessStore
 import com.docworkspace.app.data.Repository
 import com.docworkspace.app.data.SecureStore
 import kotlinx.coroutines.runBlocking
@@ -35,7 +36,7 @@ class HostRouteStoreTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = Repository(context, db, FileStore(context), SecureStore(context))
+        repo = Repository(context, db, FileStore(context), SecureStore(context), tokenForHost = { "test-token" })
     }
 
     @After
@@ -149,4 +150,34 @@ class HostRouteStoreTest {
         assertTrue(removed.isFailure)
         assertEquals(lan, db.hostDao().first()!!.baseUrl)
     }
+
+    @Test
+    fun checkingAnUnreachablePrivateRouteIsTruthfulAndDoesNotCreateProof() = runBlocking {
+        val lan = "https://lan.example:47821"
+        saveHost(listOf(lan))
+        val overlay = "https://garv-pc.tailnet.ts.net:47821"
+
+        val result = repo.testHostRoute(overlay)
+
+        assertTrue(result.isSuccess)
+        val test = result.getOrThrow()
+        assertEquals(false, test.verified)
+        assertEquals(true, test.privateNetwork)
+        assertTrue(test.detail.orEmpty().contains("No answer"))
+        assertEquals(null, repo.remoteAccessProof())
+    }
+
+    @Test
+    fun removingTheProvenRouteClearsItsRemoteAccessProof() = runBlocking {
+        val lan = "https://lan.example:47821"
+        val overlay = "https://garv-pc.tailnet.ts.net:47821"
+        saveHost(listOf(lan, overlay))
+        RemoteAccessStore(context).record("host", overlay, at = 99)
+
+        val removed = repo.removeHostRoute(overlay)
+
+        assertTrue(removed.isSuccess)
+        assertEquals(null, repo.remoteAccessProof())
+    }
+
 }

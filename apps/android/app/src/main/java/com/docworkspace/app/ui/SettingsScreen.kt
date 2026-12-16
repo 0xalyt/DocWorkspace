@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -127,17 +128,34 @@ fun SettingsScreen(controller: AppController) {
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton(
-                            text = if (controller.syncing) "Syncing…" else "Sync now",
-                            modifier = Modifier.weight(1f),
-                            enabled = !controller.syncing && host != null,
-                            onClick = { controller.syncNow(force = true, manual = true) },
-                        )
-                        QuietButton(
-                            if (controller.connection == Connection.CHECKING) "Checking…" else "Check connection",
-                            enabled = !controller.syncing,
-                        ) { controller.checkConnection() }
+                    val compactSyncButtons = LocalConfiguration.current.screenWidthDp < 360
+                    if (compactSyncButtons) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            PrimaryButton(
+                                text = if (controller.syncing) "Syncing…" else "Sync now",
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !controller.syncing && host != null,
+                                onClick = { controller.syncNow(force = true, manual = true) },
+                            )
+                            QuietButton(
+                                if (controller.connection == Connection.CHECKING) "Checking…" else "Check connection",
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !controller.syncing,
+                            ) { controller.checkConnection() }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PrimaryButton(
+                                text = if (controller.syncing) "Syncing…" else "Sync now",
+                                modifier = Modifier.weight(1f),
+                                enabled = !controller.syncing && host != null,
+                                onClick = { controller.syncNow(force = true, manual = true) },
+                            )
+                            QuietButton(
+                                if (controller.connection == Connection.CHECKING) "Checking…" else "Check connection",
+                                enabled = !controller.syncing,
+                            ) { controller.checkConnection() }
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     DividerLine()
@@ -258,17 +276,31 @@ fun SettingsScreen(controller: AppController) {
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (active) DocColors.Success else DocColors.Muted,
                                     )
-                                }
-                                if (knownRoutes.size > 1 && !active) {
-                                    Text(
-                                        "Remove",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = DocColors.Danger,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(DocRadii.sm))
-                                            .pressable(label = "Remove $route") { confirmRemoveRoute = route }
-                                            .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text(
+                                            if (controller.testingRoute == route) "Checking…" else "Check",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (controller.testingRoute == null) DocColors.Accent else DocColors.Faint,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(DocRadii.sm))
+                                                .pressable(
+                                                    label = "Check $route",
+                                                    enabled = controller.testingRoute == null,
+                                                ) { controller.testHostRoute(route) }
+                                                .padding(top = 6.dp, bottom = 6.dp),
+                                        )
+                                        if (knownRoutes.size > 1 && !active) {
+                                            Text(
+                                                "Remove",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = DocColors.Danger,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(DocRadii.sm))
+                                                    .pressable(label = "Remove $route") { confirmRemoveRoute = route }
+                                                    .padding(top = 6.dp, bottom = 6.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -282,9 +314,20 @@ fun SettingsScreen(controller: AppController) {
                         DividerLine()
                         Spacer(Modifier.height(10.dp))
                         val manualPrivateRoutes = privateRoutes.filter { it in manualRoutes }
+                        val proof = controller.remoteAccessProof
                         when {
+                            controller.activeRouteKind == HostAddress.RouteKind.PRIVATE_OVERLAY -> Text(
+                                "A private-network route is answering now with the pinned certificate. This is strong evidence remote access can work; it is still not a guarantee that every future network will allow it.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Success,
+                            )
+                            proof != null -> Text(
+                                "A private-network route last answered ${SimpleDateFormat("d MMM, HH:mm", Locale.US).format(Date(proof.verifiedAt))}: ${proof.route}. This is evidence, not a promise that it answers right now.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Success,
+                            )
                             manualPrivateRoutes.isNotEmpty() -> Text(
-                                "A private-network address you added is saved. It has not proven remote reachability until it answers away from home.",
+                                "A private-network address you added is saved. It has not proven remote reachability until it answers with the pinned certificate.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Warning,
                             )

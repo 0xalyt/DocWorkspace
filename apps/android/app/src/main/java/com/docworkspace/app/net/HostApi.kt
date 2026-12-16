@@ -77,6 +77,7 @@ class HostApi(
     fingerprint: String,
     private val token: String? = null,
     connectTimeoutMs: Long = 8_000,
+    readTimeoutMs: Long = 30_000,
 ) : MetadataRefreshClient {
     val baseUrl: String = baseUrl.trimEnd('/')
 
@@ -110,7 +111,7 @@ class HostApi(
             // a hostname check can only produce false rejections.
             .hostnameVerifier { _, _ -> true }
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
     }
