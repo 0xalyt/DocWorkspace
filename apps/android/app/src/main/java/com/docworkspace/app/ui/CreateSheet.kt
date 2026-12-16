@@ -16,11 +16,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,6 +47,7 @@ fun PendingCreateRow(
     op: OutboxEntity,
     destination: String,
     onRetry: () -> Unit,
+    onRename: () -> Unit,
     onDiscard: () -> Unit,
 ) {
     val folder = op.kind == "create_folder"
@@ -118,8 +121,13 @@ fun PendingCreateRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (op.state == "FAILED") {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    QuietButton("Rename", onClick = onRename)
+                    QuietButton("Retry", onClick = onRetry)
+                }
+            }
         }
-        if (op.state == "FAILED") QuietButton("Retry", onClick = onRetry)
         if (op.state == "FAILED" || op.state == "QUEUED") {
             IconAction(
                 icon = DocIconKind.Close,
@@ -128,6 +136,75 @@ fun PendingCreateRow(
             )
         }
     }
+}
+
+/**
+ * Renaming a refused creation changes user intent, so it must become a new PC
+ * operation rather than mutating the rejected operation id in place.
+ */
+@Composable
+fun RenameCreateDialog(
+    op: OutboxEntity,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+) {
+    var name by remember(op.opId) { mutableStateOf(op.fileName) }
+    val folder = op.kind == "create_folder"
+    val trimmed = name.trim()
+    val problem = if (trimmed == op.fileName) null else NewItemName.problem(trimmed, folder)
+    val unchanged = trimmed == op.fileName
+    val canSubmit = trimmed.isNotBlank() && problem == null && !unchanged
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(DocRadii.xl),
+        containerColor = DocColors.Elevated,
+        title = {
+            Text(
+                if (folder) "Rename before creating folder" else "Rename before creating file",
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    "The refused operation stays in history on the PC. This queues a fresh create with the new name; the saved bytes do not need to be copied again.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                )
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(if (folder) "Folder name" else "File name") },
+                    singleLine = true,
+                    isError = problem != null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (problem != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        problem,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Warning,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSubmit,
+                onClick = { onRename(trimmed) },
+            ) {
+                Text("Rename and queue", color = if (canSubmit) DocColors.Accent else DocColors.Faint)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = DocColors.Muted)
+            }
+        },
+    )
 }
 
 /**

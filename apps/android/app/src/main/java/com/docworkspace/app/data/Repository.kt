@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import com.docworkspace.app.core.DocSignals
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ImportPlan
+import com.docworkspace.app.core.NewItemName
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.OutboxState
@@ -1939,6 +1940,83 @@ class Repository(
     }
 
     suspend fun pendingCreates(): List<OutboxEntity> = db.outboxDao().creates()
+
+    data class RenameCreateResult(
+        val renamed: Boolean,
+        val newOpId: String? = null,
+        val reason: String? = null,
+    )
+
+    /**
+     * A collision/refusal is not a dead end. Changing the requested name is a
+     * new host operation, not a mutation of the rejected op id: the PC's op
+     * ledger is allowed to remember the old rejection forever. Binary payload
+     * ownership moves atomically at the database level; the bytes themselves
+     * never need to be copied again.
+     */
+    suspend fun renameFailedCreate(opId: String, requestedName: String): RenameCreateResult = importLock.withLock {
+        withContext(Dispatchers.IO) {
+            val op = db.outboxDao().find(opId)
+                ?: return@withContext RenameCreateResult(false, reason = "That creation is no longer waiting on this phone.")
+            if (op.state != "FAILED") {
+                return@withContext RenameCreateResult(false, reason = "Only a creation that has already failed can be renamed safely.")
+            }
+            if (op.kind != "create_file" && op.kind != "create_folder") {
+                return@withContext RenameCreateResult(false, reason = "Only new files and folders can be renamed before creation.")
+            }
+            if (op.payloadSentBytes > 0) {
+                return@withContext RenameCreateResult(
+                    false,
+                    reason = "The PC has already confirmed part of this upload. Discard it and import again with the new name instead.",
+                )
+            }
+            val name = requestedName.trim()
+            NewItemName.problem(name, op.kind == "create_folder")?.let {
+                return@withContext RenameCreateResult(false, reason = it)
+            }
+            val collision = db.outboxDao().creates().any {
+                it.opId != op.opId &&
+                    it.rootId == op.rootId &&
+                    it.dirPath == op.dirPath &&
+                    it.fileName.equals(name, ignoreCase = true) &&
+                    it.state != "FAILED"
+            }
+            if (collision) {
+                return@withContext RenameCreateResult(
+                    false,
+                    reason = "A file with that name is already waiting to be created here.",
+                )
+            }
+            if (op.payloadPath.isNotBlank()) {
+                val valid = runCatching {
+                    val payload = OutboxPayload.backingFileFor(op)
+                    op.payloadSha256.length != 64 || sha256File(payload).equals(op.payloadSha256, ignoreCase = true)
+                }.getOrDefault(false)
+                if (!valid) {
+                    return@withContext RenameCreateResult(
+                        false,
+                        reason = "The saved bytes changed before they reached the PC. Discard this copy and share or import the file again.",
+                    )
+                }
+            }
+            val newOpId = UUID.randomUUID().toString()
+            db.withTransaction {
+                db.outboxDao().upsert(
+                    op.copy(
+                        opId = newOpId,
+                        fileName = name,
+                        state = "QUEUED",
+                        attempts = 0,
+                        lastError = null,
+                        lastAttemptAt = 0,
+                        payloadSentBytes = 0,
+                    ),
+                )
+                db.outboxDao().delete(op.opId)
+            }
+            RenameCreateResult(true, newOpId = newOpId)
+        }
+    }
 
     /**
      * Discards a create that has not become uncertain. FAILED is terminal;
