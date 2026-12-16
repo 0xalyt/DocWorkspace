@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
-import { routeKind, routeKindLabel, shortFingerprint, timeAgo } from '../format';
+import { plural, routeKind, routeKindLabel, shortFingerprint, timeAgo } from '../format';
 import type { Device, HostInfo, PairingSession, Root } from '../types';
 
 interface Props {
@@ -124,6 +124,10 @@ export function Devices({ host }: Props) {
 
   const remaining = session ? Math.max(0, Math.floor((session.expires_at - now) / 1000)) : 0;
   const expired = session !== null && remaining === 0;
+  const advertisedRoutes = host?.urls?.length ? host.urls : host?.url ? [host.url] : [];
+  const privateRoutes = advertisedRoutes.filter((url) => routeKind(url) === 'private');
+  const customRoutes = advertisedRoutes.filter((url) => routeKind(url) === 'custom');
+  const remoteRoutes = [...privateRoutes, ...customRoutes];
   const active = devices.filter((d) => !d.revoked);
   const revoked = devices.filter((d) => d.revoked);
   const rootNames = new Map(roots.map((root) => [root.root_id, root.name]));
@@ -325,9 +329,8 @@ export function Devices({ host }: Props) {
                 <h2>Pair a phone</h2>
                 <p className="small faint" style={{ marginTop: 3, maxWidth: '58ch' }}>
                   A pairing code is valid for five minutes and works once. Generate one when the
-                  phone is already open on the scanning screen. If the phone is away from this
-                  network, both devices first need the same private network (for example Tailscale
-                  or WireGuard); the code then carries that route too.
+                  phone is already open on the scanning screen. Remote access has its own checklist
+                  below.
                 </p>
                 <button
                   className="btn btn-primary btn-sm"
@@ -341,6 +344,61 @@ export function Devices({ host }: Props) {
             </div>
           </section>
         )}
+
+        {host ? (
+          <section className="card card-pad" aria-label="Remote access">
+            <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}>
+              <span className="icon-box" style={{ width: 38, height: 38, borderRadius: 11 }}>
+                <Icon name="devices" size={18} />
+              </span>
+              <div className="grow">
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h2>Remote access</h2>
+                  {privateRoutes.length ? (
+                    <Badge tone="success">Private route available</Badge>
+                  ) : customRoutes.length ? (
+                    <Badge>Custom route available</Badge>
+                  ) : (
+                    <Badge tone="warning">Not set up</Badge>
+                  )}
+                </div>
+                {privateRoutes.length ? (
+                  <p className="small faint" style={{ marginTop: 5, maxWidth: '64ch' }}>
+                    This PC is advertising {plural(privateRoutes.length, 'private-network address', 'private-network addresses')}.
+                    Pair or reconnect through it while the phone and PC are both online on that private
+                    network. DocWorkspace does not claim outside connectivity until such a connection
+                    actually succeeds.
+                  </p>
+                ) : customRoutes.length ? (
+                  <p className="small faint" style={{ marginTop: 5, maxWidth: '64ch' }}>
+                    This PC has a non-local address, but DocWorkspace cannot tell whether your network
+                    forwards it safely. A private network such as Tailscale or WireGuard is the
+                    recommended route away from home.
+                  </p>
+                ) : (
+                  <p className="small faint" style={{ marginTop: 5, maxWidth: '64ch' }}>
+                    Local Wi-Fi pairing does not by itself make this PC reachable away from home.
+                    Install the same private network on this PC and the phone (for example Tailscale),
+                    then generate a new pairing code so its address is carried to the phone.
+                  </p>
+                )}
+                {remoteRoutes.length ? (
+                  <div className="stack" style={{ gap: 6, marginTop: 9 }}>
+                    {remoteRoutes.slice(0, 3).map((url) => (
+                      <div className="pair-hand-row" key={url}>
+                        <span className="pair-hand-label">{routeKindLabel(routeKind(url))}</span>
+                        <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
+                        <button className="btn btn-sm btn-ghost" onClick={() => void copy(url)}>
+                          {copied === url ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </section>
+        ) : null}
 
         <section className="card" aria-label="Paired devices">
           <div className="section-head card-pad" style={{ paddingBottom: 8 }}>
