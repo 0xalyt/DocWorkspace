@@ -97,7 +97,6 @@ import com.docworkspace.app.core.TextEdit
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.Repository
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,8 +104,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Quiet time after the last keystroke before the durable draft is written. */
-private const val AUTOSAVE_DELAY_MS = 500L
 private const val LARGE_DOC_CHARS = 200_000
 private const val SAVEABLE_TEXT_CHARS = 200_000
 private const val HISTORY_LIMIT = 50
@@ -257,18 +254,20 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         if (controller.lastSyncedAt != null) refreshState()
     }
 
-    // Local, debounced journal save. The snapshot is captured before the wait:
-    // if typing continued, the newest effect writes it; this effect never marks
-    // a newer buffer as saved than the bytes it actually wrote.
+    // Local journal save starts immediately after the change. There is no
+    // deliberate quiet window in which visible text exists only in memory:
+    // atomic replacement means even a kill during the write leaves the prior
+    // complete journal rather than a truncated one. If a newer keystroke
+    // cancels this effect before its write starts, nothing is lost: the newer
+    // effect carries the newer bytes. Once a blocking write starts it is allowed
+    // to finish, so cancellation cannot cut a journal file in half.
     LaunchedEffect(field.text, loading, editable) {
         if (loading || !editable) return@LaunchedEffect
         if (field.text == baseline) return@LaunchedEffect
         val pending = field.text
-        delay(AUTOSAVE_DELAY_MS)
-        if (field.text != pending) return@LaunchedEffect
         saving = true
         try {
-            withContext(Dispatchers.IO + NonCancellable) {
+            withContext(Dispatchers.IO) {
                 repo.saveDraft(target.fileId, baseRev, pending)
             }
             if (field.text == pending) {
@@ -276,6 +275,12 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 savedAt = System.currentTimeMillis()
                 state = withContext(Dispatchers.IO) { repo.stateFor(target.fileId) }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The bytes remain visibly unsaved instead of silently pretending
+            // the journal write succeeded. The next keystroke or lifecycle
+            // flush tries again.
         } finally {
             saving = false
         }

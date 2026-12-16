@@ -36,6 +36,14 @@ class FileStore(context: Context) {
 
     fun journalFile(fileId: String): File = File(journalDir, "$fileId.md")
 
+    /** Base revision beside the journal bytes, so an orphaned draft can be restored truthfully. */
+    fun journalMetaFile(fileId: String): File = File(journalDir, "$fileId.meta")
+
+    fun deleteJournal(fileId: String) {
+        delete(journalFile(fileId))
+        delete(journalMetaFile(fileId))
+    }
+
     /** Durable bytes for a queued binary import, named by op id rather than file name. */
     fun payloadFile(opId: String): File = File(payloadDir, "$opId.bin")
 
@@ -144,6 +152,39 @@ class FileStore(context: Context) {
     }
 
     fun writeSynced(target: File, text: String) = writeSynced(target, text.toByteArray(Charsets.UTF_8))
+
+    private fun syncDirectory(directory: File?) {
+        if (directory == null) return
+        val fd = runCatching {
+            android.system.Os.open(directory.absolutePath, android.system.OsConstants.O_RDONLY, 0)
+        }.getOrNull() ?: return
+        try {
+            runCatching { android.system.Os.fsync(fd) }
+        } finally {
+            runCatching { android.system.Os.close(fd) }
+        }
+    }
+
+    /**
+     * Durable whole-file replacement: write and fsync a sibling first, then
+     * rename over the old journal. A process kill during the write leaves the
+     * previous complete snapshot instead of a truncated journal.
+     */
+    fun writeAtomicSynced(target: File, bytes: ByteArray) {
+        target.parentFile?.mkdirs()
+        val temp = File(target.parentFile, ".${target.name}.write")
+        try {
+            writeSynced(temp, bytes)
+        } catch (error: Exception) {
+            temp.delete()
+            throw error
+        }
+        promote(temp, target)
+        syncDirectory(target.parentFile)
+    }
+
+    fun writeAtomicSynced(target: File, text: String) =
+        writeAtomicSynced(target, text.toByteArray(Charsets.UTF_8))
 
     fun readText(target: File): String? =
         if (target.isFile) String(target.readBytes(), Charsets.UTF_8) else null

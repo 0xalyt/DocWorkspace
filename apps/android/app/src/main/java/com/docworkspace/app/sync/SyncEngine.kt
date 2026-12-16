@@ -9,6 +9,7 @@ import com.docworkspace.app.data.AppDatabase
 import com.docworkspace.app.data.CacheEntry
 import com.docworkspace.app.data.ConflictEntity
 import com.docworkspace.app.data.DraftEntity
+import com.docworkspace.app.data.DraftJournalLock
 import com.docworkspace.app.data.FileStore
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.data.OutboxEntity
@@ -107,35 +108,40 @@ class SyncEngine(
      * removed instead.
      */
     suspend fun adoptUnqueuedDrafts(): Int {
-        val held = db.outboxDao().all().map { it.fileId }.toSet()
         var adopted = 0
-        for (draft in db.draftDao().all()) {
-            if (draft.fileId in held) continue
-            val confirmed = db.cacheDao().find(draft.fileId)
-            if (confirmed != null && confirmed.acknowledged && confirmed.localPath.isNotBlank()) {
-                val stored = runCatching {
-                    java.io.File(confirmed.localPath).readBytes()
-                }.getOrNull()
-                if (stored != null && stored.contentEquals(draft.content.toByteArray(Charsets.UTF_8))) {
-                    db.draftDao().delete(draft.fileId)
-                    files.delete(files.journalFile(draft.fileId))
-                    continue
+        // A new keystroke must not land between the equality check and the
+        // delete/queue decision; that interleaving used to be able to discard
+        // or freeze the wrong snapshot while the editor was writing.
+        DraftJournalLock.mutex.withLock {
+            val held = db.outboxDao().all().map { it.fileId }.toSet()
+            for (draft in db.draftDao().all()) {
+                if (draft.fileId in held) continue
+                val confirmed = db.cacheDao().find(draft.fileId)
+                if (confirmed != null && confirmed.acknowledged && confirmed.localPath.isNotBlank()) {
+                    val stored = runCatching {
+                        java.io.File(confirmed.localPath).readBytes()
+                    }.getOrNull()
+                    if (stored != null && stored.contentEquals(draft.content.toByteArray(Charsets.UTF_8))) {
+                        db.draftDao().delete(draft.fileId)
+                        files.deleteJournal(draft.fileId)
+                        continue
+                    }
                 }
+                db.outboxDao().upsert(
+                    OutboxEntity(
+                        opId = UUID.randomUUID().toString(),
+                        fileId = draft.fileId,
+                        baseRev = draft.baseRev,
+                        content = draft.content,
+                        hostHash = null,
+                        state = "QUEUED",
+                        attempts = 0,
+                        lastError = null,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+                adopted++
             }
-            db.outboxDao().upsert(
-                OutboxEntity(
-                    opId = UUID.randomUUID().toString(),
-                    fileId = draft.fileId,
-                    baseRev = draft.baseRev,
-                    content = draft.content,
-                    hostHash = null,
-                    state = "QUEUED",
-                    attempts = 0,
-                    lastError = null,
-                    createdAt = System.currentTimeMillis(),
-                ),
-            )
-            adopted++
         }
         return adopted
     }
@@ -576,31 +582,40 @@ class SyncEngine(
             ),
         )
         db.outboxDao().delete(op.opId)
-        val draft = db.draftDao().find(op.fileId)
-        if (draft != null) {
-            if (draft.content == op.content) {
-                db.draftDao().delete(op.fileId)
-            } else {
-                // An autosave landed while this operation was in flight. Keeping
-                // it only as a draft left the newest text unsent until the next
-                // keystroke, so the PC stayed behind. Queue it under its own op
-                // id against the revision the PC just confirmed; the fresh id
-                // is required because this one is already committed.
-                val updated = draft.copy(baseRev = newRev)
-                db.draftDao().upsert(updated)
-                db.outboxDao().upsert(
-                    OutboxEntity(
-                        opId = UUID.randomUUID().toString(),
-                        fileId = op.fileId,
-                        baseRev = newRev,
-                        content = updated.content,
-                        hostHash = null,
-                        state = "QUEUED",
-                        attempts = 0,
-                        lastError = null,
-                        createdAt = System.currentTimeMillis(),
-                    ),
-                )
+        DraftJournalLock.mutex.withLock {
+            val draft = db.draftDao().find(op.fileId)
+            if (draft != null) {
+                if (draft.content == op.content) {
+                    // Both representations must retire together. Leaving the
+                    // atomic journal behind would resurrect an edit the PC has
+                    // already committed as though it were still unsent work.
+                    files.deleteJournal(op.fileId)
+                    db.draftDao().delete(op.fileId)
+                } else {
+                    // An autosave landed while this operation was in flight. Keeping
+                    // it only as a draft left the newest text unsent until the next
+                    // keystroke, so the PC stayed behind. Queue it under its own op
+                    // id against the revision the PC just confirmed; the fresh id
+                    // is required because this one is already committed. Rebase the
+                    // journal metadata first so crash recovery cannot revive it
+                    // against the old revision.
+                    val updated = draft.copy(baseRev = newRev)
+                    files.writeAtomicSynced(files.journalMetaFile(op.fileId), newRev.toString())
+                    db.draftDao().upsert(updated)
+                    db.outboxDao().upsert(
+                        OutboxEntity(
+                            opId = UUID.randomUUID().toString(),
+                            fileId = op.fileId,
+                            baseRev = newRev,
+                            content = updated.content,
+                            hostHash = null,
+                            state = "QUEUED",
+                            attempts = 0,
+                            lastError = null,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
             }
         }
     }
@@ -717,15 +732,19 @@ class SyncEngine(
             lastError = null,
             createdAt = System.currentTimeMillis(),
         )
-        db.outboxDao().upsert(op)
-        db.draftDao().upsert(
-            DraftEntity(
-                fileId = conflict.fileId,
-                baseRev = conflict.hostRev,
-                content = conflict.localContent,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        DraftJournalLock.mutex.withLock {
+            files.writeAtomicSynced(files.journalMetaFile(conflict.fileId), conflict.hostRev.toString())
+            files.writeAtomicSynced(files.journalFile(conflict.fileId), conflict.localContent)
+            db.draftDao().upsert(
+                DraftEntity(
+                    fileId = conflict.fileId,
+                    baseRev = conflict.hostRev,
+                    content = conflict.localContent,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+            db.outboxDao().upsert(op)
+        }
         val report = syncPending()
         // Only a deleted outbox row proves the PC took these bytes: reconcile
         // removes it after an APPLIED reply. A row still queued, unknown or
@@ -784,9 +803,11 @@ class SyncEngine(
         // rebuild the rejected edit as a new draft. Both representations of the
         // losing main-document edit must retire together; the separate host
         // conflict file is the retained copy.
-        files.delete(files.journalFile(conflict.fileId))
-        db.draftDao().delete(conflict.fileId)
-        db.outboxDao().activeFor(conflict.fileId)?.let { db.outboxDao().delete(it.opId) }
+        DraftJournalLock.mutex.withLock {
+            files.deleteJournal(conflict.fileId)
+            db.draftDao().delete(conflict.fileId)
+            db.outboxDao().activeFor(conflict.fileId)?.let { db.outboxDao().delete(it.opId) }
+        }
         retireResolvedConflictOps(conflict.fileId)
         db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
         return true
