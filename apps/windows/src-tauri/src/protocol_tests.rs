@@ -1108,6 +1108,31 @@ async fn host_protocol_end_to_end() {
     assert_eq!(collision["error"], "NAME_TAKEN");
     assert_eq!(std::fs::read(&created_path).unwrap(), pdf_bytes);
 
+    // Identical bytes do not make a fresh operation idempotent: only replaying
+    // the same durable intent may adopt the target. Otherwise two empty files
+    // would make every same-name creation look successful.
+    let (_, same_bytes_collision) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-create-same-bytes-collision",
+                "kind": "create_file",
+                "root_id": root.root_id.clone(),
+                "dir_path": "Phone uploads",
+                "name": "Report 2026.11.pdf",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(pdf_bytes),
+                "content_hash": util::blake3_hex(pdf_bytes),
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(same_bytes_collision["status"], "REJECTED");
+    assert_eq!(same_bytes_collision["error"], "NAME_TAKEN");
+    assert_eq!(std::fs::read(&created_path).unwrap(), pdf_bytes);
+
     // A name can never escape the share.
     let (_, traversal) = send(
         &router,
@@ -2049,6 +2074,48 @@ async fn host_protocol_end_to_end() {
         b"# hello\n"
     );
 
+    // The Windows window uses the same collision-refusing creation operation
+    // as a phone, including its View-only guard. It is not a privileged local
+    // shortcut around shared-folder rules.
+    let pc_created = crate::commands::create_entry(
+        root.root_id.clone(),
+        "notes".into(),
+        "PC note.md".into(),
+        "create_file".into(),
+    )
+    .expect("local create command returns an operation result");
+    assert_eq!(pc_created["status"], "APPLIED", "got {pc_created}");
+    assert_eq!(std::fs::read(root_dir.join("notes/PC note.md")).unwrap(), b"");
+    let pc_duplicate = crate::commands::create_entry(
+        root.root_id.clone(),
+        "notes".into(),
+        "PC note.md".into(),
+        "create_file".into(),
+    )
+    .expect("duplicate create returns a rejection result");
+    assert_eq!(pc_duplicate["status"], "REJECTED");
+    assert_eq!(pc_duplicate["error"], "NAME_TAKEN");
+    let pc_folder = crate::commands::create_entry(
+        root.root_id.clone(),
+        "notes".into(),
+        "PC folder".into(),
+        "create_folder".into(),
+    )
+    .expect("local folder creation returns an operation result");
+    assert_eq!(pc_folder["status"], "APPLIED", "got {pc_folder}");
+    assert!(root_dir.join("notes/PC folder").is_dir());
+    index::set_access_mode(&root.root_id, "VIEW").unwrap();
+    assert!(crate::commands::create_entry(
+        root.root_id.clone(),
+        "notes".into(),
+        "blocked.md".into(),
+        "create_file".into(),
+    )
+    .is_err());
+    assert!(!root_dir.join("notes/blocked.md").exists());
+    index::set_access_mode(&root.root_id, "EDIT").unwrap();
+
+    // Revocation takes effect immediately.
     // Revocation takes effect immediately.
     db::db()
         .conn()

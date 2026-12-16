@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   renameEntry: vi.fn(),
   moveEntry: vi.fn(),
   deleteEntry: vi.fn(),
+  createEntry: vi.fn(),
   errorText: (error: unknown) => String(error),
 }));
 
@@ -118,6 +119,54 @@ beforeEach(() => {
 const FIND = { timeout: 4000 };
 
 describe('Files workspace', () => {
+
+  it('creates an empty text file in the visible folder without overwriting a taken name', async () => {
+    api.createEntry.mockResolvedValue({
+      status: 'APPLIED',
+      op_id: 'op-create',
+      file_id: 'file-created',
+      new_rev: 1,
+      content_hash: 'empty-hash',
+      size: 0,
+      name: 'Meeting notes.md',
+      kind: 'create_file',
+    });
+    const { notify } = renderBrowse();
+    await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+
+    fireEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    const input = within(dialog).getByLabelText('Name') as HTMLInputElement;
+    expect(input.value).toBe('New note.md');
+    fireEvent.change(input, { target: { value: 'Meeting notes.md' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+
+    await waitFor(() =>
+      expect(api.createEntry).toHaveBeenCalledWith('root-1', '', 'Meeting notes.md', 'create_file'),
+    );
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith('Empty text file created · Meeting notes.md', 'success'),
+    );
+  });
+
+  it('keeps a creation rejection visible instead of pretending the item exists', async () => {
+    api.createEntry.mockResolvedValue({
+      status: 'REJECTED',
+      op_id: 'op-create',
+      error: 'NAME_TAKEN',
+      detail: 'a different file with that name already exists in the folder',
+    });
+    renderBrowse();
+    await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+
+    fireEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(api.createEntry).toHaveBeenCalled());
+    expect(await within(dialog).findByText(/already exists/, {}, FIND)).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
 
   it('polls the small host index fingerprint for the open share', async () => {
     renderBrowse();

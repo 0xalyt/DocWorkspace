@@ -75,6 +75,20 @@ export interface DocumentView {
   editable: boolean;
 }
 
+export type CreateResult =
+  | {
+      status: 'APPLIED';
+      op_id: string;
+      file_id: string;
+      new_rev: number;
+      content_hash: string;
+      size: number;
+      name: string;
+      kind: 'create_file' | 'create_folder';
+    }
+  | { status: 'REJECTED'; op_id: string; error: string; detail: string }
+  | { status: 'CONFLICT' | 'UNKNOWN_RECOVERY'; op_id: string; error?: string; detail?: string };
+
 export type SaveResult =
   | {
       status: 'APPLIED';

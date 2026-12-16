@@ -188,6 +188,7 @@ export function Browse({
   const [renaming, setRenaming] = useState<Entry | null>(null);
   const [moving, setMoving] = useState<Entry | null>(null);
   const [deleting, setDeleting] = useState<Entry[] | null>(null);
+  const [creating, setCreating] = useState(false);
   const firstScan = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -1275,6 +1276,21 @@ export function Browse({
               })}
             </div>
             <div className="spacer" />
+            <button
+              className="btn btn-sm"
+              onClick={() => setCreating(true)}
+              disabled={!editableRoot || currentRoot?.kind === 'file'}
+              title={
+                currentRoot?.kind === 'file'
+                  ? 'A single-file share has no folder to create inside'
+                  : editableRoot
+                    ? 'Create an empty text file or folder here'
+                    : 'This share is View only or paused'
+              }
+            >
+              <Icon name="plus" size={14} />
+              New
+            </button>
             {dir ? (
               <button className="btn btn-sm btn-ghost" onClick={goUp}>
                 Up
@@ -2014,6 +2030,30 @@ export function Browse({
         />
       ) : null}
 
+      {creating && rootId ? (
+        <CreateDialog
+          rootId={rootId}
+          dir={dir}
+          onClose={() => setCreating(false)}
+          onDone={(result) => {
+            setCreating(false);
+            const relPath = dir ? `${dir}/${result.name}` : result.name;
+            setReloadKey((value) => value + 1);
+            if (result.kind === 'create_folder') {
+              clearSelection();
+              setDir(relPath);
+              notify(`Folder created · ${result.name}`, 'success');
+            } else {
+              setSelected([relPath]);
+              setAnchor(relPath);
+              setPrimary(relPath);
+              if (!detailsPinned) setShowDetails(true);
+              notify(`Empty text file created · ${result.name}`, 'success');
+            }
+          }}
+        />
+      ) : null}
+
       {renaming && rootId ? (
         <RenameDialog
           entry={renaming}
@@ -2166,6 +2206,125 @@ export function Browse({
 /* ------------------------------------------------------------------ */
 /* Dialogs and the context menu                                        */
 /* ------------------------------------------------------------------ */
+
+function CreateDialog({
+  rootId,
+  dir,
+  onClose,
+  onDone,
+}: {
+  rootId: string;
+  dir: string;
+  onClose: () => void;
+  onDone: (result: { kind: 'create_file' | 'create_folder'; name: string }) => void;
+}) {
+  const [kind, setKind] = useState<'create_file' | 'create_folder'>('create_file');
+  const [name, setName] = useState('New note.md');
+  const [nameEdited, setNameEdited] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const node = inputRef.current;
+    if (!node) return;
+    node.focus();
+    const dot = kind === 'create_file' ? name.lastIndexOf('.') : -1;
+    node.setSelectionRange(0, dot > 0 ? dot : name.length);
+  }, [kind]);
+
+  const chooseKind = (next: 'create_file' | 'create_folder') => {
+    setKind(next);
+    if (!nameEdited) setName(next === 'create_file' ? 'New note.md' : 'New folder');
+  };
+
+  const submit = async () => {
+    if (busy) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError('Enter a name.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.createEntry(rootId, dir, trimmed, kind);
+      if (result.status === 'APPLIED') {
+        onDone({ kind, name: trimmed });
+      } else {
+        setError(result.detail || result.error || 'The item could not be created.');
+      }
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title="Create here"
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
+            {busy ? 'Creating…' : 'Create'}
+          </button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <div className="segmented" role="group" aria-label="Item type">
+          <button
+            type="button"
+            aria-pressed={kind === 'create_file'}
+            onClick={() => chooseKind('create_file')}
+          >
+            Text file
+          </button>
+          <button
+            type="button"
+            aria-pressed={kind === 'create_folder'}
+            onClick={() => chooseKind('create_folder')}
+          >
+            Folder
+          </button>
+        </div>
+        <label className="field-label" htmlFor="create-entry" style={{ marginTop: 14 }}>
+          Name
+        </label>
+        <input
+          id="create-entry"
+          ref={inputRef}
+          data-autofocus
+          className="field field-block"
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            setNameEdited(true);
+          }}
+          spellCheck={false}
+          autoComplete="off"
+        />
+        <p className="small faint form-note">
+          {kind === 'create_file'
+            ? 'An empty text file is created here and selected. Nothing existing is overwritten.'
+            : 'The folder is created here and opened. Nothing existing is overwritten.'}
+          {dir ? <span className="mono"> Destination: {dir}</span> : null}
+        </p>
+        {error ? <p className="form-error">{error}</p> : null}
+      </form>
+    </Dialog>
+  );
+}
 
 function RenameDialog({
   entry,

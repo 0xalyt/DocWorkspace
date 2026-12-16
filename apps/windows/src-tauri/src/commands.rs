@@ -339,6 +339,38 @@ pub fn list_dir(root_id: String, dir: String) -> Result<Vec<index::Entry>, Strin
     index::list_dir(&root_id, &dir).map_err(|e| format!("{e:#}"))
 }
 
+/// Create an empty text file or folder inside an editable approved share.
+/// This uses the same durable, collision-refusing creation operation as a
+/// phone; the local window is not a privileged path around those rules.
+#[tauri::command]
+pub fn create_entry(
+    root_id: String,
+    dir_path: String,
+    name: String,
+    kind: String,
+) -> Result<serde_json::Value, String> {
+    if kind != "create_file" && kind != "create_folder" {
+        return Err("Choose a file or a folder.".into());
+    }
+    if !index::root_edit_allowed(&root_id) {
+        return Err("This resource is shared as View only or is paused.".into());
+    }
+    let content = Vec::new();
+    let content_hash = util::blake3_hex(&content);
+    ops::create(ops::CreateOp {
+        op_id: uuid::Uuid::now_v7().to_string(),
+        device_id: HOST_DEVICE_ID.to_string(),
+        kind,
+        root_id,
+        dir_path,
+        name,
+        content,
+        content_hash,
+        content_file: None,
+    })
+    .map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
 pub fn index_state(root_id: String) -> Result<index::IndexState, String> {
     index::root_index_state(&root_id).map_err(|e| format!("{e:#}"))

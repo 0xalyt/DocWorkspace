@@ -85,6 +85,9 @@ const roots: Root[] = [
   },
 ];
 
+const createdDocuments = new Map<string, string>();
+let createdCounter = 0;
+
 const entries: Record<string, Entry[]> = {
   'root-docs::': [
     {
@@ -565,7 +568,10 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
     case 'list_roots':
       return roots;
     case 'list_dir':
-      return entries[`${String(args.rootId)}::${String(args.dir ?? '')}`] ?? [];
+      // Real Tauri replies deserialize a fresh array. Mirroring that matters:
+      // created rows are inserted into the fixture backing list, and returning
+      // the same array object would let React bail out of the visible update.
+      return [...(entries[`${String(args.rootId)}::${String(args.dir ?? '')}`] ?? [])];
     case 'index_state':
       return {
         root_id: String(args.rootId),
@@ -608,9 +614,9 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         .flat()
         .find((entry) => entry.kind === 'file' && entry.file_id === String(args.fileId));
       const isJson = fixtureEntry?.capability === 'json';
-      const content = isJson
+      const content = createdDocuments.get(String(args.fileId)) ?? (isJson
         ? '{\n  "paper": "#fffefa",\n  "ink": "#17202e",\n  "accent": "#2f5d8a"\n}\n'
-        : documentContent;
+        : documentContent);
       return {
         ...document,
         file_id: String(args.fileId),
@@ -623,6 +629,67 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         editable: fixtureEntry?.editable ?? true,
       };
     }
+    case 'create_entry': {
+      const rootId = String(args.rootId ?? 'root-docs');
+      const dirPath = String(args.dirPath ?? '').replace(/^\/+|\/+$/g, '');
+      const name = String(args.name ?? '').trim();
+      const kind = String(args.kind ?? 'create_file') as 'create_file' | 'create_folder';
+      const key = `${rootId}::${dirPath}`;
+      const list = entries[key] ?? (entries[key] = []);
+      const relPath = dirPath ? `${dirPath}/${name}` : name;
+      if (!name || list.some((entry) => entry.rel_path === relPath)) {
+        return {
+          status: 'REJECTED',
+          op_id: 'op-create-fixture',
+          error: 'NAME_TAKEN',
+          detail: 'a file or folder with that name already exists in the folder',
+        };
+      }
+      createdCounter += 1;
+      const fileId = `file-created-${createdCounter}`;
+      const entry: Entry = kind === 'create_folder'
+        ? {
+            kind: 'folder',
+            name,
+            rel_path: relPath,
+            file_id: null,
+            size: 0,
+            rev: 0,
+            content_hash: null,
+            mtime: 0,
+            editable: false,
+            capability: 'folder',
+            mime: '',
+            missing: false,
+          }
+        : {
+            kind: 'file',
+            name,
+            rel_path: relPath,
+            file_id: fileId,
+            size: 0,
+            rev: 1,
+            content_hash: 'empty-fixture-hash',
+            mtime: Date.now(),
+            editable: true,
+            capability: name.endsWith('.md') ? 'markdown' : 'text',
+            mime: 'text/plain',
+            missing: false,
+          };
+      list.push(entry);
+      if (kind === 'create_file') createdDocuments.set(fileId, '');
+      return {
+        status: 'APPLIED',
+        op_id: 'op-create-fixture',
+        file_id: kind === 'create_file' ? fileId : '',
+        new_rev: kind === 'create_file' ? 1 : 0,
+        content_hash: kind === 'create_file' ? 'empty-fixture-hash' : '',
+        size: 0,
+        name,
+        kind,
+      };
+    }
+    case 'save_document':
     case 'save_document':
       return {
         status: 'APPLIED',
