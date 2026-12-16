@@ -587,6 +587,13 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
           size: 8_432,
         },
       };
+    case 'purge_deleted_recovery':
+      return {
+        file_id: String(args.fileId),
+        rel_path: 'notes/deleted.txt',
+        removed_versions: 2,
+        freed_bytes: 8_432,
+      };
     case 'create_pairing_session':
       return {
         session_id: 'session-review',

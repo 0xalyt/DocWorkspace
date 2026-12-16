@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   listDeletedRecovery: vi.fn(),
   readVersion: vi.fn(),
   restoreVersion: vi.fn(),
+  purgeDeletedRecovery: vi.fn(),
   openExternal: vi.fn(),
   revealDocument: vi.fn(),
   renameEntry: vi.fn(),
@@ -117,9 +118,12 @@ describe('Files workspace', () => {
 
     const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
     fireEvent.click(row, { ctrlKey: true });
-    expect(screen.getByText('1 item selected')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('1 item selected')).toBeTruthy());
 
-    fireEvent.contextMenu(row);
+    // The first folder load can be replaced by the scan refresh underneath the
+    // test. Re-find the live row before opening the menu instead of sending the
+    // event to a detached DOM node.
+    fireEvent.contextMenu(await screen.findByRole('row', { name: /report\.txt/ }, FIND));
     fireEvent.click(await screen.findByRole('menuitem', { name: /Rename/ }, FIND));
 
     const dialog = await screen.findByRole('dialog', {}, FIND);
@@ -219,6 +223,43 @@ describe('Files workspace', () => {
 
     await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith('version-1'));
     expect(notify).toHaveBeenCalledWith('deleted.txt restored to deleted.txt', 'success');
+  });
+
+  it('asks for confirmation before permanently removing a recovery copy', async () => {
+    api.listDeletedRecovery.mockResolvedValue([
+      {
+        file_id: 'deleted-1',
+        rel_path: 'deleted.txt',
+        name: 'deleted.txt',
+        size: 24,
+        rev: 3,
+        deleted_kind: 'api',
+        version_id: 'version-1',
+        version_rev: 3,
+        version_size: 24,
+        created_at: Date.now() - 60_000,
+        device_name: 'This PC',
+        backup_available: true,
+        deleted_at: Date.now() - 60_000,
+      },
+    ]);
+    api.purgeDeletedRecovery.mockResolvedValue({
+      file_id: 'deleted-1',
+      rel_path: 'deleted.txt',
+      removed_versions: 1,
+      freed_bytes: 24,
+    });
+    const { notify } = renderBrowse();
+
+    const region = await screen.findByRole('region', { name: 'Recover deleted files' }, FIND);
+    fireEvent.click(within(region).getByRole('button', { name: 'Show' }));
+    fireEvent.click(await within(region).findByRole('button', { name: 'Delete forever' }, FIND));
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    expect(within(dialog).getByText(/This cannot be undone/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete forever' }));
+
+    await waitFor(() => expect(api.purgeDeletedRecovery).toHaveBeenCalledWith('deleted-1'));
+    expect(notify).toHaveBeenCalledWith('deleted.txt is no longer recoverable; 24 B released', 'success');
   });
 
   it('asks for confirmation before deleting and reports a restorable file', async () => {

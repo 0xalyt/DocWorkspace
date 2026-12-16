@@ -1904,6 +1904,37 @@ async fn host_protocol_end_to_end() {
         .expect("newest delete row");
     assert_eq!(newest["deleted_at"], 2000);
 
+    // Recovery retention is user-controlled: removing a copy forever is a
+    // separate authenticated action, never a hidden side effect of delete.
+    let purge_row = recovery_rows
+        .iter()
+        .find(|row| row["rel_path"] == "newer-delete.txt")
+        .expect("newer delete can be purged");
+    let purge_file_id = purge_row["file_id"].as_str().unwrap().to_string();
+    let purge_version_id = purge_row["version_id"].as_str().unwrap().to_string();
+    let purge_backup: String = db::db().conn().query_row(
+        "SELECT path FROM versions WHERE id = ?1",
+        [&purge_version_id],
+        |row| row.get(0),
+    ).unwrap();
+    assert!(std::path::Path::new(&purge_backup).is_file());
+    let purge_uri = format!("/v1/recovery/deleted/{purge_file_id}");
+    let (status, _) = send(&router, request("DELETE", &purge_uri, None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    index::set_access_mode(&fileops_root.root_id, "VIEW").unwrap();
+    let (status, readonly) = send(&router, request("DELETE", &purge_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(readonly["error"], "READ_ONLY");
+    index::set_access_mode(&fileops_root.root_id, "EDIT").unwrap();
+    let (status, purge_body) = send(&router, request("DELETE", &purge_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(purge_body["removed_versions"], 1);
+    assert_eq!(purge_body["freed_bytes"], 5);
+    assert!(!std::path::Path::new(&purge_backup).exists());
+    let remaining = versions::deleted_with_snapshots(&fileops_root.root_id);
+    assert!(remaining.iter().all(|row| row["file_id"] != purge_file_id));
+    assert!(remaining.iter().any(|row| row["rel_path"] == "older-delete.txt"));
+
     // Devices name their identity and the shares they may actually read.
     let devices = crate::commands::list_devices();
     let pixel = devices

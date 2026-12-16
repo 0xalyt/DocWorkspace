@@ -5,6 +5,7 @@ import type {
   Device,
   DeleteResult,
   DeletedRecovery,
+  PurgeRecoveryResult,
   DocumentView,
   Entry,
   EntryChange,
@@ -93,6 +94,8 @@ export const readVersion = (versionId: string) =>
   );
 export const restoreVersion = (versionId: string) =>
   invoke<{ version_id: string; outcome: SaveResult }>('restore_version', { versionId });
+export const purgeDeletedRecovery = (fileId: string) =>
+  invoke<PurgeRecoveryResult>('purge_deleted_recovery', { fileId });
 
 export const createPairingSession = () => invoke<PairingSession>('create_pairing_session');
 export const listDevices = () => invoke<Device[]>('list_devices');

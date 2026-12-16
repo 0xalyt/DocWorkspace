@@ -6,6 +6,7 @@ import com.docworkspace.app.net.ApiJson
 import com.docworkspace.app.net.DeletedRecoveryResponse
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.PurgeRecoveryResponse
 import com.docworkspace.app.net.RootsResponse
 import com.docworkspace.app.net.TreeResponse
 import com.docworkspace.app.net.VersionContentDto
@@ -255,6 +256,19 @@ class HostContractTest {
         assertEquals(4L, row.versionRev)
         assertTrue(row.backupAvailable)
         assertEquals(1760000001000L, row.deletedAt)
+    }
+
+    @Test
+    fun purgeRecoveryResponseParsesStorageTruth() {
+        val response = ApiJson.decode(
+            "/v1/recovery/deleted/f",
+            """{"file_id":"f","rel_path":"notes/a.md","removed_versions":3,"freed_bytes":1048576}""",
+            gson,
+            PurgeRecoveryResponse::class.java,
+        )
+        assertEquals("f", response.fileId)
+        assertEquals(3, response.removedVersions)
+        assertEquals(1048576L, response.freedBytes)
     }
 
     @Test

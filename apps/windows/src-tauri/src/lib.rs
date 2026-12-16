@@ -181,6 +181,7 @@ pub fn run() {
             commands::deleted_recovery,
             commands::read_version,
             commands::restore_version,
+            commands::purge_deleted_recovery,
             commands::workspace_stats,
             commands::recent_files,
             commands::activity,

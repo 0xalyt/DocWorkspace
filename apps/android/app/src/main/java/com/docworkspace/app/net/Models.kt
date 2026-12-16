@@ -169,6 +169,15 @@ data class DeletedRecoveryResponse(
     val deleted: List<RecoverableDeleteDto> get() = deletedRaw ?: emptyList()
 }
 
+data class PurgeRecoveryResponse(
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("rel_path") val relPath: String = "",
+    @SerializedName("removed_versions") val removedVersions: Int = 0,
+    @SerializedName("freed_bytes") val freedBytes: Long = 0,
+    @SerializedName("error") val error: String? = null,
+    @SerializedName("detail") val detail: String? = null,
+)
+
 data class VersionContentDto(
     @SerializedName("version_id") val versionId: String = "",
     @SerializedName("file_id") val fileId: String = "",

@@ -398,6 +398,11 @@ pub fn read_version(version_id: String) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+pub fn purge_deleted_recovery(file_id: String) -> Result<serde_json::Value, String> {
+    versions::purge_deleted(&file_id)
+}
+
+#[tauri::command]
 pub fn restore_version(version_id: String) -> Result<serde_json::Value, String> {
     versions::restore(&version_id, HOST_DEVICE_ID, uuid::Uuid::now_v7().to_string())
 }
