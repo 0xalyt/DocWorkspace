@@ -925,3 +925,25 @@ Waiting until after destination selection to copy the source can silently lose t
 ### Trade-offs
 - Large shared files temporarily occupy phone storage before a destination is chosen. Storage accounting counts them because they are real bytes in the app's payload area.
 - The first implementation protects completed staged copies. If Android kills the process in the middle of the initial copy from another app, that incomplete copy is removed rather than treated as received; the UI warns not to close DocWorkspace during that copy.
+
+---
+
+## A-37 — Renaming a Failed Create Produces a Fresh Operation Id
+
+**Status:** IMPLEMENTED IN ANDROID-RENAME-FAILED-CREATE WORK
+
+**Category:** Operation identity and collision recovery
+
+### Decision
+- A failed `create_file` or `create_folder` may be renamed on Android only while no upload bytes have been confirmed by the PC.
+- Renaming does **not** mutate the rejected operation in place. It creates a fresh outbox operation id and removes the old failed row in one local transaction.
+- Binary payloads are revalidated before ownership moves to the new operation. The payload file itself is reused rather than copied again.
+- The PC remains the final authority on name validity and collisions; Android validation only prevents mistakes it can already know about.
+- Operations with confirmed uploaded bytes are not renamed into a false fresh start. The truthful path is to discard and import/share again.
+
+### Rationale
+The host operation ledger is idempotent by operation id. Reusing a rejected op id after changing its name would either be rejected forever or would violate the meaning of idempotence. A fresh id makes the user's changed intent explicit while preserving unsent bytes.
+
+### Trade-offs
+- The host may retain evidence of the original rejected operation. That is correct: the rejection really happened.
+- Partially confirmed uploads cannot use this recovery path because their resume session is bound to the original operation intent.

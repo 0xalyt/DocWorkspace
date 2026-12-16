@@ -175,6 +175,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var restoringMissing by remember { mutableStateOf<Set<String>>(emptySet()) }
     // New files/folders exist as durable outbox rows before the PC sees them.
     var pendingCreates by remember { mutableStateOf<List<OutboxEntity>>(emptyList()) }
+    var renameCreateTarget by remember { mutableStateOf<OutboxEntity?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var importBusy by remember { mutableStateOf("") }
     var exportRequest by remember { mutableStateOf<PendingExport?>(null) }
@@ -1421,6 +1422,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 rootName = currentRoot?.name ?: "your PC",
                 onRetry = { loadAll() },
                 onRetryCreate = { controller.retrySync() },
+                onRenameCreate = { op -> renameCreateTarget = op },
                 onDiscardCreate = { op ->
                     scope.launch {
                         val removed = withContext(Dispatchers.IO) { repo.discardCreate(op.opId) }
@@ -1511,6 +1513,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 op.fileName,
                             ).joinToString(" / "),
                             onRetry = { controller.retrySync() },
+                            onRename = { renameCreateTarget = op },
                             onDiscard = {
                                 scope.launch {
                                     val removed = withContext(Dispatchers.IO) { repo.discardCreate(op.opId) }
@@ -1799,6 +1802,38 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         withContext(Dispatchers.IO) { repo.forgetShare(id) }
                         shareJob = null
                         sharePlan = null
+                    }
+                }
+            },
+        )
+    }
+
+    val renamingCreate = renameCreateTarget
+    if (renamingCreate != null) {
+        RenameCreateDialog(
+            op = renamingCreate,
+            onDismiss = { renameCreateTarget = null },
+            onRename = { newName ->
+                renameCreateTarget = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        repo.renameFailedCreate(renamingCreate.opId, newName)
+                    }
+                    loadPendingCreates()
+                    controller.refreshWorkspaceCounts()
+                    if (result.renamed) {
+                        controller.setNotice(
+                            "Creation renamed",
+                            "“$newName” is queued as a fresh operation. Nothing is claimed as created until the PC confirms.",
+                            Tone.INFO,
+                        )
+                        controller.syncNow(announce = false)
+                    } else {
+                        controller.setNotice(
+                            "Name was not changed",
+                            result.reason ?: "The creation could not be renamed safely.",
+                            Tone.WARNING,
+                        )
                     }
                 }
             },
@@ -2793,6 +2828,7 @@ private fun DisconnectedContent(
     rootName: String,
     onRetry: () -> Unit,
     onRetryCreate: () -> Unit,
+    onRenameCreate: (OutboxEntity) -> Unit,
     onDiscardCreate: (OutboxEntity) -> Unit,
     onOpenCached: (CacheEntry) -> Unit,
     onSettings: () -> Unit,
@@ -2901,6 +2937,7 @@ private fun DisconnectedContent(
                         op.fileName,
                     ).joinToString(" / "),
                     onRetry = onRetryCreate,
+                    onRename = { onRenameCreate(op) },
                     onDiscard = { onDiscardCreate(op) },
                 )
                 DividerLine(insetStart = 44)
