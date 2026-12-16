@@ -57,7 +57,7 @@ class Repository(
     private val appContext = context.applicationContext
 
     /** Serialises journal writes with queueing so an autosave cannot slip between. */
-    private val draftLock = Mutex()
+    private val draftLock = DraftJournalLock.mutex
 
     /** Import copying and orphan cleanup must never see each other's half-written state. */
     private val importLock = Mutex()
@@ -435,7 +435,7 @@ class Repository(
             db.cacheDao().delete(it.fileId)
         }
         db.draftDao().all().forEach {
-            files.delete(files.journalFile(it.fileId))
+            files.deleteJournal(it.fileId)
             db.draftDao().delete(it.fileId)
         }
         db.outboxDao().all().forEach { db.outboxDao().delete(it.opId) }
@@ -877,18 +877,26 @@ class Repository(
         // Text that already equals the copy the PC confirmed is not pending
         // work. Writing it left a draft behind after a successful send, so
         // Offline showed an unsent edit that did not exist.
+        val contentBytes = content.toByteArray(Charsets.UTF_8)
         val confirmed = db.cacheDao().find(fileId)
-        if (confirmed != null && confirmed.acknowledged && confirmed.localPath.isNotBlank()) {
+        if (confirmed != null && confirmed.acknowledged && confirmed.localPath.isNotBlank() &&
+            confirmed.size == contentBytes.size.toLong()
+        ) {
             val stored = runCatching { File(confirmed.localPath).readBytes() }.getOrNull()
-            if (stored != null && stored.contentEquals(content.toByteArray(Charsets.UTF_8))) {
+            if (stored != null && stored.contentEquals(contentBytes)) {
                 if (db.draftDao().find(fileId) != null) {
                     db.draftDao().delete(fileId)
-                    files.delete(files.journalFile(fileId))
+                    files.deleteJournal(fileId)
                 }
                 return false
             }
         }
-        files.writeSynced(files.journalFile(fileId), content)
+        val meta = files.journalMetaFile(fileId)
+        val recordedBaseRev = runCatching { meta.readText().trim().toLongOrNull() }.getOrNull()
+        if (recordedBaseRev != baseRev) {
+            files.writeAtomicSynced(meta, baseRev.toString())
+        }
+        files.writeAtomicSynced(files.journalFile(fileId), contentBytes)
         db.draftDao().upsert(
             DraftEntity(
                 fileId = fileId,
@@ -905,7 +913,7 @@ class Repository(
             // Block a stale autosave that was already in flight from recreating
             // the draft immediately after the person discarded it.
             lastDraftVersion[fileId] = nextDraftVersion()
-            files.delete(files.journalFile(fileId))
+            files.deleteJournal(fileId)
             db.draftDao().delete(fileId)
         }
     }
@@ -919,21 +927,35 @@ class Repository(
         var recovered = 0
         val journals = files.journalDir.listFiles() ?: return@withContext 0
         for (file in journals) {
-            if (!file.isFile || file.length() == 0L || file.length() > 2_000_000L) continue
+            if (!file.isFile || file.length() > 2_000_000L) continue
             val name = file.name
             if (!name.endsWith(".md")) continue
             val fileId = name.dropLast(3)
+            val meta = files.journalMetaFile(fileId)
+            // An empty document is a real edit, but a zero-length file alone is
+            // indistinguishable from an abandoned partial write. The metadata
+            // written before the journal is what makes the empty draft safe to recover.
+            if (file.length() == 0L && !meta.isFile) continue
             if (db.draftDao().find(fileId) != null) continue
             val cache = db.cacheDao().find(fileId)
+            val baseRev = runCatching { meta.readText().trim().toLongOrNull() }.getOrNull()
+                ?: cache?.rev ?: 0
             db.draftDao().upsert(
                 DraftEntity(
                     fileId = fileId,
-                    baseRev = cache?.rev ?: 0,
+                    baseRev = baseRev,
                     content = file.readText(),
                     updatedAt = file.lastModified(),
                 ),
             )
             recovered++
+        }
+        // Metadata without journal bytes cannot represent an edit. Removing it
+        // here is cleanup only; the document-bearing file is never touched.
+        for (meta in journals) {
+            if (!meta.isFile || !meta.name.endsWith(".meta")) continue
+            val fileId = meta.name.dropLast(5)
+            if (!files.journalFile(fileId).isFile) files.delete(meta)
         }
         recovered
     }

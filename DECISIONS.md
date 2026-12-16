@@ -542,7 +542,7 @@ Delete needs to feel decisive without becoming unrecoverable. Mixing deliberatel
 
 ## Summary
 
-A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule. A-24 records the implemented filesystem-freshness rule. A-25 records the implemented automatic-backup safety rule.
+A-1 through A-12 are **PROPOSED** and require explicit user approval before implementation. A-13 records the implemented discovery trust rule from the connection-resilience work. A-14 records the implemented import durability rule. A-15 records the implemented resumable-upload rule. A-16 records the implemented resumable-download rule. A-17 records the implemented cross-app type system. A-18 records the implemented distinction between volatile cache availability and protected offline copies. A-19 records the implemented deleted-file recovery inventory and honest snapshot boundary. A-20 records the implemented index-corruption recovery rule. A-21 records the implemented route-interface evidence rule. A-22 records the implemented portable index-backup boundary. A-23 records the implemented verified workspace-backup and non-destructive recovery rule. A-24 records the implemented filesystem-freshness rule. A-25 records the implemented automatic-backup safety rule. A-26 records the implemented crash-safe editor-journal rule.
 
 
 ---
@@ -678,3 +678,26 @@ A backup that exists only when the user remembers to export it is not dependable
 ### Trade-offs
 - A full verified backup rereads and copies documents, so very large workspaces pay disk and I/O cost once per day.
 - Backups remain plaintext by design and must live on a private drive; automatic operation does not change that boundary.
+
+
+---
+
+## A-26 — Editor Journaling Must Not Have A Deliberate In-Memory Window
+
+**Status:** IMPLEMENTED IN CRASH-SAFE-EDITOR-JOURNAL WORK
+
+**Category:** Android editor/Data durability
+
+### Decision
+- A visible Android edit must start its local journal write immediately; the editor must not wait through a fixed multi-hundred-millisecond autosave window while the only copy of new text is process memory.
+- Journal replacement is atomic: write and fsync a sibling, then rename it over the previous complete journal. A process kill during the write may lose the still-moving newest snapshot, but it must not truncate or corrupt the last complete journal.
+- The journal stores base-revision metadata beside the document bytes. If the process dies after the bytes reach disk but before the Room row exists, startup recovery rebuilds the draft from the journal, including the valid empty-document edit.
+- Cancellation may skip an older queued write only because a newer write already carries newer bytes. Once a blocking write starts it may finish; cancellation must never cut a file in half.
+- If a journal write fails, the editor must leave the text visibly unsaved rather than claim a save.
+
+### Rationale
+The PC remains the source of truth after synchronization, but before synchronization the phone's journal is the only protection for a person's words. A fixed debounce is appropriate for cosmetic validation, not for the durability boundary of user work. Atomic whole-file replacement is more write work than a purely in-memory debounce, and that cost is accepted because the journal protects irreplaceable input; writes are still naturally coalesced when a newer keystroke cancels an older write before it starts.
+
+### Trade-offs
+- No local implementation can promise zero loss for a kill in the few milliseconds before a write starts or power loss during storage flush; the rule removes the deliberate window and prevents corruption, not physics.
+- Large documents cost more flash and I/O because snapshots are whole-file writes. The current 1.5 MB editable ceiling bounds that cost.

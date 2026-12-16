@@ -24,10 +24,16 @@ severity says what it does to a commercial launch.
 | LIM-03 | **P1** | Signing security | `apps/android/keystore.properties` and `apps/android/keystore/docworkspace-release.jks` are inside the project tree; the password file sits beside the key. | A leaked source archive or future commit exposes the ability to sign updates accepted by installed apps. | Move key and passwords to a secret store/CI; restrict access; rotate if exposure is possible. Do not ship the key in a source deliverable. |
 | LIM-04 | **P1** | Device verification | QR scanning, camera permission, and real Wi-Fi pairing were not executed. Pairing was verified only with the manual address/code/fingerprint path over USB `adb reverse`. | QR is the advertised easy path; Wi-Fi router/firewall/AP-isolation behavior is unproven. | Test QR and manual pairing on at least two camera-equipped phones and one no-camera/denied-permission phone over real Wi-Fi. |
 | LIM-05 | **P1** | Host lifetime | The Windows host is foreground-only. Closing the window stops the server; there is no tray mode, service or auto-start. | A desktop user can close the window and conclude the phone app is broken. Phone access ends silently. | Either implement a tray/service mode or make the host-stopped state and keep-open requirement prominent on both platforms. |
-| LIM-06 | **P1** | Data integrity | A process kill inside the Android editor's ~500 ms autosave window can lose the last words typed. The journal is flushed on stop/close, but force-stop bypasses that. | A small but real unsaved-edit loss window remains. | Test kill-during-typing; consider a shorter/zero-delay journal write or a synchronous emergency flush. |
 | LIM-07 | **P1** | Background sync | Doze, OEM battery restrictions, reboot and WorkManager execution were not tested. Background sync is a 15-minute minimum, not a guarantee. | Users may believe edits synced when Android deferred the worker. | Run a device matrix with battery restrictions, reboot, force-stop and 15-minute observation; keep the "Waiting" state honest. |
 | LIM-08 | **P1** | Windows lifecycle | MSI install, Start-menu launch, upgrade, repair and uninstall were not executed. The portable EXE was launched, but the MSI path is unproven. | Installer defects can block first-run or leave data behind. | Clean Windows 10 and 11 install/upgrade/uninstall tests with screenshots and registry/file checks. |
 | LIM-09 | **P1** | Crash diagnostics | Host logs go to stderr only; Android relies on logcat. There is no persisted rotating log, in-app diagnostic export or crash reporter. | Support cannot diagnose a user's crash without a console/logcat session. | Add a local rotating log and an export action that redacts tokens, paths and document bytes. |
+
+**Resolved since the original register:** LIM-06's deliberate ~500 ms Android
+editor in-memory window has been removed. Journal writes now start immediately
+and replace the previous journal atomically. Emulator force-stop tests about
+50–80 ms after input completion recovered completed writes exactly; only a
+final keystroke killed before its write could start was absent. This does not
+claim zero-loss physics, power-loss immunity, or proof on physical devices.
 
 No **P0** issue was reproduced in the tested paths. The conflict copy, offline
 retention, atomic host write and revoked-token checks all held. This register
@@ -115,7 +121,7 @@ These are not defects, but they must be communicated:
 | Android offline edit and reconnect | **Verified** by removing/restoring the host link |
 | Android conflict creation/resolution | **Verified** (“Keep both”) |
 | Android reinstall/uninstall | **Verified** same-version reinstall and uninstall |
-| Android process death during pending edit | **Not run** |
+| Android process death during pending edit | **Verified on emulator** for force-stop shortly after typing; physical-device and power-loss cases remain **not run** |
 | Android Doze/reboot/background WorkManager | **Not run** |
 | Android storage exhaustion | **Not run** |
 | Android TalkBack, font scaling, tablet | **Not run** |
