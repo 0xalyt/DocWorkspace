@@ -240,8 +240,71 @@ async fn host_protocol_end_to_end() {
     assert_eq!(body["revision_sum"], 1);
     assert!(body["mtime_sum"].as_i64().unwrap() > 0);
     assert!(body.get("entries").is_none());
+    let starting_epoch = body["epoch"].as_i64().unwrap();
+    assert!(starting_epoch > 0);
+
+    // Epochs are scoped to the share being watched: a mutation in another
+    // root must not wake this root's long-poll merely because the workspace
+    // somewhere else is busy.
+    {
+        let conn = db::db().conn();
+        let other_root = uuid::Uuid::now_v7().to_string();
+        let other_file = uuid::Uuid::now_v7().to_string();
+        conn.execute(
+            "INSERT INTO roots (id, path, name, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                other_root,
+                data_dir.join("other-root").to_string_lossy(),
+                "Other",
+                db::now_ms()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1, 1, 'other', 1, 0, ?5)",
+            rusqlite::params![other_file, other_root, "other.txt", "other.txt", db::now_ms()],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM files WHERE id = ?1", [&other_file])
+            .unwrap();
+        conn.execute("DELETE FROM roots WHERE id = ?1", [&other_root])
+            .unwrap();
+    }
+    let (status, scoped_body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(scoped_body["epoch"].as_i64().unwrap(), starting_epoch);
+
+    // Prove the epoch closes the aggregate-collision hole directly: insert a
+    // disposable row, move its revision up and back, then physically delete the
+    // row. Every aggregate returns to the same tuple while the trigger-driven
+    // epoch must still advance. User files are not involved; this is the isolated
+    // fixture database.
+    {
+        let conn = db::db().conn();
+        let probe_id = uuid::Uuid::now_v7().to_string();
+        conn.execute(
+            "INSERT INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1, 2, 'epoch-probe', 1, 0, ?5)",
+            rusqlite::params![probe_id, root.root_id, "__epoch_probe.tmp", "__epoch_probe.tmp", db::now_ms()],
+        )
+        .unwrap();
+        conn.execute("UPDATE files SET rev = 3 WHERE id = ?1", [&probe_id])
+            .unwrap();
+        conn.execute("UPDATE files SET rev = 2 WHERE id = ?1", [&probe_id])
+            .unwrap();
+        conn.execute("DELETE FROM files WHERE id = ?1", [&probe_id])
+            .unwrap();
+    }
+    let (status, body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["files"], 1);
+    assert_eq!(body["revision_sum"], 1);
+    assert!(body["epoch"].as_i64().unwrap() > starting_epoch);
     let first_updated = body["updated_at"].as_i64().unwrap();
     assert!(first_updated > 0);
+    let first_epoch = body["epoch"].as_i64().unwrap();
+    assert!(first_epoch > 0);
     let first_fingerprint = format!(
         "{}:{}:{}:{}:{}",
         body["files"].as_i64().unwrap(),
@@ -249,6 +312,16 @@ async fn host_protocol_end_to_end() {
         body["bytes"].as_i64().unwrap(),
         body["revision_sum"].as_i64().unwrap(),
         body["mtime_sum"].as_i64().unwrap(),
+    )
+    .replace(':', "%3A");
+    let first_epoch_fingerprint = format!(
+        "{}:{}:{}:{}:{}:{}",
+        body["files"].as_i64().unwrap(),
+        first_updated,
+        body["bytes"].as_i64().unwrap(),
+        body["revision_sum"].as_i64().unwrap(),
+        body["mtime_sum"].as_i64().unwrap(),
+        first_epoch,
     )
     .replace(':', "%3A");
 
@@ -271,7 +344,7 @@ async fn host_protocol_end_to_end() {
     // When the index changes, the waiting request wakes without another client poll.
     let waiting_router = router.clone();
     let waiting_token = token.clone();
-    let waiting_uri = format!("{state_uri}&since={first_fingerprint}&wait_ms=3000");
+    let waiting_uri = format!("{state_uri}&since={first_epoch_fingerprint}&wait_ms=3000");
     let waiter = tokio::spawn(async move {
         send(
             &waiting_router,
@@ -292,6 +365,7 @@ async fn host_protocol_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     assert!(wake_started.elapsed() < std::time::Duration::from_secs(2));
     assert_eq!(woken_body["files"], 2);
+    assert!(woken_body["epoch"].as_i64().unwrap() > first_epoch);
     let (status, body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["files"], 2);

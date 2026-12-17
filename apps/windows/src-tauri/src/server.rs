@@ -483,11 +483,36 @@ struct IndexStateQuery {
     wait_ms: Option<u64>,
 }
 
-fn index_state_fingerprint(state: &index::IndexState) -> String {
+fn legacy_index_state_fingerprint(state: &index::IndexState) -> String {
     format!(
         "{}:{}:{}:{}:{}",
         state.files, state.updated_at, state.bytes, state.revision_sum, state.mtime_sum
     )
+}
+
+fn epoch_index_state_fingerprint(state: &index::IndexState) -> String {
+    format!(
+        "{}:{}:{}:{}:{}:{}",
+        state.files,
+        state.updated_at,
+        state.bytes,
+        state.revision_sum,
+        state.mtime_sum,
+        state.epoch
+    )
+}
+
+fn index_state_fingerprint_matches(state: &index::IndexState, since: Option<&str>) -> bool {
+    let Some(since) = since else { return false };
+    // Five parts are the pre-epoch aggregate fingerprint sent by already-paired
+    // older clients. Six parts opt into the monotonic epoch. Treating a legacy
+    // value as an epoch value would make it never match and turn every older
+    // client into an immediate-response loop.
+    if since.split(':').count() >= 6 {
+        since == epoch_index_state_fingerprint(state)
+    } else {
+        since == legacy_index_state_fingerprint(state)
+    }
 }
 
 const INDEX_WAIT_MAX: Duration = Duration::from_secs(10);
@@ -535,8 +560,7 @@ async fn index_state(headers: HeaderMap, Query(q): Query<IndexStateQuery>) -> Re
                     .into_response()
             }
         };
-        let fingerprint = index_state_fingerprint(&state);
-        let unchanged = q.since.as_deref() == Some(fingerprint.as_str());
+        let unchanged = index_state_fingerprint_matches(&state, q.since.as_deref());
         let remaining = wait
             .checked_sub(started.elapsed())
             .unwrap_or(Duration::ZERO);
@@ -548,6 +572,7 @@ async fn index_state(headers: HeaderMap, Query(q): Query<IndexStateQuery>) -> Re
                 "bytes": state.bytes,
                 "revision_sum": state.revision_sum,
                 "mtime_sum": state.mtime_sum,
+                "epoch": state.epoch,
             }))
             .into_response();
         }

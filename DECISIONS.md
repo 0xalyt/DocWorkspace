@@ -1159,3 +1159,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Long-poll freshness is foreground-only and must use short timeouts plus bounded backoff. It must not tour stale routes by itself.
 - The aggregate fingerprint remains only a freshness hint; byte integrity still comes from content hashes and verified downloads.
 - This does not claim push messaging, collaborative presence, background realtime sync, or merge semantics.
+
+---
+
+## A-48 — Index freshness is monotonic, not probabilistic
+
+**Decision.** The host index carries a trigger-maintained per-root `index_epochs.epoch`. Every insert, update or delete of a `files` row increments it, regardless of whether the mutation came from a scan, phone operation, restore or recovery path. `/v1/index-state` exposes that epoch. New clients include it as a sixth fingerprint component; the host still accepts the older five-component aggregate in `since` so already-paired clients do not fall into an immediate-response loop.
+
+**Why.** The aggregate fingerprint (`files`, `updated_at`, `bytes`, `revision_sum`, `mtime_sum`) is useful but only probabilistic: compensating mutations can theoretically return to the same tuple. Freshness is synchronization infrastructure, so a rare collision is still a correctness bug when it causes a phone not to notice a PC-side change. A monotonic epoch makes every committed index mutation visible. Over-notifying is safe; under-notifying is the data-loss direction.
+
+**Rules.**
+
+- The epoch is a freshness counter, not a revision, timestamp, integrity proof or ordering guarantee across workspaces.
+- Clients must treat any fingerprint mismatch only as a reason to refresh truth; bytes still require hashes and revision checks.
+- A restored or rebuilt index may restart the epoch. Clients must tolerate that as a mismatch and refresh rather than assuming regression means corruption.
+- Trigger over-notification is acceptable; mutating code must never need to remember a separate event call for correctness.

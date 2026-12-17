@@ -152,8 +152,10 @@ data class IndexStateDto(
     @SerializedName("bytes") val bytes: Long = 0,
     @SerializedName("revision_sum") val revisionSum: Long = 0,
     @SerializedName("mtime_sum") val mtimeSum: Long = 0,
+    /** Monotonic host mutation counter; zero on older hosts that do not send it. */
+    @SerializedName("epoch") val epoch: Long = 0,
 ) {
-    val fingerprint: String get() = "$files:$updatedAt:$bytes:$revisionSum:$mtimeSum"
+    val fingerprint: String get() = "$files:$updatedAt:$bytes:$revisionSum:$mtimeSum:$epoch"
 }
 
 data class TreeResponse(

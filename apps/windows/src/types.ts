@@ -162,6 +162,8 @@ export interface IndexState {
   bytes: number;
   revision_sum: number;
   mtime_sum: number;
+  /** Monotonic host mutation counter; zero only in older test fixtures/hosts. */
+  epoch: number;
 }
 
 export interface ScanSummary {

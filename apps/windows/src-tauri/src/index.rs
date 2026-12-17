@@ -167,6 +167,7 @@ pub struct IndexState {
     pub bytes: i64,
     pub revision_sum: i64,
     pub mtime_sum: i64,
+    pub epoch: i64,
 }
 
 /// A cheap fingerprint of the indexed state of one share. It lets clients
@@ -183,6 +184,13 @@ pub fn root_index_state(root_id: &str) -> Result<IndexState> {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .context("reading workspace index freshness")?;
+    let epoch = conn
+        .query_row(
+            "SELECT COALESCE((SELECT epoch FROM index_epochs WHERE root_id = ?1), 0)",
+            params![root_id],
+            |row| row.get(0),
+        )
+        .context("reading workspace index epoch")?;
     Ok(IndexState {
         root_id: root_id.to_string(),
         files,
@@ -190,6 +198,7 @@ pub fn root_index_state(root_id: &str) -> Result<IndexState> {
         bytes,
         revision_sum,
         mtime_sum,
+        epoch,
     })
 }
 

@@ -31,6 +31,35 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_files_path ON files(root_id, rel_path);
 CREATE INDEX IF NOT EXISTS idx_files_root ON files(root_id);
 
+-- Monotonic index epoch. Aggregates such as size/revision sums are only
+-- probabilistic fingerprints: two compensating changes can theoretically land
+-- on the same tuple. SQLite triggers make this counter advance for every files
+-- table mutation no matter which scan/operation/recovery path caused it, while
+-- over-notifying remains safe and under-notifying is the data-loss case.
+CREATE TABLE IF NOT EXISTS index_epochs (
+    root_id TEXT PRIMARY KEY REFERENCES roots(id) ON DELETE CASCADE,
+    epoch   INTEGER NOT NULL DEFAULT 0
+);
+DROP TRIGGER IF EXISTS files_epoch_insert;
+CREATE TRIGGER files_epoch_insert AFTER INSERT ON files BEGIN
+    UPDATE index_epochs SET epoch = epoch + 1 WHERE root_id = NEW.root_id;
+    INSERT OR IGNORE INTO index_epochs (root_id, epoch) VALUES (NEW.root_id, 1);
+END;
+DROP TRIGGER IF EXISTS files_epoch_update;
+CREATE TRIGGER files_epoch_update AFTER UPDATE ON files BEGIN
+    UPDATE index_epochs SET epoch = epoch + 1 WHERE root_id = NEW.root_id;
+    INSERT OR IGNORE INTO index_epochs (root_id, epoch) VALUES (NEW.root_id, 1);
+    UPDATE index_epochs SET epoch = epoch + 1
+        WHERE root_id = OLD.root_id AND OLD.root_id <> NEW.root_id;
+    INSERT OR IGNORE INTO index_epochs (root_id, epoch)
+        SELECT OLD.root_id, 1 WHERE OLD.root_id <> NEW.root_id;
+END;
+DROP TRIGGER IF EXISTS files_epoch_delete;
+CREATE TRIGGER files_epoch_delete AFTER DELETE ON files BEGIN
+    UPDATE index_epochs SET epoch = epoch + 1 WHERE root_id = OLD.root_id;
+    INSERT OR IGNORE INTO index_epochs (root_id, epoch) VALUES (OLD.root_id, 1);
+END;
+
 -- Searchable document text. `file_id` and `extract_status` are join/truth
 -- keys rather than indexed content; `content` is the only full-text column.
 -- Rows are deleted with the file's live state so a deleted document's text is

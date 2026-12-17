@@ -608,6 +608,7 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         bytes: 18 * 1024 * 1024,
         revision_sum: 137,
         mtime_sum: 123456789,
+        epoch: 42,
       };
     case 'search_share': {
       const prefix = `${String(args.rootId)}::`;
