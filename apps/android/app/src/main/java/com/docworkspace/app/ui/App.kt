@@ -143,8 +143,10 @@ fun DocWorkspaceApp(controller: AppController) {
         ProvideWindowLayout {
             Surface(Modifier.fillMaxSize(), color = DocColors.Background) {
                 val editing = controller.editing
+                val viewing = controller.viewing
                 when {
                     controller.host == null -> OnboardingScreen(controller)
+                    viewing != null -> ViewerScreen(controller, viewing)
                     editing != null -> EditorScreen(controller, editing)
                     else -> MainShell(controller)
                 }

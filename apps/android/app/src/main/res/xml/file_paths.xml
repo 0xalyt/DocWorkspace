@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="cache-files" path="docworkspace/cache/" />
     <files-path name="offline" path="docworkspace/offline/" />
     <files-path name="journal" path="docworkspace/journal/" />
     <files-path name="copies" path="docworkspace/local-copies/" />

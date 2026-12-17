@@ -95,6 +95,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Export truth: Android Save a copy uses the newest local draft snapshot or a SHA-256-proven cached copy, preflights corruption before destination creation, and requires the exported destination to read back byte-for-byte.
 - Android share intake: ACTION_SEND file bytes are copied by a foreground data-sync service into private staging before destination selection, hashed, and only then converted by explicit user choice into ordinary durable create operations.
 - Failed creates are recoverable on Android: before any confirmed upload bytes exist, renaming produces a fresh operation id while preserving and revalidating the unsent payload.
+- Android has an in-workspace PDF/image viewer for verified cached copies, with bounded rendering, page navigation, zoom, integrity refusal, and explicit external handoff; it does not pretend those formats are editable in place.
 - Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
 
 ## 6. What has been measured (this machine)

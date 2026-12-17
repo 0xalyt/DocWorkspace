@@ -1,0 +1,420 @@
+package com.docworkspace.app.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.docworkspace.app.core.Capabilities
+import com.docworkspace.app.core.StoragePolicy
+import com.docworkspace.app.core.Tone
+import com.docworkspace.app.core.ViewerPolicy
+import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class ImagePage(val bitmap: Bitmap, val width: Int, val height: Int)
+private data class PdfPage(val bitmap: Bitmap, val pageCount: Int, val pageIndex: Int)
+
+private fun sha256File(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(128 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read > 0) digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+private fun decodeImage(file: File, maxDimension: Int): ImagePage? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = ViewerPolicy.imageSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val bitmap = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
+    return ImagePage(bitmap, bounds.outWidth, bounds.outHeight)
+}
+
+private fun renderPdfPage(file: File, pageIndex: Int, widthPx: Int): PdfPage? {
+    var descriptor: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+    var page: PdfRenderer.Page? = null
+    return try {
+        descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        renderer = PdfRenderer(descriptor)
+        if (pageIndex !in 0 until renderer.pageCount) return null
+        page = renderer.openPage(pageIndex)
+        val (width, height) = ViewerPolicy.pdfRenderSize(page.width, page.height, widthPx)
+        if (width <= 0 || height <= 0) return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.WHITE)
+        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        PdfPage(bitmap, renderer.pageCount, pageIndex)
+    } catch (_: Exception) {
+        null
+    } finally {
+        runCatching { page?.close() }
+        runCatching { renderer?.close() }
+        runCatching { descriptor?.close() }
+    }
+}
+
+/** Pinch/pan is shared by images and PDF pages without pretending either is editable. */
+@Composable
+private fun ZoomableBitmap(bitmap: Bitmap, description: String, modifier: Modifier = Modifier) {
+    var scale by remember(bitmap) { mutableStateOf(1f) }
+    var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+    val transformState = rememberTransformableState { zoom, pan, _ ->
+        scale = (scale * zoom).coerceIn(1f, 6f)
+        offset = if (scale == 1f) Offset.Zero else offset + pan
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = description,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+                .transformable(transformState),
+        )
+        if (scale > 1.01f) {
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DocColors.Elevated.copy(alpha = 0.94f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${(scale * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Muted,
+                )
+                Spacer(Modifier.width(8.dp))
+                QuietButton("Reset") {
+                    scale = 1f
+                    offset = Offset.Zero
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewerLoading(label: String) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        SkeletonBlock(height = 180, widthFraction = 0.72f)
+        Spacer(Modifier.height(14.dp))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
+    }
+}
+
+/**
+ * A real in-workspace viewer for formats DocWorkspace does not edit. Bytes
+ * still come only from the verified cache/offline copy; an external app remains
+ * a choice, never a requirement for seeing the document.
+ */
+@Composable
+fun ViewerScreen(controller: AppController, target: ViewerTarget) {
+    BackHandler { controller.closeViewer() }
+    val context = LocalContext.current
+    val repo = controller.repo
+    val capability = Capabilities.resolve(target.capability, target.name)
+    var loading by remember(target.fileId) { mutableStateOf(true) }
+    var problem by remember(target.fileId) { mutableStateOf<String?>(null) }
+    var localFile by remember(target.fileId) { mutableStateOf<File?>(null) }
+    var entrySize by remember(target.fileId) { mutableStateOf(0L) }
+    var entryRev by remember(target.fileId) { mutableStateOf(0L) }
+    var entryPinned by remember(target.fileId) { mutableStateOf(false) }
+    var image by remember(target.fileId) { mutableStateOf<ImagePage?>(null) }
+    var pdfPageIndex by rememberSaveable(target.fileId) { mutableStateOf(0) }
+    var pdfPage by remember(target.fileId) { mutableStateOf<PdfPage?>(null) }
+    var pdfPageCount by remember(target.fileId) { mutableStateOf(0) }
+    var pageLoading by remember(target.fileId) { mutableStateOf(false) }
+
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val renderWidth = remember(configuration.screenWidthDp, density.density) {
+        (configuration.screenWidthDp * density.density).toInt()
+    }
+
+    LaunchedEffect(target.fileId) {
+        loading = true
+        problem = null
+        val entry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+        val file = entry?.localPath?.let(::File)
+        if (entry == null || file == null || !file.isFile) {
+            problem = "The verified copy is no longer on this phone. Go back and download it again; nothing was guessed from another file."
+            loading = false
+            return@LaunchedEffect
+        }
+        entrySize = entry.size
+        entryRev = entry.rev
+        entryPinned = entry.pinned
+        if (entry.size >= 0 && file.length() != entry.size) {
+            problem = "The copy on this phone no longer has the byte count verified from the PC. Go back and download it again; DocWorkspace will not present it as the original."
+            loading = false
+            return@LaunchedEffect
+        }
+        if (entry.localSha256.length == 64) {
+            val actual = withContext(Dispatchers.IO) { sha256File(file) }
+            if (!actual.equals(entry.localSha256, ignoreCase = true)) {
+                problem = "The copy on this phone no longer matches the bytes verified from the PC. Go back and download it again; DocWorkspace will not present it as the original."
+                loading = false
+                return@LaunchedEffect
+            }
+        }
+        localFile = file
+        if (capability == "image") {
+            val decoded = withContext(Dispatchers.Default) { decodeImage(file, 2048) }
+            if (decoded == null) {
+                problem = "Android could not decode this image. The verified file is still intact; open it in an image app instead."
+            } else {
+                image = decoded
+            }
+        }
+        loading = false
+    }
+
+    LaunchedEffect(localFile?.absolutePath, pdfPageIndex, renderWidth) {
+        if (capability != "pdf") return@LaunchedEffect
+        val file = localFile ?: return@LaunchedEffect
+        pdfPage = null
+        pageLoading = true
+        val rendered = withContext(Dispatchers.Default) { renderPdfPage(file, pdfPageIndex, renderWidth) }
+        if (rendered == null) {
+            problem = "Android could not render this PDF page. The verified file is still intact; open it in a PDF app instead."
+        } else if (rendered.pageIndex == pdfPageIndex) {
+            pdfPage = rendered
+            pdfPageCount = rendered.pageCount
+            problem = null
+        }
+        pageLoading = false
+    }
+
+    fun openOutside() {
+        val file = localFile ?: return
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, Capabilities.externalMime(capability, target.mime, target.name))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            controller.setNotice(
+                "No app can open this file",
+                "The verified copy on this phone is intact, but no installed app handles ${Capabilities.label(capability)}.",
+                Tone.WARNING,
+            )
+        } catch (_: Exception) {
+            controller.setNotice(
+                "Could not hand this file over",
+                "The verified copy on this phone is intact.",
+                Tone.DANGER,
+            )
+        }
+    }
+
+    val compactHeader = configuration.screenWidthDp < 430
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(DocColors.Background)
+            .safeDrawingPadding(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconAction(DocIconKind.Back, "Back to files", onClick = { controller.closeViewer() })
+            Column(Modifier.weight(1f)) {
+                Text(
+                    target.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = DocColors.Foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOfNotNull(
+                        Capabilities.label(capability),
+                        if (entrySize > 0) StoragePolicy.formatBytes(entrySize) else null,
+                        if (entryPinned) "protected offline" else "cached copy",
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (entryRev > 0) {
+                    Text(
+                        "Copy of PC revision $entryRev",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Faint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (compactHeader) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        QuietButton("Open in…", onClick = ::openOutside)
+                    }
+                }
+            }
+            if (!compactHeader) QuietButton("Open in…", onClick = ::openOutside)
+        }
+
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .clip(RoundedCornerShape(DocRadii.xl))
+                .background(if (capability == "pdf") DocColors.Elevated else DocColors.Background),
+        ) {
+            when {
+                loading -> ViewerLoading("Opening the verified copy…")
+                problem != null && image == null && pdfPage == null -> Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    DocIcon(if (capability == "pdf") DocIconKind.Pdf else DocIconKind.Image, DocColors.Warning, size = 34.dp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Could not show it here",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DocColors.Foreground,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        problem.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DocColors.Muted,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    QuietButton("Try another app", onClick = ::openOutside)
+                }
+                capability == "image" && image != null -> ZoomableBitmap(
+                    bitmap = image!!.bitmap,
+                    description = "${target.name}, image",
+                    modifier = Modifier.fillMaxSize(),
+                )
+                capability == "pdf" -> {
+                    val page = pdfPage
+                    if (page != null) {
+                        ZoomableBitmap(
+                            bitmap = page.bitmap,
+                            description = "${target.name}, page ${pdfPageIndex + 1} of ${page.pageCount}",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .semantics { contentDescription = "PDF page ${pdfPageIndex + 1} of ${page.pageCount}" },
+                        )
+                    } else if (pageLoading) {
+                        ViewerLoading("Rendering the page…")
+                    }
+                }
+            }
+        }
+
+        if (capability == "pdf" && pdfPageCount > 0) {
+            val count = pdfPageCount
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                QuietButton(
+                    "Previous",
+                    enabled = pdfPageIndex > 0 && !pageLoading,
+                    onClick = { pdfPageIndex = (pdfPageIndex - 1).coerceAtLeast(0) },
+                )
+                Text(
+                    "Page ${pdfPageIndex + 1} of $count",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DocColors.Foreground,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                )
+                QuietButton(
+                    "Next",
+                    enabled = pdfPageIndex < count - 1 && !pageLoading,
+                    onClick = { pdfPageIndex = (pdfPageIndex + 1).coerceAtMost(count - 1) },
+                )
+            }
+        } else {
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}

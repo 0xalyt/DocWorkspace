@@ -1026,7 +1026,23 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 openExternally(entry, ownerRootId)
                 return
             }
-            openExternally(entry, ownerRootId)
+            if (capability == "pdf" || capability == "image") {
+                scope.launch {
+                    val cached = ensureLocal(entry, ownerRootId) ?: return@launch
+                    controller.openViewer(
+                        ViewerTarget(
+                            fileId = cached.fileId,
+                            name = entry.name,
+                            rootId = ownerRootId,
+                            relPath = entry.relPath,
+                            capability = capability,
+                            mime = entry.mime,
+                        ),
+                    )
+                }
+            } else {
+                openExternally(entry, ownerRootId)
+            }
             return
         }
         scope.launch {
