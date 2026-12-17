@@ -1,8 +1,12 @@
 package com.docworkspace.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.docworkspace.app.data.Repository
@@ -14,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 class MainActivity : ComponentActivity() {
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -29,9 +36,19 @@ class MainActivity : ComponentActivity() {
         receiveShare(intent)
     }
 
+    private fun askNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("docworkspace", MODE_PRIVATE)
+        if (prefs.getBoolean("share_notification_permission_asked", false)) return
+        prefs.edit().putBoolean("share_notification_permission_asked", true).apply()
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private fun receiveShare(intent: Intent?) {
         val uris = ShareIntake.streamUris(intent)
         if (uris.isNotEmpty()) {
+            askNotificationPermissionOnce()
             appController().receiveSharedFiles(uris)
         } else if (intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE) {
             appController().shareHadNoFile()

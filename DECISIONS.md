@@ -913,7 +913,7 @@ A copy that silently uses older PC bytes can surprise a user who just edited on 
 
 ### Decision
 - Android may share one or more files into DocWorkspace with `ACTION_SEND` or `ACTION_SEND_MULTIPLE`.
-- The shared bytes are copied immediately into private application storage before the user is asked for a PC destination, because Android's URI permission is temporary.
+- The shared bytes are copied immediately into private application storage before the user is asked for a PC destination, because Android's URI permission is temporary. The copy is owned by a foreground data-sync service so ordinary backgrounding does not make large shares depend on an activity staying alive.
 - A completed staged file is represented by a durable `incoming_shares` row with byte count and SHA-256. It is not yet an outbox operation and must not be described as created or queued for the PC.
 - Only after the user chooses a destination does the staged payload become a normal durable `create_file` outbox operation. Until then **Not now** leaves it reachable through a visible waiting strip, and **Discard** requires explicit confirmation.
 - Text or links without file bytes are refused honestly; DocWorkspace does not invent filenames or document contents for them.
@@ -924,7 +924,7 @@ Waiting until after destination selection to copy the source can silently lose t
 
 ### Trade-offs
 - Large shared files temporarily occupy phone storage before a destination is chosen. Storage accounting counts them because they are real bytes in the app's payload area.
-- The first implementation protects completed staged copies. If Android kills the process in the middle of the initial copy from another app, that incomplete copy is removed rather than treated as received; the UI warns not to close DocWorkspace during that copy.
+- Completed staged copies are durable and recoverable. Force-stop or an actual process kill can still interrupt the initial copy; incomplete bytes are removed rather than treated as received. The foreground service covers ordinary backgrounding/system reclamation, not impossible force-stop semantics.
 
 ---
 

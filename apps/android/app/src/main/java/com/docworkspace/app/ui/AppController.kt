@@ -2,6 +2,7 @@ package com.docworkspace.app.ui
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,8 @@ import com.docworkspace.app.data.ConnectionProbe
 import com.docworkspace.app.data.RemoteAccessProof
 import com.docworkspace.app.data.HostRouteStore
 import com.docworkspace.app.data.Diagnostics
+import com.docworkspace.app.ShareCopyBus
+import com.docworkspace.app.ShareCopyService
 import com.docworkspace.app.data.Repository
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
@@ -171,6 +174,11 @@ class AppController(
                 if (foreground && host != null && connection != Connection.CHECKING && ProbeSchedule.shouldProbe(syncing)) {
                     checkConnection()
                 }
+            }
+        }
+        scope.launch {
+            ShareCopyBus.events.collect { completion ->
+                finishIncomingSharePreparation(completion.report, completion.uris)
             }
         }
         SyncWorker.schedulePeriodic(context)
@@ -540,19 +548,15 @@ class AppController(
      * app's URI permission is temporary. The durable staged rows are only a
      * staging area; nothing becomes a PC operation until the user chooses where.
      */
-    fun receiveSharedFiles(uris: List<Uri>, allowHandled: Boolean = false) {
-        if (uris.isEmpty()) return
-        incomingSharePreparationJobs++
-        incomingSharePreparing = true
-        incomingShareProblem = null
+    private fun finishIncomingSharePreparation(
+        report: Repository.IncomingSharePrepareReport,
+        uris: List<Uri>,
+    ) {
         scope.launch {
-            try {
-                val report = withContext(Dispatchers.IO) { repo.prepareIncomingShares(uris, allowHandled) }
-                incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
-                if (report.alreadyHandled) {
-                    blockedShareRetry = report.batchId to uris
-                    return@launch
-                }
+            incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
+            if (report.alreadyHandled) {
+                blockedShareRetry = report.batchId to uris
+            } else {
                 if (report.failed.isNotEmpty()) {
                     incomingShareProblem = report.failed.take(3).joinToString("\n") { "• ${it.name}: ${it.reason}" } +
                         if (report.failed.size > 3) "\n• ${report.failed.size - 3} more" else ""
@@ -564,10 +568,36 @@ class AppController(
                         Tone.WARNING,
                     )
                 }
-            } finally {
-                incomingSharePreparationJobs = (incomingSharePreparationJobs - 1).coerceAtLeast(0)
-                incomingSharePreparing = incomingSharePreparationJobs > 0
-                incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
+            }
+            incomingSharePreparationJobs = (incomingSharePreparationJobs - 1).coerceAtLeast(0)
+            incomingSharePreparing = incomingSharePreparationJobs > 0
+            incomingShares = withContext(Dispatchers.IO) { repo.incomingShares() }
+        }
+    }
+
+    /**
+     * Copying starts as soon as Android delivers the share, because the source
+     * app's URI permission is temporary. A foreground service owns that copy so
+     * moving away from the app does not turn an ordinary large share into a
+     * race with process reclamation. The durable staged rows are only a staging
+     * area; nothing becomes a PC operation until the user chooses where.
+     */
+    fun receiveSharedFiles(uris: List<Uri>, allowHandled: Boolean = false) {
+        if (uris.isEmpty()) return
+        incomingSharePreparationJobs++
+        incomingSharePreparing = true
+        incomingShareProblem = null
+        val serviceIntent = ShareCopyService.copyIntent(context, uris, allowHandled)
+        val started = runCatching {
+            ContextCompat.startForegroundService(context, serviceIntent)
+        }.isSuccess
+        if (!started) {
+            // The service is protection, not the data mechanism itself. If the
+            // system refuses to start it while the share activity is foreground,
+            // copying in-process is still safer than dropping the user's bytes.
+            scope.launch {
+                val report = withContext(Dispatchers.IO) { repo.prepareIncomingShares(uris, allowHandled) }
+                finishIncomingSharePreparation(report, uris)
             }
         }
     }
