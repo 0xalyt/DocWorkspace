@@ -3,9 +3,6 @@ package com.docworkspace.app.ui
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -55,8 +52,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -209,12 +204,29 @@ fun DocWorkspaceApp(controller: AppController) {
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = { controller.dismissNotice() }) {
+                    TextButton(onClick = {
+                        val action = notice.action
+                        controller.dismissNotice()
+                        action?.invoke()
+                    }) {
                         Text(
-                            "OK",
+                            notice.actionLabel ?: "OK",
                             style = MaterialTheme.typography.labelLarge,
                             color = accent,
                         )
+                    }
+                },
+                dismissButton = if (notice.actionLabel == null) {
+                    null
+                } else {
+                    {
+                        TextButton(onClick = { controller.dismissNotice() }) {
+                            Text(
+                                "Later",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DocColors.Muted,
+                            )
+                        }
                     }
                 },
             )
@@ -297,98 +309,52 @@ private fun MainShell(controller: AppController) {
 @Composable
 private fun ShellContent(controller: AppController) {
     val reduceMotion = DocMotionSettings.reduceMotion
-    AnimatedContent(
-        targetState = controller.tab,
-        transitionSpec = {
-            if (reduceMotion) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else {
-                // Tabs sit in a fixed order, so the movement carries direction:
-                // moving right slides in from the right. A plain cross-fade gave
-                // no sense of which way you went.
-                val step = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                (slideInHorizontally(tween(DocMotion.PAGE, easing = DocMotion.EASE)) { width ->
-                    step * width / 14
-                } + fadeIn(tween(DocMotion.MEDIUM, easing = DocMotion.EASE)))
-                    .togetherWith(
-                        slideOutHorizontally(tween(DocMotion.MEDIUM, easing = DocMotion.EASE)) {
-                            width -> -step * width / 14
-                        } + fadeOut(tween(DocMotion.FAST, easing = DocMotion.EASE)),
-                    )
-            }
-        },
-        label = "tab",
-    ) { tab ->
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Box(
-                Modifier
-                    .widthIn(max = if (tab == Tab.BROWSE) 1180.dp else 880.dp)
-                    .fillMaxSize(),
-            ) {
-                when (tab) {
-                    Tab.HOME -> HomeScreen(controller)
-                    Tab.BROWSE -> BrowseScreen(controller, controller.repo)
-                    Tab.OFFLINE -> OfflineScreen(controller)
-                    Tab.CONFLICTS -> ConflictsScreen(controller)
-                    Tab.STORAGE -> StorageScreen(controller)
-                    Tab.SETTINGS -> SettingsScreen(controller)
+    Box(Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = controller.tab,
+            transitionSpec = {
+                if (reduceMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    // Tabs sit in a fixed order, so the movement carries direction:
+                    // moving right slides in from the right. A plain cross-fade gave
+                    // no sense of which way you went.
+                    val step = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                    (slideInHorizontally(tween(DocMotion.PAGE, easing = DocMotion.EASE)) { width ->
+                        step * width / 14
+                    } + fadeIn(tween(DocMotion.MEDIUM, easing = DocMotion.EASE)))
+                        .togetherWith(
+                            slideOutHorizontally(tween(DocMotion.MEDIUM, easing = DocMotion.EASE)) { width ->
+                                -step * width / 14
+                            } + fadeOut(tween(DocMotion.FAST, easing = DocMotion.EASE)),
+                        )
+                }
+            },
+            label = "tab",
+        ) { tab ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Box(
+                    Modifier
+                        .widthIn(max = if (tab == Tab.BROWSE) 1180.dp else 880.dp)
+                        .fillMaxSize(),
+                ) {
+                    when (tab) {
+                        Tab.HOME -> HomeScreen(controller)
+                        Tab.BROWSE -> BrowseScreen(controller, controller.repo)
+                        Tab.OFFLINE -> OfflineScreen(controller)
+                        Tab.CONFLICTS -> ConflictsScreen(controller)
+                        Tab.STORAGE -> StorageScreen(controller)
+                        Tab.SETTINGS -> SettingsScreen(controller)
+                    }
                 }
             }
-            TransientNoticeOverlay(
-                controller = controller,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp),
-            )
         }
-    }
-}
-
-/** Quiet inverse-pill confirmation. It is live-region polite without taking focus. */
-@Composable
-private fun TransientNoticeOverlay(controller: AppController, modifier: Modifier = Modifier) {
-    var lastNotice by remember { mutableStateOf<TransientNotice?>(null) }
-    controller.transientNotice?.let { lastNotice = it }
-    val reduceMotion = DocMotionSettings.reduceMotion
-    val enterDuration = if (reduceMotion) 0 else DocMotion.MEDIUM
-    val exitDuration = if (reduceMotion) 0 else DocMotion.FAST
-    AnimatedVisibility(
-        visible = controller.transientNotice != null,
-        enter = fadeIn(tween(enterDuration, easing = DocMotion.EASE)) +
-            slideInVertically(tween(enterDuration, easing = DocMotion.EASE)) { it / 4 },
-        exit = fadeOut(tween(exitDuration, easing = DocMotion.EASE)) +
-            slideOutVertically(tween(exitDuration, easing = DocMotion.EASE)) { it / 4 },
-        modifier = modifier,
-    ) {
-        val note = controller.transientNotice ?: lastNotice ?: return@AnimatedVisibility
-        val dot = when (note.tone) {
-            Tone.SUCCESS -> DocColors.Success
-            Tone.WARNING -> DocColors.Warning
-            Tone.DANGER -> DocColors.Danger
-            Tone.INFO -> DocColors.Accent
-            Tone.MUTED -> DocColors.Faint
-        }
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(DocRadii.pill))
-                .background(DocColors.Ink)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    contentDescription = note.text
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StatusDot(dot)
-            Spacer(Modifier.width(7.dp))
-            Text(
-                note.text,
-                style = MaterialTheme.typography.labelLarge,
-                color = DocColors.OnInk,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        TransientNoticeOverlay(
+            controller = controller,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp),
+        )
     }
 }
 

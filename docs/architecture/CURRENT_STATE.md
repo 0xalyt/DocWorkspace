@@ -104,6 +104,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Android has an in-workspace PDF/image viewer for verified cached copies, with bounded rendering, page navigation, zoom, integrity refusal, and explicit external handoff; it does not pretend those formats are editable in place.
 - Android also plays audio/video in place through Media3 ExoPlayer after the same verified-cache integrity checks. Playback is read-only, starts paused, survives rotation at the correct offset, pauses in the background, and reports unsupported codecs truthfully instead of pretending success.
 - Android external editing uses a separate verified staging copy, durable session record, SHA-256 scan, frozen outbox payload and host-side `payload_sha256` validation. Opaque replacements still require the original base revision; a PC-side change is a conflict, never a silent overwrite. Large binary replacements use fsync-confirmed resumable chunks and file-backed host apply, with no arbitrary 40 MiB ceiling. Rows show confirmed upload progress as “sent” without claiming the PC commit, and files above the ordinary 8 MiB snapshot boundary say plainly that edit history does not protect them.
+- An open Android editor is near-live while foreground and connected: it polls the open document's metadata every 2.5 seconds, adopts clean PC-side content changes in place, surfaces deletion as read-only, and never overwrites a draft or queued edit.
 - Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
 
 ## 6. What has been measured (this machine)
@@ -113,16 +114,17 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Rust unit/integration | 61/61 with `--test-threads=1`; failure-injection suite 92/92 |
 | Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
 | Front end | `tsc` 0; vitest 77/77; production build passes; a11y probe 0/0/0 |
-| Android | 306 JVM tests, 0 failures; `assembleDebug` OK |
+| Android | 308 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, real emulator large-download/mirror workflows, and real emulator 48/82 MiB replacement write-backs including force-stop resume from host-confirmed bytes |
+| Foreground liveness | emulator open editor adopted PC edits in 4.5–4.7 s, deletion became read-only in 4.6 s, and host stop showed checking in 2.2 s/unreachable in 9.9 s in single measured runs |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |
 
 ## 7. Structural weaknesses
 
 1. **Full listing per folder.** No pagination; a 20k-file directory is one response.
-2. **No push channel.** Change detection is polling; the UI cannot be live.
-3. **No phone-side management ops.** Rename/move/delete exist only as Windows commands.
+2. **No push channel.** Change detection is polling. Browse and the open editor are near-live in the foreground, but there is no instant cross-device notification or collaborative presence.
+3. **No collaborative merge.** Simultaneous text edits are protected by revision conflicts, not merged character-by-character.
 4. **Snapshots are plaintext** and only on the same disk as the originals.
 5. **Protocol has no version negotiation beyond major.** `proto_version` checked at pairing only.
 6. **Large opaque replacements still copy the full file.** Resumable transport removes the 40 MiB ceiling and memory blow-up, but there is no binary delta sync: every replacement transmits the complete verified payload.

@@ -381,7 +381,7 @@ class SyncEngine(
         return PullResult(updated, deleted, failed)
     }
 
-    private enum class Refresh { UNCHANGED, UPDATED, DELETED, FAILED }
+    enum class Refresh { UNCHANGED, UPDATED, DELETED, FAILED }
 
     private sealed interface BatchMetadataLoad {
         data class Ready(
@@ -504,11 +504,15 @@ class SyncEngine(
     }
 
     /** Pull one document (used when it is opened) — true if the bytes changed. */
-    suspend fun refreshDocument(client: HostApi, fileId: String): Boolean {
-        val entry = db.cacheDao().find(fileId) ?: return false
-        if (db.draftDao().find(fileId) != null) return false
-        if (db.outboxDao().activeFor(fileId) != null) return false
-        return refreshEntry(client, entry) == Refresh.UPDATED
+    suspend fun refreshDocument(client: MetadataRefreshClient, fileId: String): Boolean =
+        refreshDocumentOutcome(client, fileId) == Refresh.UPDATED
+
+    /** Detailed enough for callers to distinguish “nothing changed” from a dead route. */
+    suspend fun refreshDocumentOutcome(client: MetadataRefreshClient, fileId: String): Refresh {
+        val entry = db.cacheDao().find(fileId) ?: return Refresh.UNCHANGED
+        if (db.draftDao().find(fileId) != null) return Refresh.UNCHANGED
+        if (db.outboxDao().activeFor(fileId) != null) return Refresh.UNCHANGED
+        return refreshEntry(client, entry)
     }
 
     /** Progress is written during chunked upload; state transitions must never roll it back. */

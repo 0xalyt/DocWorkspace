@@ -42,12 +42,14 @@ class SyncBatchPullTest {
         var metaCalls = 0
         var downloadCalls = 0
         var batchError: Exception? = null
+        var metaError: Exception? = null
         val items = mutableMapOf<String, FileMetaBatchItem>()
         val singleMeta = mutableMapOf<String, FileMetaDto>()
         val downloads = mutableMapOf<String, Triple<ByteArray, Long, String>>()
 
         override fun meta(fileId: String): FileMetaDto {
             metaCalls++
+            metaError?.let { throw it }
             return singleMeta[fileId] ?: throw ApiException(404, "missing")
         }
 
@@ -254,4 +256,18 @@ class SyncBatchPullTest {
         assertEquals(0, client.downloadCalls)
         assertEquals(0, result.failed)
     }
+
+    @Test
+    fun singleDocumentRefreshDistinguishesTransportFailureFromNoChange() = runBlocking {
+        cache("offline", hash = "same-hash", rev = 2)
+        val client = FakeRefreshClient()
+        client.metaError = java.io.IOException("network down")
+        val engine = SyncEngine(db, files) { null }
+
+        val outcome = engine.refreshDocumentOutcome(client, "offline")
+
+        assertEquals(SyncEngine.Refresh.FAILED, outcome)
+        assertEquals(1, client.metaCalls)
+    }
+
 }

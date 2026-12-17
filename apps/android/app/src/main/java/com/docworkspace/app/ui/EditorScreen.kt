@@ -256,6 +256,38 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         if (controller.lastSyncedAt != null) refreshState()
     }
 
+    // An open document is a live workspace surface, not a snapshot the person
+    // must remember to refresh. While the editor is foreground, ask the PC for
+    // this document's tiny metadata on a short cadence. `refreshDocument`
+    // itself refuses to touch drafts or queued edits, and the adopt check below
+    // protects text that appeared after the check began; a real divergence
+    // still becomes a conflict instead of an overwrite.
+    LaunchedEffect(target.fileId, controller.connected) {
+        if (!controller.connected) return@LaunchedEffect
+        var unavailableReported = false
+        while (true) {
+            delay(2_500)
+            if (!controller.connected || loading || busy) continue
+            val refresh = withContext(Dispatchers.IO) { repo.refreshDocumentDetailed(target.fileId, foregroundLive = true) }
+            // Refreshing state is cheap and also surfaces deletion: a removed
+            // document is not an "update", but the open editor must stop
+            // presenting it as a normal live file.
+            refreshState()
+            if (refresh != Repository.DocumentRefresh.UNAVAILABLE) unavailableReported = false
+            if (refresh == Repository.DocumentRefresh.UPDATED && field.text == baseline) {
+                load()
+                controller.showTransient("Updated from your PC", Tone.INFO)
+            } else if (refresh == Repository.DocumentRefresh.UNAVAILABLE && !unavailableReported) {
+                // Without this, a stopped PC would be probed through every
+                // saved route every 2.5 seconds while the editor merely sat open.
+                // If the PC proves reachable but this document remains refused,
+                // do not keep repeating the same connection rediscovery.
+                unavailableReported = true
+                controller.reverifyConnectionAfterDataFailure()
+            }
+        }
+    }
+
     // Local journal save starts immediately after the change. There is no
     // deliberate quiet window in which visible text exists only in memory:
     // atomic replacement means even a kill during the write leaves the prior
@@ -498,8 +530,10 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 haptic(HapticFeedbackType.LongPress)
                 controller.setNotice(
                     "Conflict needs your decision",
-                    report.message ?: "Both versions were kept. Choose which one to continue from.",
+                    "Windows now has a different version. Your phone version is safe, and both sides were kept. Review the conflict before sending again.",
                     Tone.WARNING,
+                    actionLabel = "Review conflict",
+                    action = { controller.selectTab(Tab.CONFLICTS) },
                 )
             } else if (report.failed > 0) {
                 haptic(HapticFeedbackType.LongPress)
@@ -1124,6 +1158,12 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 }
                 Spacer(Modifier.height(10.dp))
             }
+            TransientNoticeOverlay(
+                controller = controller,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+            )
         }
 
         DividerLine()
@@ -1198,6 +1238,15 @@ private fun saveVisual(
     if (!editable) return SaveVisual("Read only", Tone.MUTED)
     if (saving) return SaveVisual("Saving here…", Tone.INFO)
     if (dirty) return SaveVisual("Unsaved changes", Tone.WARNING)
+    // Reachability is part of the document's state. “No unsaved edits” alone
+    // would make an unreachable PC look the same as a live one.
+    when (connection) {
+        Connection.OFFLINE -> return SaveVisual("Windows unreachable", Tone.WARNING)
+        Connection.ACCESS_REFUSED -> return SaveVisual("Access refused", Tone.DANGER)
+        Connection.CERTIFICATE_REFUSED -> return SaveVisual("Certificate refused", Tone.DANGER)
+        Connection.CHECKING -> return SaveVisual("Checking Windows…", Tone.MUTED)
+        Connection.ONLINE -> Unit
+    }
     return when (state) {
         DocState.CONFLICT -> SaveVisual("Needs decision", Tone.DANGER)
         DocState.ATTENTION_REQUIRED, DocState.RECOVERY_REQUIRED, DocState.ERROR ->

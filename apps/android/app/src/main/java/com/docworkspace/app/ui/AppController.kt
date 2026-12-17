@@ -81,7 +81,13 @@ data class ViewerTarget(
     val mime: String = "",
 )
 
-data class Notice(val title: String, val body: String, val tone: Tone)
+data class Notice(
+    val title: String,
+    val body: String,
+    val tone: Tone,
+    val actionLabel: String? = null,
+    val action: (() -> Unit)? = null,
+)
 
 /** Short-lived non-blocking confirmation; warnings and decisions still use [Notice]. */
 data class TransientNotice(val text: String, val tone: Tone, val id: Long)
@@ -931,7 +937,13 @@ class AppController(
         }
     }
 
-    fun setNotice(title: String, body: String, tone: Tone = Tone.INFO) {
-        notice = Notice(title, body, tone)
+    fun setNotice(
+        title: String,
+        body: String,
+        tone: Tone = Tone.INFO,
+        actionLabel: String? = null,
+        action: (() -> Unit)? = null,
+    ) {
+        notice = Notice(title, body, tone, actionLabel, action)
     }
 }
