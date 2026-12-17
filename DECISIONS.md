@@ -1189,3 +1189,13 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Binary conflict payloads already have immutable staged payload paths and must not be copied into the canonical cache either.
 - Resolution may remove the redundant backup only after the chosen representation is durable.
 - Existing cache rows damaged before this rule are not rewritten silently; the user-visible recovery remains a fresh verified download.
+
+---
+
+## A-50 — Filesystem snapshots are attributed to the observing PC
+
+**Decision.** Version snapshots created because the Windows host indexed a filesystem change or deletion are recorded with the host device identity and shown as **This PC**. Snapshots written before device attribution existed keep their honest **Unknown device** label. Snapshots replaced by a paired-device operation continue to name that device because the operation is the reason the earlier bytes were replaced.
+
+**Why.** Empty attribution meant “we do not know,” but new scan snapshots are not unknown: the host observed and preserved them. Calling them unknown trains people to distrust ordinary PC-side editing and makes real unattributed history less meaningful.
+
+**Boundary.** “This PC” describes the observer/preserver, not proof of which human or program typed the bytes. It must not be presented as forensic authorship.
