@@ -52,6 +52,82 @@ pub struct ApplyOp {
     pub base_rev: i64,
     pub content: Vec<u8>,
     pub content_hash: String,
+    /// Large binary replacements arrive as verified host-side staging. They
+    /// must stream through apply/commit paths instead of being materialised in
+    /// memory as `content`.
+    pub content_file: Option<PathBuf>,
+}
+
+fn op_content_len(op: &ApplyOp) -> i64 {
+    op.content_file
+        .as_ref()
+        .and_then(|path| std::fs::metadata(path).ok())
+        .map(|meta| meta.len() as i64)
+        .unwrap_or(op.content.len() as i64)
+}
+
+fn op_content_hash_matches(op: &ApplyOp) -> bool {
+    let actual = if let Some(path) = &op.content_file {
+        match util::blake3_file(path) {
+            Ok(hash) => hash,
+            Err(_) => return false,
+        }
+    } else {
+        util::blake3_hex(&op.content)
+    };
+    actual == op.content_hash
+}
+
+/// Streams the payload into an already unique temp path and returns the hash
+/// of the bytes that actually landed. Large replacements never become a Vec.
+fn write_op_content_temp(op: &ApplyOp, target: &Path) -> std::io::Result<String> {
+    if let Some(source) = &op.content_file {
+        // The temp name is derived from the durable op id. A crash can leave a
+        // partial copy behind, and retry must replace it rather than turning a
+        // recoverable interruption into a permanent create-new failure.
+        let _ = std::fs::remove_file(target);
+        let (_, hash) = util::copy_file_and_blake3(source, target)?;
+        return Ok(hash);
+    }
+    let mut file = std::fs::File::create(target)?;
+    file.write_all(&op.content)?;
+    file.sync_all()?;
+    Ok(util::blake3_hex(&op.content))
+}
+
+fn atomic_write_op_content(op: &ApplyOp, target: &Path) -> std::io::Result<()> {
+    if op.content_file.is_none() {
+        return util::atomic_write(target, &op.content);
+    }
+    let dir = target
+        .parent()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent"))?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".dw-{}.tmp", uuid::Uuid::now_v7()));
+    let copied = util::copy_file_and_blake3(
+        op.content_file.as_ref().expect("checked content_file"),
+        &tmp,
+    );
+    let (_, hash) = match copied {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error);
+        }
+    };
+    if hash != op.content_hash {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "staged payload hash changed before conflict copy",
+        ));
+    }
+    if let Err(error) = util::atomic_replace(target, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    util::flush_dir(dir);
+    Ok(())
 }
 
 pub fn apply(op: ApplyOp) -> Result<Outcome> {
@@ -87,11 +163,11 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
             "COMMITTED" => {
                 let file = index::file_row(&op.file_id);
                 return Ok(Outcome::Applied {
-                    op_id: op.op_id,
-                    file_id: op.file_id,
+                    op_id: op.op_id.clone(),
+                    file_id: op.file_id.clone(),
                     new_rev: new_rev.unwrap_or(0),
                     content_hash: new_hash.unwrap_or_default(),
-                    size: file.map(|f| f.size).unwrap_or(op.content.len() as i64),
+                    size: file.map(|f| f.size).unwrap_or(op_content_len(&op)),
                 });
             }
             "CONFLICT" => {
@@ -119,14 +195,14 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
                 if let Some(new_rev) = finalize_if_disk_proves(&conn, &op.op_id)? {
                     let file = index::file_row(&op.file_id);
                     return Ok(Outcome::Applied {
-                        op_id: op.op_id,
-                        file_id: op.file_id,
+                        op_id: op.op_id.clone(),
+                        file_id: op.file_id.clone(),
                         new_rev,
                         content_hash: file
                             .as_ref()
                             .map(|f| f.content_hash.clone())
                             .unwrap_or_default(),
-                        size: file.map(|f| f.size).unwrap_or(op.content.len() as i64),
+                        size: file.map(|f| f.size).unwrap_or(op_content_len(&op)),
                     });
                 }
                 return Ok(Outcome::InProgress { op_id: op.op_id });
@@ -161,7 +237,7 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
     }
 
     // A content hash mismatch means the payload was corrupted or truncated.
-    if util::blake3_hex(&op.content) != op.content_hash {
+    if !op_content_hash_matches(&op) {
         return Ok(Outcome::Rejected {
             op_id: op.op_id,
             error: "HASH_MISMATCH".into(),
@@ -337,23 +413,7 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
 
     let dir = target.parent().context("target has no parent")?;
     let temp_path = dir.join(format!(".dw-{}.tmp", op.op_id));
-    let written = (|| -> std::io::Result<()> {
-        let mut temp = std::fs::File::create(&temp_path)?;
-        temp.write_all(&op.content)?;
-        temp.sync_all()?;
-        Ok(())
-    })();
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&temp_path);
-        let (code, detail) = classify_write_error(&anyhow::Error::new(e));
-        reject_op(&conn, &op.op_id, code, &detail);
-        return Ok(Outcome::Rejected {
-            op_id: op.op_id,
-            error: code.into(),
-            detail,
-        });
-    }
-    let temp_hash = match util::blake3_file(&temp_path) {
+    let temp_hash = match write_op_content_temp(&op, &temp_path) {
         Ok(hash) => hash,
         Err(e) => {
             let _ = std::fs::remove_file(&temp_path);
@@ -420,7 +480,7 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
     util::flush_dir(dir);
 
     let new_rev = file.rev + 1;
-    let size = op.content.len() as i64;
+    let size = op_content_len(&op);
     let persisted = (|| -> rusqlite::Result<()> {
         conn.execute(
             "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, deleted_kind = '', updated_at = ?5 WHERE id = ?6",
@@ -806,15 +866,15 @@ fn write_conflict_copy(
 
     let full = dir.join(&name);
     crate::paths::validate_rel(&name)?;
-    util::atomic_write(&full, &op.content).context("writing conflict copy")?;
+    atomic_write_op_content(op, &full).context("writing conflict copy")?;
 
     let rel_path = if file_share || dir_rel.is_empty() {
         name.clone()
     } else {
         format!("{dir_rel}/{name}")
     };
-    let hash = util::blake3_hex(&op.content);
-    let id = index::register_new_file(&file.root_id, &rel_path, op.content.len() as i64, &hash)?;
+    let hash = op.content_hash.clone();
+    let id = index::register_new_file(&file.root_id, &rel_path, op_content_len(op), &hash)?;
     Ok((id, name))
 }
 

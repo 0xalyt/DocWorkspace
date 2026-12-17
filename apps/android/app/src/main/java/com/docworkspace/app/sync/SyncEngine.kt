@@ -229,20 +229,8 @@ class SyncEngine(
                 name = op.fileName.ifBlank { null },
             )
             val result: OpResult = try {
-                if (binaryPayload && op.kind == KIND_CREATE_FILE) {
-                    pushBinaryCreate(client, request, op)
-                } else if (binaryPayload) {
-                    val backing = File(op.payloadPath)
-                    if (backing.length() <= ImportPlan.SINGLE_REQUEST_MAX_BYTES) {
-                        client.pushBinaryOp(request, backing)
-                    } else {
-                        OpResult(
-                            status = "REJECTED",
-                            opId = op.opId,
-                            error = "REPLACE_NOT_RESUMABLE",
-                            detail = "this edited file is too large for the current write-back upload; its bytes remain saved on this phone",
-                        )
-                    }
+                if (binaryPayload && (op.kind == KIND_CREATE_FILE || op.kind == KIND_REPLACE_CONTENT)) {
+                    pushBinaryPayload(client, request, op)
                 } else {
                     client.pushOp(request)
                 }
@@ -537,14 +525,15 @@ class SyncEngine(
     }
 
     /**
-     * Large binary creations use resumable host-side staging. The outbox row,
-     * copied payload and SHA-256 are immutable; every retry first asks the PC
-     * how many bytes it has confirmed, so a lost response cannot duplicate a
-     * chunk. Completion then uses the same durable operation id as before.
+     * Large binary creates and replacements use resumable host-side staging.
+     * The outbox row, copied payload and SHA-256 are immutable; every retry
+     * first asks the PC how many bytes it has confirmed, so a lost response
+     * cannot duplicate a chunk. Completion then uses the same durable operation
+     * id and optimistic-lock rules as the legacy small-payload path.
      */
-    private suspend fun pushBinaryCreate(client: HostApi, request: OpPushRequest, op: OutboxEntity): OpResult {
+    private suspend fun pushBinaryPayload(client: HostApi, request: OpPushRequest, op: OutboxEntity): OpResult {
         try {
-            return pushBinaryCreateWithOptionalResume(client, request, op)
+            return pushBinaryPayloadWithOptionalResume(client, request, op)
         } catch (error: ApiException) {
             // A pinned 404 means the PC genuinely does not know the resumable
             // routes (normally an older host). That is not a network wait:
@@ -557,7 +546,9 @@ class SyncEngine(
                     status = "REJECTED",
                     opId = op.opId,
                     error = "UPLOAD_ENDPOINT_UNAVAILABLE",
-                    detail = if (error.code == 404) {
+                    detail = if (error.code == 404 && op.kind == KIND_REPLACE_CONTENT) {
+                        "This PC does not understand resumable replacement uploads yet. Update DocWorkspace on the PC, then retry."
+                    } else if (error.code == 404) {
                         "This PC does not understand resumable uploads yet. Update DocWorkspace on the PC, then retry."
                     } else {
                         "The PC refused the upload request. Check this phone's pairing and access."
@@ -568,13 +559,13 @@ class SyncEngine(
         }
     }
 
-    private suspend fun pushBinaryCreateWithOptionalResume(client: HostApi, request: OpPushRequest, op: OutboxEntity): OpResult {
+    private suspend fun pushBinaryPayloadWithOptionalResume(client: HostApi, request: OpPushRequest, op: OutboxEntity): OpResult {
         val payload = File(op.payloadPath)
         if (payload.length() <= ImportPlan.SINGLE_REQUEST_MAX_BYTES) {
-            return client.pushBinaryCreateOp(request, payload)
+            return client.pushBinaryOp(request, payload)
         }
         if (op.payloadSha256.length != 64) {
-            throw IOException("this import was queued before end-to-end integrity hashing and cannot resume safely")
+            throw IOException("this binary payload was queued before end-to-end integrity hashing and cannot resume safely")
         }
         val initiated = client.initiateUpload(
             UploadInitiateRequest(
@@ -584,6 +575,9 @@ class SyncEngine(
                 name = op.fileName,
                 size = payload.length(),
                 sha256 = op.payloadSha256,
+                kind = op.kind,
+                fileId = if (op.kind == KIND_REPLACE_CONTENT) op.fileId else null,
+                baseRev = if (op.kind == KIND_REPLACE_CONTENT) op.baseRev else 0,
             ),
         )
         uploadRejection(op.opId, initiated)?.let { return it }
@@ -695,16 +689,30 @@ class SyncEngine(
 
     internal suspend fun reconcile(op: OutboxEntity, newRev: Long, hash: String, hostHash: String?) {
         val entry = db.cacheDao().find(op.fileId)
-        val bytes = OutboxPayload.bytesFor(op)
         val target = entry?.let { files.fileFor(it) } ?: files.cacheFile(op.fileId, displayNameFor(op.fileId))
-        files.writeSynced(target, bytes)
+        val binaryPayload = op.payloadPath.isNotBlank()
+        val payloadSize: Long
+        val payloadSha256: String
+        if (binaryPayload) {
+            // Large opaque replacements must stay streaming end to end. Reading
+            // them into a ByteArray here would reintroduce the memory ceiling the
+            // resumable transport just removed.
+            val source = OutboxPayload.backingFileFor(op)
+            payloadSha256 = files.copyAtomicVerifiedSynced(source, target, op.payloadSha256)
+            payloadSize = source.length()
+        } else {
+            val bytes = OutboxPayload.bytesFor(op)
+            files.writeSynced(target, bytes)
+            payloadSize = bytes.size.toLong()
+            payloadSha256 = sha256Bytes(bytes)
+        }
         val base = entry ?: CacheEntry(
             fileId = op.fileId,
             hostId = db.hostDao().first()?.id ?: "",
             rootId = "",
             relPath = displayNameFor(op.fileId),
             name = displayNameFor(op.fileId),
-            size = bytes.size.toLong(),
+            size = payloadSize,
             rev = newRev,
             contentHash = hash.ifBlank { hostHash.orEmpty() },
             localPath = target.absolutePath,
@@ -717,8 +725,8 @@ class SyncEngine(
             base.copy(
                 rev = newRev,
                 contentHash = hash.ifBlank { hostHash.orEmpty() },
-                size = bytes.size.toLong(),
-                localSha256 = sha256Bytes(bytes),
+                size = payloadSize,
+                localSha256 = payloadSha256,
                 localPath = target.absolutePath,
                 lastAccess = System.currentTimeMillis(),
                 acknowledged = true,
@@ -793,7 +801,7 @@ class SyncEngine(
         val target = files.cacheFile(fileId, name)
         val size = if (op.payloadPath.isNotBlank()) {
             val source = OutboxPayload.backingFileFor(op)
-            files.copySynced(source, target)
+            files.copyAtomicVerifiedSynced(source, target, op.payloadSha256)
             source.length()
         } else {
             val bytes = op.content.toByteArray(Charsets.UTF_8)

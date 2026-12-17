@@ -42,7 +42,9 @@ machine. Nothing is described as working without a pointer to evidence.
 | POST | `/v1/search` | bounded share-wide name/path plus UTF-8/PDF/Office Open XML content search with snippets, unreadable-extraction and index-completeness truth |
 | GET | `/v1/file/:id/download-info` | streaming integrity proof for ranged large download |
 | GET | `/v1/file/:id/content` | bytes, hash headers; whole response ≤64 MiB, bounded byte ranges above it |
-| POST | `/v1/ops` | replace_content / create_file / create_folder |
+| POST | `/v1/ops` | replace_content / create_file / create_folder; small binary payloads |
+| POST/PUT/DELETE | `/v1/uploads*` | resumable binary create staging; fsync-confirmed chunks, completion folds into normal ops |
+| POST | `/v1/replacement-uploads` | resumable binary replacement initiation carrying immutable file/base-revision intent |
 | POST | `/v1/ops/query` | settle an ambiguous op by id |
 | GET | `/v1/conflicts` | host-side conflicts (bare JSON array) |
 
@@ -101,19 +103,19 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Android creation preflights visible duplicate names, refreshes share permissions during ordinary sync, hides impossible create affordances in View-only/single-file shares, stores host refusal codes for failure-specific recovery, and creates `.docx`/`.xlsx`/`.pptx`/`.pdf` as valid blank document containers rather than zero-byte impostors. Unknown extensions remain empty files with truthful wording.
 - Android has an in-workspace PDF/image viewer for verified cached copies, with bounded rendering, page navigation, zoom, integrity refusal, and explicit external handoff; it does not pretend those formats are editable in place.
 - Android also plays audio/video in place through Media3 ExoPlayer after the same verified-cache integrity checks. Playback is read-only, starts paused, survives rotation at the correct offset, pauses in the background, and reports unsupported codecs truthfully instead of pretending success.
-- Android external editing uses a separate verified staging copy, durable session record, SHA-256 scan, frozen outbox payload and host-side `payload_sha256` validation. Opaque replacements still require the original base revision; a PC-side change is a conflict, never a silent overwrite. The current honest ceiling is 40 MiB because replacement-specific resumable upload is not built yet.
+- Android external editing uses a separate verified staging copy, durable session record, SHA-256 scan, frozen outbox payload and host-side `payload_sha256` validation. Opaque replacements still require the original base revision; a PC-side change is a conflict, never a silent overwrite. Large binary replacements use fsync-confirmed resumable chunks and file-backed host apply, with no arbitrary 40 MiB ceiling. Rows show confirmed upload progress as “sent” without claiming the PC commit, and files above the ordinary 8 MiB snapshot boundary say plainly that edit history does not protect them.
 - Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
 
 ## 6. What has been measured (this machine)
 
 | Check | Result |
 | --- | --- |
-| Rust unit/integration | 60/60 in one library test process; failure-injection suite 92/92 |
+| Rust unit/integration | 61/61 with `--test-threads=1`; failure-injection suite 92/92 |
 | Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
 | Front end | `tsc` 0; vitest 77/77; production build passes; a11y probe 0/0/0 |
-| Android | 304 JVM tests, 0 failures; `assembleDebug` OK |
+| Android | 306 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
-| Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, and real emulator large-download/mirror workflows |
+| Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, real emulator large-download/mirror workflows, and real emulator 48/82 MiB replacement write-backs including force-stop resume from host-confirmed bytes |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |
 
 ## 7. Structural weaknesses
@@ -123,5 +125,5 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 3. **No phone-side management ops.** Rename/move/delete exist only as Windows commands.
 4. **Snapshots are plaintext** and only on the same disk as the originals.
 5. **Protocol has no version negotiation beyond major.** `proto_version` checked at pairing only.
-6. **Large opaque replacements are not resumable.** External write-back uses the verified single-request path up to 40 MiB; larger edited binaries are preserved locally and refused truthfully.
+6. **Large opaque replacements still copy the full file.** Resumable transport removes the 40 MiB ceiling and memory blow-up, but there is no binary delta sync: every replacement transmits the complete verified payload.
 7. **The Rust test suite cannot run as one command** because modules share a process-wide DB.

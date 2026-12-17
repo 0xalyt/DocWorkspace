@@ -79,13 +79,13 @@ not independently.
 - `GET /v1/file/:id/content` accepts one absolute range such as `Range: bytes=4194304-8388607`; suffix and multi-range forms are refused with `416`. A response is `206`, at most 8 MiB, streamed from disk with `Content-Range` and the same revision/size/hash headers.
 - Range chunks are not a snapshot across requests. Android therefore verifies the full SHA-256 after assembly; a file changed mid-download can fail honestly or restart, but mixed bytes must never be promoted.
 
-### Resumable binary creation
+### Resumable binary create and replacement
 
-- Android uses this path for imported files above 40 MiB; smaller binary imports keep the single-request create path. Chunks are raw bytes, not base64.
-- The first request carries `op_id`, `root_id`, `dir_path`, `name`, total `size` and lowercase hex `sha256`. Repeating it with identical immutable metadata is the resume probe; changing any of them is `OP_ID_REUSED`.
+- Android uses this path for imported or externally edited binary files above 40 MiB; smaller binary payloads keep the single-request op path. Chunks are raw bytes, not base64.
+- Creation initiation uses `/v1/uploads` and carries `op_id`, `root_id`, `dir_path`, `name`, total `size` and lowercase hex `sha256`. Replacement initiation deliberately uses `/v1/replacement-uploads` and carries `kind: replace_content`, `file_id` and `base_rev`; the separate route prevents a create-only host from silently treating a replacement as a create. Repeating an initiation with identical immutable metadata is the resume probe; changing any of it is `OP_ID_REUSED`.
 - `received` is durable host truth. The host fsyncs each accepted chunk before recording it, rejects overlapping progress with `OFFSET_MISMATCH`, treats already acknowledged duplicate bytes as acknowledged without appending them, and truncates bytes never confirmed in SQLite before accepting more.
-- Completion requires `received == size`, verifies the phone's SHA-256 over the staged file, derives BLAKE3 for the file index, and then applies the same durable/idempotent `create_file` operation used by small imports.
-- `DELETE` is a user cancellation primitive for unfinished staging only. It is not a way to erase a completed or uncertain create.
+- Completion requires `received == size`, verifies the phone's SHA-256 over the staged file, derives BLAKE3 for the file index, and then applies the same durable/idempotent `create_file` or optimistic-locked `replace_content` operation used by small payloads. Large replacements stream through apply/conflict paths rather than materialising in host memory.
+- `DELETE` is a user cancellation primitive for unfinished staging only. It is not a way to erase a completed or uncertain operation.
 
 ## Client rules
 

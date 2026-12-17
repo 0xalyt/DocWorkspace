@@ -72,7 +72,10 @@ CREATE INDEX IF NOT EXISTS idx_ops_state ON ops(state);
 CREATE TABLE IF NOT EXISTS uploads (
     op_id         TEXT PRIMARY KEY,
     device_id     TEXT NOT NULL,
+    kind          TEXT NOT NULL DEFAULT 'create_file',
     root_id       TEXT NOT NULL,
+    file_id       TEXT NOT NULL DEFAULT '',
+    base_rev      INTEGER NOT NULL DEFAULT 0,
     dir_path      TEXT NOT NULL,
     name          TEXT NOT NULL,
     size          INTEGER NOT NULL,
@@ -169,6 +172,31 @@ fn migrate(conn: &Connection) -> Result<()> {
         "UPDATE roots SET granted_at = created_at WHERE granted_at = 0",
         [],
     )?;
+
+    // Resumable uploads began as create-only rows. Replacement uploads need
+    // the file and optimistic-lock revision recorded before any bytes arrive;
+    // existing rows remain creates because that was the only possible meaning.
+    let uploads_exists = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'uploads'",
+        [],
+        |row| row.get::<_, i64>(0),
+    )? > 0;
+    if uploads_exists {
+        let upload_cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(uploads)")?;
+            let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            names.flatten().collect()
+        };
+        for (name, ddl) in [
+            ("kind", "kind TEXT NOT NULL DEFAULT 'create_file'"),
+            ("file_id", "file_id TEXT NOT NULL DEFAULT ''"),
+            ("base_rev", "base_rev INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !upload_cols.iter().any(|c| c == name) {
+                conn.execute(&format!("ALTER TABLE uploads ADD COLUMN {ddl}"), [])?;
+            }
+        }
+    }
 
     // Which device produced the change this snapshot preserves. Without it a
     // history row says a document changed but not whether the phone or the PC
@@ -575,6 +603,59 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM roots", [], |row| row.get(0))
             .unwrap();
         assert_eq!(roots, 1, "pairing/share metadata should survive index corruption");
+    }
+
+    #[test]
+    fn create_only_upload_rows_gain_replacement_columns() {
+        let dir = std::env::temp_dir().join(format!("docworkspace-upload-migration-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("docworkspace.db")).unwrap();
+        let conn = db.conn();
+        conn.execute("DROP TABLE uploads", []).unwrap();
+        conn.execute(
+            "CREATE TABLE uploads (
+                op_id TEXT PRIMARY KEY,
+                device_id TEXT NOT NULL,
+                root_id TEXT NOT NULL,
+                dir_path TEXT NOT NULL,
+                name TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                sha256 TEXT NOT NULL,
+                blake3 TEXT NOT NULL DEFAULT '',
+                received INTEGER NOT NULL DEFAULT 0,
+                path TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO uploads (op_id, device_id, root_id, dir_path, name, size, sha256, path, state, created_at, updated_at)
+             VALUES ('op-old', 'device', 'root', '', 'old.bin', 1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '/tmp/old.bin', 'ACTIVE', 1, 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(uploads)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(cols.iter().any(|c| c == "kind"));
+        assert!(cols.iter().any(|c| c == "file_id"));
+        assert!(cols.iter().any(|c| c == "base_rev"));
+        let (kind, file_id, base_rev): (String, String, i64) = conn
+            .query_row("SELECT kind, file_id, base_rev FROM uploads WHERE op_id = 'op-old'", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(kind, "create_file");
+        assert_eq!(file_id, "");
+        assert_eq!(base_rev, 0);
     }
 
     #[test]

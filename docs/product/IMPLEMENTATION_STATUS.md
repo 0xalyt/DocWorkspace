@@ -104,7 +104,7 @@ A save used to copy the previous file whatever its size, and to copy it again ev
 | P3 | Path identity so a PC rename stops duplicating a kept share | Not started |
 | P3 | Conflict screen that explains the conflict | Not started |
 | P4 | `GET /v1/changes` + cursor; one `OkHttpClient`; N+1 removal | Not started |
-| P4 | Chunked/resumable transfer above 64 MiB | Implemented for Android downloads; imports above 40 MiB are also resumable |
+| P4 | Chunked/resumable transfer above 64 MiB | Implemented for Android downloads; binary imports and replacements above 40 MiB are also resumable |
 | P5 | One token source + generated CSS/Compose | Not started |
 | P5 | Monolith decomposition; Windows material; Android spring motion | Not started |
 | P5 | WCAG 2.2 AA measured, 200 % text, Narrator/TalkBack, localisation | Not started |

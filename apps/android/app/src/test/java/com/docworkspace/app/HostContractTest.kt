@@ -257,12 +257,13 @@ class HostContractTest {
     fun versionHistoryParsesWithoutAbsolutePcPaths() {
         val response = ApiJson.decode(
             "/v1/file/f/versions",
-            """{"file_id":"f","versions":[
+            """{"file_id":"f","snapshot_max_bytes":8388608,"versions":[
               {"version_id":"v2","rev":4,"size":128,"created_at":1760000000000,"device_name":"Pixel"}
             ]}""",
             gson,
             VersionsResponse::class.java,
         )
+        assertEquals(8388608L, response.snapshotMaxBytes)
         val version = response.versions.single()
         assertEquals("v2", version.versionId)
         assertEquals(4L, version.rev)

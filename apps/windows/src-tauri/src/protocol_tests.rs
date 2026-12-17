@@ -345,6 +345,7 @@ async fn host_protocol_end_to_end() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["snapshot_max_bytes"], index::SNAPSHOT_MAX_BYTES);
     let version_rows = body["versions"].as_array().expect("versions array");
     assert!(
         !version_rows.is_empty(),
@@ -895,6 +896,7 @@ async fn host_protocol_end_to_end() {
         base_rev: concurrent_rev,
         content: first.to_vec(),
         content_hash: util::blake3_hex(first),
+        content_file: None,
     };
     let op_b = ops::ApplyOp {
         op_id: "op-concurrent-b".into(),
@@ -903,6 +905,7 @@ async fn host_protocol_end_to_end() {
         base_rev: concurrent_rev,
         content: second.to_vec(),
         content_hash: util::blake3_hex(second),
+        content_file: None,
     };
     let handle_a = std::thread::spawn(move || ops::apply(op_a).unwrap());
     let handle_b = std::thread::spawn(move || ops::apply(op_b).unwrap());
@@ -1316,6 +1319,99 @@ async fn host_protocol_end_to_end() {
     .await;
     assert_eq!(upload_created_again["status"], "APPLIED", "replay: {upload_created_again}");
     assert_eq!(upload_created_again["file_id"], upload_created["file_id"]);
+
+    // Replacements use the same resumable staging but keep optimistic locking:
+    // bytes stream to the original file only when its base revision still matches.
+    let uploaded_file_id = upload_created["file_id"].as_str().unwrap().to_string();
+    let replacement: Vec<u8> = (0..9 * 1024 * 1024)
+        .map(|index| ((index * 13 + 7) % 251) as u8)
+        .collect();
+    let replacement_sha = util::sha256_hex(&replacement);
+    let replace_init = json!({
+        "op_id": "op-upload-replace-1",
+        "kind": "replace_content",
+        "file_id": uploaded_file_id,
+        "base_rev": upload_created["new_rev"].as_i64().unwrap(),
+        "size": replacement.len(),
+        "sha256": replacement_sha,
+    });
+    let (replace_init_status, replace_started) = send(
+        &router,
+        request("POST", "/v1/replacement-uploads", Some(&token), Some(replace_init.clone())),
+    )
+    .await;
+    assert_eq!(replace_init_status, 200, "{replace_started}");
+    assert_eq!(replace_started["received"], 0);
+    let replace_binary_request = |offset: usize, bytes: &[u8]| {
+        axum::http::Request::builder()
+            .method("PUT")
+            .uri(format!("/v1/uploads/op-upload-replace-1/chunk?offset={offset}"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/octet-stream")
+            .body(axum::body::Body::from(bytes.to_vec()))
+            .unwrap()
+    };
+    let replace_part = 4 * 1024 * 1024;
+    let (_, replace_first) = send(&router, replace_binary_request(0, &replacement[..replace_part])).await;
+    assert_eq!(replace_first["received"], replace_part as i64);
+    // A retry of already-confirmed bytes is acknowledged without appending them twice.
+    let (_, replace_first_duplicate) = send(&router, replace_binary_request(0, &replacement[..replace_part])).await;
+    assert_eq!(replace_first_duplicate["received"], replace_part as i64);
+    // Re-initiation is the resume query: interrupted work continues at confirmed bytes.
+    let (_, replace_resumed) = send(
+        &router,
+        request("POST", "/v1/replacement-uploads", Some(&token), Some(replace_init)),
+    )
+    .await;
+    assert_eq!(replace_resumed["received"], replace_part as i64);
+    let (_, replace_final) = send(&router, replace_binary_request(replace_part, &replacement[replace_part..])).await;
+    assert_eq!(replace_final["received"], replacement.len() as i64);
+    let (_, replace_completed) = send(
+        &router,
+        request("POST", "/v1/uploads/op-upload-replace-1/complete", Some(&token), Some(json!({}))),
+    )
+    .await;
+    assert_eq!(replace_completed["status"], "APPLIED", "replacement complete: {replace_completed}");
+    assert_eq!(replace_completed["new_rev"], upload_created["new_rev"].as_i64().unwrap() + 1);
+    assert_eq!(std::fs::read(&upload_target).unwrap(), replacement);
+
+    // A stale base revision still becomes a conflict: resumable transport does
+    // not weaken the opaque-blob overwrite rule.
+    let stale_replacement = b"stale replacement bytes".to_vec();
+    let stale_init = json!({
+        "op_id": "op-upload-replace-stale",
+        "kind": "replace_content",
+        "file_id": uploaded_file_id,
+        "base_rev": upload_created["new_rev"].as_i64().unwrap(),
+        "size": stale_replacement.len(),
+        "sha256": util::sha256_hex(&stale_replacement),
+    });
+    let (_, stale_started) = send(
+        &router,
+        request("POST", "/v1/replacement-uploads", Some(&token), Some(stale_init)),
+    )
+    .await;
+    assert_eq!(stale_started["received"], 0, "{stale_started}");
+    let stale_request = axum::http::Request::builder()
+        .method("PUT")
+        .uri("/v1/uploads/op-upload-replace-stale/chunk?offset=0")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/octet-stream")
+        .body(axum::body::Body::from(stale_replacement.clone()))
+        .unwrap();
+    let (_, stale_chunk) = send(&router, stale_request).await;
+    assert_eq!(stale_chunk["received"], stale_replacement.len() as i64);
+    let (_, stale_completed) = send(
+        &router,
+        request("POST", "/v1/uploads/op-upload-replace-stale/complete", Some(&token), Some(json!({}))),
+    )
+    .await;
+    assert_eq!(stale_completed["status"], "CONFLICT", "stale replacement: {stale_completed}");
+    assert_eq!(std::fs::read(&upload_target).unwrap(), replacement);
+    let stale_conflict_name = stale_completed["conflict_name"].as_str().unwrap_or_default();
+    assert!(!stale_conflict_name.is_empty(), "conflict copy should be named: {stale_completed}");
+    let conflict_copy = root_dir.join("Phone uploads").join(stale_conflict_name);
+    assert_eq!(std::fs::read(&conflict_copy).unwrap(), stale_replacement);
 
     let mut different_size = init;
     different_size["size"] = json!(upload_bytes.len() + 1);

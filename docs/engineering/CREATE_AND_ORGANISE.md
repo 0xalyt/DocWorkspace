@@ -133,7 +133,7 @@ Letters keep their case; no extension is added or rewritten by the PC.
 
 | Area | Limit |
 | --- | --- |
-| Content | New blank/text files still use UTF-8 starting text. Imported files are binary-safe; files above 40 MiB use resumable chunks. Practical size is bounded by the phone storage limit and free disk on both devices, not an artificial per-file cap. |
+| Content | New blank/text files still use UTF-8 starting text. Imported files and externally edited binary replacements are binary-safe; files above 40 MiB use resumable chunks. Practical size is bounded by the phone storage limit and free disk on both devices, not an artificial per-file cap. |
 | Import collisions | A name already on the PC is never overwritten; the host rejects the create and the row becomes **Not created**. There is not yet a rename-in-place recovery action in the pending row. |
 | Folders | The destination folder must exist on the PC when the op runs. Creating `A/B` in one action is not offered; create `A`, open it, create `B`. |
 | Rename / move / delete | Not implemented yet. They need a path-based op with a stale-path guard and a UI for choosing a new name/folder; see `FEATURE_COMPLETENESS_MATRIX.md`. |

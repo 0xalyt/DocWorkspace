@@ -144,6 +144,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // Version history is fetched only for the open document. Null means the PC
     // has not answered yet; an empty list is a true empty history.
     var detailVersions by remember { mutableStateOf<List<VersionDto>?>(null) }
+    var detailSnapshotMaxBytes by remember { mutableStateOf(0L) }
     var detailVersionsError by remember { mutableStateOf<String?>(null) }
     var versionPreview by remember { mutableStateOf<VersionContentDto?>(null) }
     var versionPreviewFor by remember { mutableStateOf("") }
@@ -187,6 +188,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var restoringMissing by remember { mutableStateOf<Set<String>>(emptySet()) }
     // New files/folders exist as durable outbox rows before the PC sees them.
     var pendingCreates by remember { mutableStateOf<List<OutboxEntity>>(emptyList()) }
+    var replacementUploadProgress by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
     var pendingCreateGeneration by remember { mutableStateOf(0) }
     var renameCreateTarget by remember { mutableStateOf<OutboxEntity?>(null) }
     var showCreate by remember { mutableStateOf(false) }
@@ -261,7 +263,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         val visibleDir = path.joinToString("/")
         val rows = withContext(Dispatchers.IO) { repo.pendingCreates() }
             .filter { com.docworkspace.app.core.PendingCreate.belongsIn(it.rootId, it.dirPath, visibleRoot, visibleDir) }
-        if (generation == pendingCreateGeneration) pendingCreates = rows
+        val replacementProgress = withContext(Dispatchers.IO) { repo.replacementUploadProgress() }
+        if (generation == pendingCreateGeneration) {
+            pendingCreates = rows
+            replacementUploadProgress = replacementProgress
+        }
     }
 
     // Queued creates belong to one exact destination. Changing folders must not
@@ -496,8 +502,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
     }
 
-    // Large imports report durable byte progress in Room. While a sync is
-    // running, poll that progress without touching the transfer itself.
+    // Large imports and replacement write-backs report durable byte progress in
+    // Room. While a sync is running, poll that progress without touching the
+    // transfer itself.
     LaunchedEffect(controller.syncing, rootId) {
         while (controller.syncing) {
             kotlinx.coroutines.delay(700)
@@ -529,6 +536,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         detailState = null
         detailHasDraft = false
         detailVersions = null
+        detailSnapshotMaxBytes = 0
         detailVersionsError = null
         versionPreview = null
         versionPreviewFor = ""
@@ -544,7 +552,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 detailCached = cached
                 detailState = state
                 detailHasDraft = hasDraft
-                history.onSuccess { detailVersions = it }
+                history.onSuccess {
+                    detailVersions = it.versions
+                    detailSnapshotMaxBytes = it.snapshotMaxBytes
+                }
                     .onFailure {
                         detailVersions = emptyList()
                         detailVersionsError = HostFailure.from(it).detail
@@ -1053,15 +1064,6 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     /** Starts a verified write-back session. The original cached copy is never the file another app edits. */
     fun beginExternalEdit(entry: EntryDto, ownerRootId: String) {
         val fileId = entry.fileId ?: return
-        val format = Capabilities.resolve(entry.capability, entry.name)
-        if (!ExternalEditPolicy.canWriteBack(format, entry.size)) {
-            controller.setNotice(
-                "Too large to edit in another app",
-                "${entry.name} is ${StoragePolicy.formatBytes(entry.size)}. External write-back currently supports files up to ${StoragePolicy.formatBytes(ExternalEditPolicy.MAX_WRITE_BACK_BYTES)} because larger replacements are not resumable yet.",
-                Tone.WARNING,
-            )
-            return
-        }
         scope.launch {
             externalBusy = entry.name
             val cached = ensureLocal(
@@ -1107,11 +1109,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             loadExternalEdits()
             controller.refreshWorkspaceCounts()
             result.onSuccess {
-                controller.setNotice(
-                    "Edited copy saved for sync",
-                    "${edit.name} is queued byte-for-byte for the PC. If the PC file moved on, both versions will be kept instead of overwritten.",
-                    Tone.INFO,
-                )
+                // Success is visible in the document row itself: queued bytes,
+                // confirmed-upload progress, then the reconciled PC revision.
+                // A blocking dialog here would hide the very transfer state the
+                // person needs while a large write-back is moving.
                 controller.syncNow(announce = false)
             }.onFailure { error ->
                 controller.setNotice(
@@ -1164,12 +1165,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         restoringMissing = restoringMissing + fileId
         scope.launch {
             val history = withContext(Dispatchers.IO) { repo.versions(fileId) }
-            history.onSuccess { versions ->
-                val latest = versions.firstOrNull()
+            history.onSuccess { historyResponse ->
+                val latest = historyResponse.versions.firstOrNull()
                 if (latest == null) {
+                    val limit = if (historyResponse.snapshotMaxBytes > 0) {
+                        StoragePolicy.formatBytes(historyResponse.snapshotMaxBytes)
+                    } else {
+                        "the PC's snapshot limit"
+                    }
                     controller.setNotice(
                         "No restorable copy",
-                        "${entry.name} has no verified copy in version history. The PC keeps snapshots only for files up to 8 MB. Nothing was changed.",
+                        "${entry.name} has no verified copy in version history. The PC keeps ordinary edit snapshots only for files up to $limit. Nothing was changed.",
                         Tone.WARNING,
                     )
                 } else {
@@ -1847,11 +1853,14 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 } else items(presentEntries, key = { it.relPath + it.name }) { entry ->
                     val fileId = entry.fileId
                     val state = fileId?.let { states[it] }
-                    val fraction = fileId?.let { progress[it] }
+                    val downloadFraction = fileId?.let { progress[it] }
+                    val uploadFraction = fileId?.let { replacementUploadProgress[it] }
+                    val fraction = downloadFraction ?: uploadFraction
                     BrowseRow(
                         entry = entry,
                         state = state,
                         fraction = fraction,
+                        fractionIsUpload = downloadFraction == null && uploadFraction != null,
                         restoring = fileId != null && restoringMissing.contains(fileId),
                         location = if (shareSearchActive) entry.relPath else null,
                         selected = entry.relPath in selectedPaths,
@@ -1951,6 +1960,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 cached = detailCached,
                 state = detailState,
                 versions = detailVersions,
+                snapshotMaxBytes = detailSnapshotMaxBytes,
                 versionsError = detailVersionsError,
                 versionPreview = versionPreview,
                 versionPreviewFor = versionPreviewFor,
@@ -2469,6 +2479,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 if (!shown.isDir && shown.fileId != null) {
                     VersionHistorySection(
                         versions = detailVersions,
+                        snapshotMaxBytes = detailSnapshotMaxBytes,
+                        currentSize = shown.size,
                         loadError = detailVersionsError,
                         preview = versionPreview,
                         previewFor = versionPreviewFor,
@@ -2711,6 +2723,8 @@ private fun versionTime(at: Long): String =
 @Composable
 private fun VersionHistorySection(
     versions: List<VersionDto>?,
+    snapshotMaxBytes: Long,
+    currentSize: Long,
     loadError: String?,
     preview: VersionContentDto?,
     previewFor: String,
@@ -2742,9 +2756,13 @@ private fun VersionHistorySection(
         )
 
         versions.isEmpty() -> Text(
-            "No earlier versions yet. The PC keeps one when a document is saved or removed.",
+            if (snapshotMaxBytes > 0 && currentSize > snapshotMaxBytes) {
+                "No earlier versions are available. Ordinary edit snapshots are kept only up to ${StoragePolicy.formatBytes(snapshotMaxBytes)}, so this large file is not protected by version history."
+            } else {
+                "No earlier versions yet. The PC keeps one when a document is saved or removed."
+            },
             style = MaterialTheme.typography.bodySmall,
-            color = DocColors.Faint,
+            color = if (snapshotMaxBytes > 0 && currentSize > snapshotMaxBytes) DocColors.Warning else DocColors.Faint,
         )
 
         else -> Column {
@@ -2916,6 +2934,7 @@ private fun DetailsPane(
     cached: CacheEntry?,
     state: DocState?,
     versions: List<VersionDto>?,
+    snapshotMaxBytes: Long,
     versionsError: String?,
     versionPreview: VersionContentDto?,
     versionPreviewFor: String,
@@ -3032,6 +3051,8 @@ private fun DetailsPane(
         if (!entry.isDir && entry.fileId != null) {
             VersionHistorySection(
                 versions = versions,
+                snapshotMaxBytes = snapshotMaxBytes,
+                currentSize = entry.size,
                 loadError = versionsError,
                 preview = versionPreview,
                 previewFor = versionPreviewFor,
@@ -3063,6 +3084,7 @@ internal fun browseRowDescription(
     entry: EntryDto,
     state: DocState?,
     fraction: Float?,
+    fractionIsUpload: Boolean = false,
     restoring: Boolean,
     location: String?,
     selected: Boolean,
@@ -3085,7 +3107,10 @@ internal fun browseRowDescription(
         }
     }
     if (!entry.snippet.isNullOrBlank()) parts += "matching text, ${entry.snippet}"
-    if (fraction != null) parts += "${(fraction * 100).toInt()} percent complete"
+    if (fraction != null) {
+        val percent = (fraction * 100).toInt()
+        parts += if (fractionIsUpload) "$percent percent sent to the PC" else "$percent percent complete"
+    }
     if (state != null && state != DocState.REMOTE && state != DocState.RECONCILED_WITH_HOST) {
         parts += DocumentStateResolver.label(state)
     }
@@ -3097,6 +3122,7 @@ private fun BrowseRow(
     entry: EntryDto,
     state: DocState?,
     fraction: Float?,
+    fractionIsUpload: Boolean = false,
     restoring: Boolean = false,
     location: String? = null,
     selected: Boolean = false,
@@ -3127,6 +3153,7 @@ private fun BrowseRow(
                     entry = entry,
                     state = state,
                     fraction = fraction,
+                    fractionIsUpload = fractionIsUpload,
                     restoring = restoring,
                     location = location,
                     selected = selected,
@@ -3236,7 +3263,7 @@ private fun BrowseRow(
 
         when {
             fraction != null -> Text(
-                "${(fraction * 100).toInt()}%",
+                if (fractionIsUpload) "${(fraction * 100).toInt()}% sent" else "${(fraction * 100).toInt()}%",
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Accent,
                 modifier = Modifier.padding(horizontal = 8.dp),

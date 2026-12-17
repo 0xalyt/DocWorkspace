@@ -42,6 +42,22 @@ class BrowseRowAccessibilityTest {
         assertTrue(spoken.endsWith("42 percent complete, Waiting for Windows"))
     }
 
+
+    @Test
+    fun uploadProgressSaysDirectionNotJustCompletion() {
+        val spoken = browseRowDescription(
+            entry = entry,
+            state = null,
+            fraction = 0.42f,
+            fractionIsUpload = true,
+            restoring = false,
+            location = null,
+            selected = false,
+        )
+
+        assertTrue(spoken.contains("42 percent sent to the PC"))
+    }
+
     @Test
     fun missingRowSpeechExplainsTheRestoreAction() {
         val spoken = browseRowDescription(

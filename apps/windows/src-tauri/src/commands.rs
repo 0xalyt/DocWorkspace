@@ -463,6 +463,7 @@ pub fn save_document(
         base_rev,
         content: bytes,
         content_hash: hash,
+        content_file: None,
     })
     .map_err(|e| format!("{e:#}"))?;
     serde_json::to_value(outcome).map_err(|e| e.to_string())

@@ -33,9 +33,30 @@ class FileStoreTest {
         assertFalse(temp.exists())
     }
 
+
     @Test
-    fun failedPromotionPreservesThePreviousFile() {
+    fun failedVerifiedCopyPreservesThePreviousFile() {
         val files = FileStore(context)
+        val target = File(files.cacheDir, "verified-copy-preserve.bin")
+        val source = File(files.cacheDir, "verified-copy-source.bin")
+        target.writeBytes(byteArrayOf(1, 2, 3))
+        source.writeBytes(byteArrayOf(9, 8, 7))
+        val wrongHash = "0".repeat(64)
+
+        try {
+            files.copyAtomicVerifiedSynced(source, target, wrongHash)
+            fail("a mismatched copy must not promote")
+        } catch (_: java.io.IOException) {
+            // expected: refusal happens before the existing target is touched
+        }
+
+        assertTrue(target.isFile)
+        assertEquals(3, target.readBytes().size)
+        assertEquals(1, target.readBytes()[0].toInt())
+    }
+
+    @Test
+    fun failedPromotionPreservesThePreviousFile() {        val files = FileStore(context)
         val target = File(files.cacheDir, "promote-preserve.txt")
         target.writeText("previous verified bytes")
         val missingTemp = files.tempFor(target)

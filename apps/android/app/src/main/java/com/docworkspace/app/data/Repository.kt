@@ -729,6 +729,23 @@ class Repository(
 
     suspend fun cached(fileId: String): CacheEntry? = db.cacheDao().find(fileId)
 
+    /** Confirmed resumable replacement bytes by file, for rows that otherwise only say “Saving…”. */
+    suspend fun replacementUploadProgress(): Map<String, Float> = withContext(Dispatchers.IO) {
+        db.outboxDao().all()
+            .filter {
+                it.kind == "replace_content" &&
+                    it.payloadBytes > 0 &&
+                    it.payloadSentBytes > 0 &&
+                    it.state in setOf("QUEUED", "SYNCING", "UNKNOWN", "ACKNOWLEDGED")
+            }
+            .associate {
+                val fraction = (it.payloadSentBytes.toFloat() / it.payloadBytes.toFloat()).coerceIn(0f, 1f)
+                // Every byte may be uploaded while the PC is still hashing and
+                // applying it. Do not let transport progress visually claim completion.
+                it.fileId to if (fraction >= 1f) 0.99f else fraction
+            }
+    }
+
     /** Documents opened most recently, for the Home continuation list. */
     suspend fun recentDocuments(limit: Int = 6): List<CacheEntry> =
         withContext(Dispatchers.IO) {
@@ -1279,7 +1296,7 @@ class Repository(
     suspend fun recoverableDeleted(rootId: String): Result<List<RecoverableDeleteDto>> =
         routed("GET /v1/recovery/deleted") { client -> client.deletedRecovery(rootId).deleted }
 
-    suspend fun versions(fileId: String): Result<List<VersionDto>> =
+    suspend fun versions(fileId: String): Result<com.docworkspace.app.net.VersionsResponse> =
         routed("GET /v1/file/versions") { client -> client.versions(fileId) }
 
     suspend fun versionContent(versionId: String): Result<VersionContentDto> =
@@ -2076,12 +2093,6 @@ class Repository(
                     if (cached.hostDeleted) {
                         error("The PC no longer has this file. Restore it before editing it in another app.")
                     }
-                    if (!ExternalEditPolicy.canWriteBack("binary", cached.size)) {
-                        error(
-                            "This file is ${StoragePolicy.formatBytes(cached.size)}. External write-back currently supports files up to " +
-                                "${StoragePolicy.formatBytes(ExternalEditPolicy.MAX_WRITE_BACK_BYTES)} because larger replacements are not resumable yet.",
-                        )
-                    }
                     if (db.draftDao().find(fileId) != null) {
                         error("This document already has an unsent text edit. Send or discard that edit before editing it in another app.")
                     }
@@ -2164,12 +2175,6 @@ class Repository(
                 when (scanned.state) {
                     ExternalEditPolicy.STATE_MISSING -> error("The edited copy is missing from this phone, so nothing was sent. The original PC file was not changed.")
                     ExternalEditPolicy.STATE_OPEN -> error("The editing copy has not changed. There is nothing to send to the PC.")
-                }
-                if (scanned.lastSize > ExternalEditPolicy.MAX_WRITE_BACK_BYTES) {
-                    error(
-                        "The edited copy is now ${StoragePolicy.formatBytes(scanned.lastSize)}. External write-back currently supports up to " +
-                            "${StoragePolicy.formatBytes(ExternalEditPolicy.MAX_WRITE_BACK_BYTES)}; the edited bytes remain preserved on this phone.",
-                    )
                 }
                 if (db.draftDao().find(fileId) != null) {
                     error("A text draft appeared for this document. Resolve that before sending the external edit.")
