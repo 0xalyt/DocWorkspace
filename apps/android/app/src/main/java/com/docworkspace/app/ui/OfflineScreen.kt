@@ -127,17 +127,15 @@ fun OfflineScreen(controller: AppController) {
             }
             busy = false
             reload()
-            controller.setNotice(
-                when {
-                    !result.success -> "Could not update"
-                    pin -> "Kept offline"
-                    else -> "Protection removed"
-                },
-                result.message
-                    ?: if (pin) "${entry.name} is verified on this phone and will not be removed automatically."
-                    else "${entry.name} can now be cleaned up when space is needed.",
-                if (result.success) Tone.SUCCESS else Tone.DANGER,
-            )
+            if (result.success) {
+                controller.showTransient(if (pin) "Kept offline" else "Protection removed", Tone.SUCCESS)
+            } else {
+                controller.setNotice(
+                    "Could not update",
+                    result.message ?: "The offline copy was not changed.",
+                    Tone.DANGER,
+                )
+            }
         }
     }
 
@@ -158,15 +156,15 @@ fun OfflineScreen(controller: AppController) {
             }
             busy = false
             reload()
-            controller.setNotice(
-                if (result.success) "Copy downloaded again" else "Could not download again",
-                result.message ?: if (result.success) {
-                    "${entry.name} is verified on this phone again."
-                } else {
-                    "The damaged copy was not replaced. Check the PC connection and try again."
-                },
-                if (result.success) Tone.SUCCESS else Tone.DANGER,
-            )
+            if (result.success) {
+                controller.showTransient("Copy downloaded again", Tone.SUCCESS)
+            } else {
+                controller.setNotice(
+                    "Could not download again",
+                    result.message ?: "The damaged copy was not replaced. Check the PC connection and try again.",
+                    Tone.DANGER,
+                )
+            }
         }
     }
 
@@ -247,14 +245,18 @@ fun OfflineScreen(controller: AppController) {
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
+                                    val summary = OfflineSummary.pendingSummary(pending.map { it.state })
                                     Text(
-                                        if (pending.size == 1) "1 change waiting for your PC"
-                                        else "${pending.size} changes waiting for your PC",
+                                        OfflineSummary.pendingTitle(summary),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = DocColors.Foreground,
                                     )
                                     Text(
-                                        "Saved here first. Nothing is lost if the PC stays away.",
+                                        if (summary.attention > 0) {
+                                            "Saved here first. Blocked changes need attention before they can continue."
+                                        } else {
+                                            "Saved here first. Nothing is lost if the PC stays away."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = DocColors.Muted,
                                     )
@@ -377,6 +379,8 @@ private fun OfflineRow(
         OfflineIntegrity.MISSING -> "copy missing · ${StoragePolicy.formatBytes(entry.size)} expected"
         OfflineIntegrity.INCOMPLETE ->
             "copy incomplete · ${StoragePolicy.formatBytes(actualBytes)} of ${StoragePolicy.formatBytes(entry.size)}"
+        OfflineIntegrity.SIZE_MISMATCH ->
+            "copy size mismatch · ${StoragePolicy.formatBytes(actualBytes)} on phone · ${StoragePolicy.formatBytes(entry.size)} expected"
         OfflineIntegrity.READY -> null
     }
     val shownDetail = if (integrityLabel == null) {

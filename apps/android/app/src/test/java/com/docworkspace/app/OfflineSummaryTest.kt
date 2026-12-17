@@ -16,7 +16,7 @@ class OfflineSummaryTest {
     @Test
     fun cacheIsNotMisdescribedAsProtectedOfflineCopies() {
         assertEquals(
-            "Nothing kept offline · 6 copies cached · 743 B on this phone",
+            "No files kept offline · 6 copies · 743 B on this phone",
             OfflineSummary.subtitle(pinnedCount = 0, totalCount = 6, totalBytes = 743),
         )
     }
@@ -26,6 +26,18 @@ class OfflineSummaryTest {
         assertEquals(
             "1 copy kept offline · 6 copies · 743 B on this phone",
             OfflineSummary.subtitle(pinnedCount = 1, totalCount = 6, totalBytes = 743),
+        )
+    }
+
+    @Test
+    fun failedOutboxRowsAreAttentionNotWaiting() {
+        val summary = OfflineSummary.pendingSummary(listOf("FAILED", "UNKNOWN", "QUEUED"))
+        assertEquals(1, summary.waiting)
+        assertEquals(2, summary.attention)
+        assertEquals("1 change waiting · 2 changes need attention", OfflineSummary.pendingTitle(summary))
+        assertEquals(
+            "2 changes need attention",
+            OfflineSummary.pendingTitle(OfflineSummary.pendingSummary(listOf("FAILED", "FAILED"))),
         )
     }
 }

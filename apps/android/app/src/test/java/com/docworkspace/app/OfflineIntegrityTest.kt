@@ -9,7 +9,7 @@ class OfflineIntegrityTest {
     fun inspectDistinguishesMissingIncompleteAndReadyCopies() {
         assertEquals(OfflineIntegrity.MISSING, OfflineIntegrity.inspect(false, 0, 12))
         assertEquals(OfflineIntegrity.INCOMPLETE, OfflineIntegrity.inspect(true, 8, 12))
-        assertEquals(OfflineIntegrity.INCOMPLETE, OfflineIntegrity.inspect(true, 13, 12))
+        assertEquals(OfflineIntegrity.SIZE_MISMATCH, OfflineIntegrity.inspect(true, 13, 12))
         assertEquals(OfflineIntegrity.READY, OfflineIntegrity.inspect(true, 12, 12))
         assertEquals(OfflineIntegrity.READY, OfflineIntegrity.inspect(true, 12, -1))
     }
