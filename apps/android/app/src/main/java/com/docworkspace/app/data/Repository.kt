@@ -1328,21 +1328,39 @@ class Repository(
      * Checks one cached document against the PC and copies new bytes down when
      * the PC revision moved on. Returns true when the local copy changed.
      */
-    suspend fun refreshDocument(fileId: String): Boolean = withContext(Dispatchers.IO) {
-        if (db.hostDao().first() == null) return@withContext false
+    enum class DocumentRefresh { UPDATED, UNCHANGED, UNAVAILABLE }
+
+    suspend fun refreshDocumentDetailed(fileId: String, foregroundLive: Boolean = false): DocumentRefresh = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: return@withContext DocumentRefresh.UNAVAILABLE
         try {
-            val client = withRoute { it }
-            val changed = engine.refreshDocument(client, fileId)
-            if (changed) {
+            val client = if (foregroundLive) {
+                // Foreground liveness must be cheap. It uses only the route
+                // currently believed to work and a short timeout; route touring
+                // and rediscovery belong to the controller's authenticated probe.
+                val token = secrets.token(host.id) ?: return@withContext DocumentRefresh.UNAVAILABLE
+                val route = workingRoute ?: host.baseUrl
+                HostApi(route, host.fingerprint, token, connectTimeoutMs = 1_500, readTimeoutMs = 3_000)
+            } else {
+                withRoute { it }
+            }
+            val outcome = engine.refreshDocumentOutcome(client, fileId)
+            if (outcome == com.docworkspace.app.sync.SyncEngine.Refresh.UPDATED) {
                 db.cacheDao().find(fileId)?.let {
                     db.cacheDao().touch(fileId, System.currentTimeMillis())
                 }
             }
-            changed
+            when (outcome) {
+                com.docworkspace.app.sync.SyncEngine.Refresh.UPDATED -> DocumentRefresh.UPDATED
+                com.docworkspace.app.sync.SyncEngine.Refresh.FAILED -> DocumentRefresh.UNAVAILABLE
+                else -> DocumentRefresh.UNCHANGED
+            }
         } catch (_: Exception) {
-            false
+            DocumentRefresh.UNAVAILABLE
         }
     }
+
+    suspend fun refreshDocument(fileId: String): Boolean =
+        refreshDocumentDetailed(fileId) == DocumentRefresh.UPDATED
 
     data class ImportFailure(val name: String, val reason: String)
     data class ImportReport(val queued: Int, val failed: List<ImportFailure>)

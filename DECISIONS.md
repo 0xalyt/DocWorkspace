@@ -1125,6 +1125,22 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 **Rules.**
 
 - Transient confirmation must state only what is already true. It never replaces durable pending rows, progress, conflicts or error details.
+- A blocking decision notice should offer the truthful next surface directly when one exists (for example, “Review conflict”), with a non-destructive way to defer it.
 - The pill must not take focus, must respect reduced motion, and must disappear without user action.
 - Text-entry sheets and dialogs that exist primarily for typing open with the relevant field focused and the software keyboard visible. Rename/copy preselect only the base name so the extension is preserved by default.
 - Keyboard Done follows the same validation as the visible primary action. It must not submit an invalid or empty required value.
+
+---
+
+## A-46 — An open document is near-live, but never at the expense of local work
+
+**Decision.** While the Android editor is foreground and the pinned PC is connected, it polls that document's small metadata every 2.5 seconds. This liveness request uses only the route currently believed to work with short timeouts; rediscovery and fallback-route touring remain the connection probe's job, so a stopped PC cannot turn an idle open editor into a route-scanning battery drain. If the PC revision changed and the document has no draft or queued operation, the verified cached bytes are refreshed and adopted in place with a quiet “Updated from your PC” confirmation. If the PC deleted the file, the existing persistent removed/read-only warning appears instead. A draft, queued edit or in-flight send is never overwritten by this liveness path; divergence still becomes a conflict through the normal `base_rev` rules.
+
+**Why.** The product promise is managing the Windows file from the phone, not opening a stale snapshot and discovering divergence only after a manual refresh. A small foreground metadata poll is a pragmatic step toward realtime behavior without pretending that full collaborative editing or a push channel exists.
+
+**Rules.**
+
+- Liveness is a foreground optimization only; it is not a background sync or battery guarantee.
+- The PC remains authoritative, but local unsent work is never overwritten merely because it has not reached the PC yet.
+- A visible persistent state is preferred for removal/read-only consequences; transient confirmation is only for clean content replacement that might otherwise happen silently.
+- This does not claim multi-user collaborative merging, presence, or instant push delivery.
