@@ -42,7 +42,6 @@ fn time<T>(f: impl FnOnce() -> T) -> (f64, T) {
 fn perf_host_baseline() {
     let stamp = db::now_ms();
     let data = std::env::temp_dir().join(format!("dw-perf-{stamp}"));
-    std::env::set_var("DOCWORKSPACE_DATA_DIR", &data);
     let docs = data.join("docs");
     std::fs::create_dir_all(docs.join("nested")).unwrap();
 

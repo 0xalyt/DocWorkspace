@@ -23,22 +23,21 @@ use std::sync::Arc;
 
 use crate::{db, index, identity, server, text_extract, util};
 
-/// The database is process-wide (`db::db()` is a `OnceLock`), so every test in
-/// this binary shares whichever directory was configured first. Resolve it once,
-/// after the database exists, and hang each test's own folder underneath it.
-/// That keeps these tests independent of run order instead of failing when a
-/// different module got there first.
+/// The database is process-wide (`db::db()` is a `OnceLock`), and test builds
+/// isolate it in one fresh process directory. Resolve that directory once, after
+/// the database exists, and hang each test's own folder underneath it so document
+/// roots remain independent even though metadata intentionally shares the process
+/// database.
 fn test_data_dir(name: &str) -> std::path::PathBuf {
     use std::sync::OnceLock;
     static BASE: OnceLock<std::path::PathBuf> = OnceLock::new();
     let base = BASE.get_or_init(|| {
-        // Point the process at a throwaway directory *before* the database
-        // exists. Getting this order wrong writes into the developer's real
-        // workspace, which is exactly what happened the first time.
+        // Touch the process database before choosing this module's document
+        // base; test builds isolate that database without relying on mutable
+        // process environment state.
+        let _ = db::db();
         let dir = std::env::temp_dir().join(format!("dw-journey-base-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("DOCWORKSPACE_DATA_DIR", &dir);
-        let _ = db::db();
         dir
     });
     let dir = base.join(format!("journey-{name}-{}", uuid::Uuid::now_v7()));

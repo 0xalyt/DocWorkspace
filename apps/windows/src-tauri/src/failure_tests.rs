@@ -230,7 +230,6 @@ async fn pair(router: &axum::Router, code: &str, device_id: &str, device_name: &
 async fn failure_injection_suite() {
     let data_dir = std::env::temp_dir().join(format!("dw-failure-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::env::set_var("DOCWORKSPACE_DATA_DIR", &data_dir);
 
     let root_dir = data_dir.join("shared");
     std::fs::create_dir_all(&root_dir).unwrap();
@@ -241,7 +240,6 @@ async fn failure_injection_suite() {
     let router = server::router(server::AppState { port: 0 });
     let token = pair(&router, "911001", "fail-device-1", "Test Phone").await;
     let mut log = Log::new();
-    std::env::set_var("DOCWORKSPACE_DATA_DIR", &data_dir);
 
     all_scenarios(&router, &token, &root.root_id, &root_dir, data_dir.clone(), &mut log).await;
 

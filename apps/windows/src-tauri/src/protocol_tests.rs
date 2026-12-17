@@ -84,7 +84,6 @@ async fn send_bytes(
 async fn host_protocol_end_to_end() {
     // Isolated data dir: no user state is touched.
     let data_dir = test_data_dir("e2e");
-    std::env::set_var("DOCWORKSPACE_DATA_DIR", &data_dir);
 
     let root_dir = data_dir.join("shared");
     std::fs::create_dir_all(root_dir.join("notes")).unwrap();

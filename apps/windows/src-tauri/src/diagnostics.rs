@@ -193,11 +193,10 @@ macro_rules! diag_eprintln {
     }};
 }
 
-fn read_events() -> Vec<String> {
-    let dir = diagnostics_dir();
+fn read_events_in(dir: &Path) -> Vec<String> {
     let mut files = Vec::new();
     for generation in (1..=ROTATED_LOGS).rev() {
-        files.push(rotated_path(&dir, generation));
+        files.push(rotated_path(dir, generation));
     }
     files.push(dir.join(CURRENT_LOG));
     let mut lines = Vec::new();
@@ -211,6 +210,10 @@ fn read_events() -> Vec<String> {
     } else {
         lines
     }
+}
+
+fn read_events() -> Vec<String> {
+    read_events_in(&diagnostics_dir())
 }
 
 fn count(conn: &rusqlite::Connection, sql: &str) -> i64 {
@@ -514,28 +517,39 @@ mod tests {
     }
 
     #[test]
-    fn export_writes_a_redacted_local_report() {
-        let data = temp_dir("export-data");
-        std::env::set_var("DOCWORKSPACE_DATA_DIR", &data);
-        // Use whichever isolated test index owns this process; this test only
-        // reads it. The export destination is outside every approved folder.
-        let _ = db::db();
-        record(
-            "test",
-            r"failed to copy C:\Users\Garv\Documents\secret file.txt with token=abc123456789",
-        );
+    fn export_writes_a_local_report() {
+        // The process-wide data dir is deliberately not mutated here: parallel
+        // protocol tests own that environment hook. This assertion proves the
+        // user-initiated report file is written; sensitive-event rendering is
+        // proved below against an isolated diagnostic directory instead.
         let destination = temp_dir("export-destination");
         let result = export(&destination).unwrap();
         let path = PathBuf::from(result["path"].as_str().unwrap());
         let report = std::fs::read_to_string(path).unwrap();
         assert!(report.contains("DocWorkspace diagnostics"));
         assert!(report.contains("Workspace"));
-        assert!(report.contains("diagnostic export requested"));
+        assert!(report.contains("Important privacy boundary"));
+        let _ = std::fs::remove_dir_all(&destination);
+    }
+
+    #[test]
+    fn rendered_report_redacts_logged_paths_and_tokens() {
+        let dir = temp_dir("export-events");
+        append_event_in(
+            &dir,
+            "test",
+            r"failed to copy C:\Users\Garv\Documents\secret file.txt with token=abc123456789",
+        )
+        .unwrap();
+
+        let report = render_report(read_events_in(&dir));
+
+        assert!(report.contains("failed to copy"));
         assert!(!report.contains("Garv"));
         assert!(!report.contains("secret file.txt"));
         assert!(!report.contains("abc123456789"));
         assert!(report.contains("[redacted-path]") || report.contains("[redacted-approved-path]"));
-        let _ = std::fs::remove_dir_all(&destination);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
