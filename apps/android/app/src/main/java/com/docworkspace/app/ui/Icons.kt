@@ -44,12 +44,16 @@ enum class DocIconKind {
     Plus,
     Home,
     Review,
+    MediaAudio,
+    MediaVideo,
 }
 
 /** The document glyph that matches the format family. */
 fun fileIcon(capability: String): DocIconKind = when (capability) {
     "pdf" -> DocIconKind.Pdf
     "image" -> DocIconKind.Image
+    "audio" -> DocIconKind.MediaAudio
+    "video" -> DocIconKind.MediaVideo
     "json", "xml" -> DocIconKind.Code
     else -> DocIconKind.Document
 }
@@ -440,6 +444,36 @@ fun DocIcon(
                     cubicTo(7.2f * s, 12f * s, 4.6f * s, 14.4f * s, 4.6f * s, 18.4f * s)
                 }
                 drawPath(p, tint, style = stroke)
+            }
+
+            DocIconKind.MediaAudio -> {
+                val stem = path {
+                    moveTo(14.8f * s, 5.2f * s)
+                    lineTo(14.8f * s, 15.8f * s)
+                    moveTo(14.8f * s, 5.2f * s)
+                    lineTo(19.2f * s, 7.2f * s)
+                    lineTo(19.2f * s, 9.2f * s)
+                }
+                drawPath(stem, tint, style = stroke)
+                drawCircle(tint, radius = 2.4f * s, center = Offset(12.3f * s, 16.2f * s), style = stroke)
+            }
+
+            DocIconKind.MediaVideo -> {
+                val frame = path {
+                    moveTo(4.2f * s, 6f * s)
+                    lineTo(19.8f * s, 6f * s)
+                    lineTo(19.8f * s, 18f * s)
+                    lineTo(4.2f * s, 18f * s)
+                    close()
+                }
+                drawPath(frame, tint, style = stroke)
+                val play = path {
+                    moveTo(10.2f * s, 9.2f * s)
+                    lineTo(15.4f * s, 12f * s)
+                    lineTo(10.2f * s, 14.8f * s)
+                    close()
+                }
+                drawPath(play, tint, style = stroke)
             }
 
             DocIconKind.More -> {

@@ -161,7 +161,7 @@ private fun ZoomableBitmap(bitmap: Bitmap, description: String, modifier: Modifi
 }
 
 @Composable
-private fun ViewerLoading(label: String) {
+fun ViewerLoading(label: String) {
     Column(
         Modifier
             .fillMaxSize()
@@ -194,6 +194,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var entryPinned by remember(target.fileId) { mutableStateOf(false) }
     var image by remember(target.fileId) { mutableStateOf<ImagePage?>(null) }
     var pdfPageIndex by rememberSaveable(target.fileId) { mutableStateOf(0) }
+    var mediaPosition by rememberSaveable(target.fileId) { mutableStateOf(0) }
     var pdfPage by remember(target.fileId) { mutableStateOf<PdfPage?>(null) }
     var pdfPageCount by remember(target.fileId) { mutableStateOf(0) }
     var pageLoading by remember(target.fileId) { mutableStateOf(false) }
@@ -384,6 +385,20 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         ViewerLoading("Rendering the page…")
                     }
                 }
+                capability == "video" && localFile != null -> VideoPlayback(
+                    file = localFile!!,
+                    name = target.name,
+                    startPosition = mediaPosition,
+                    onPosition = { mediaPosition = it },
+                    onError = { problem = it },
+                )
+                capability == "audio" && localFile != null -> AudioPlayback(
+                    file = localFile!!,
+                    name = target.name,
+                    startPosition = mediaPosition,
+                    onPosition = { mediaPosition = it },
+                    onError = { problem = it },
+                )
             }
         }
 
