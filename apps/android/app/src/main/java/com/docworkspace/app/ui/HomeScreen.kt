@@ -43,6 +43,7 @@ import com.docworkspace.app.core.HomeRootsState
 import com.docworkspace.app.core.HomeSignals
 import com.docworkspace.app.core.HomeSummary
 import com.docworkspace.app.core.HomeStatus
+import com.docworkspace.app.core.SyncIssueCopy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.CacheEntry
 import com.docworkspace.app.net.RootDto
@@ -265,11 +266,10 @@ fun HomeScreen(controller: AppController) {
                             AttentionRow(
                                 icon = DocIconKind.Cloud,
                                 title = issue.name,
-                                body = issue.detail?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }
-                                    ?: "This change is saved here but the PC has not confirmed it yet.",
+                                body = SyncIssueCopy.userDetail(issue.detail),
                                 tone = Tone.DANGER,
-                                action = "Sync details",
-                                onClick = { controller.selectTab(Tab.SETTINGS) },
+                                action = if (controller.syncing) "Working…" else "Retry",
+                                onClick = { controller.retrySync() },
                             )
                         }
                     }
