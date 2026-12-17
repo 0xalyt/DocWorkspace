@@ -65,16 +65,17 @@ class HostContractTest {
     @Test
     fun indexStateParsesAndFingerprintCoversEveryAggregate() {
         val state = indexState(
-            """{"root_id":"root-1","files":3,"updated_at":1234,"bytes":99,"revision_sum":8,"mtime_sum":4321}""",
+            """{"root_id":"root-1","files":3,"updated_at":1234,"bytes":99,"revision_sum":8,"mtime_sum":4321,"epoch":17}""",
         )
         assertEquals("root-1", state.rootId)
-        assertEquals("3:1234:99:8:4321", state.fingerprint)
+        assertEquals("3:1234:99:8:4321:17", state.fingerprint)
         assertEquals(state.fingerprint, state.copy().fingerprint)
         assertTrue(state.copy(files = 4).fingerprint != state.fingerprint)
         assertTrue(state.copy(updatedAt = 1235).fingerprint != state.fingerprint)
         assertTrue(state.copy(bytes = 100).fingerprint != state.fingerprint)
         assertTrue(state.copy(revisionSum = 9).fingerprint != state.fingerprint)
         assertTrue(state.copy(mtimeSum = 4322).fingerprint != state.fingerprint)
+        assertTrue(state.copy(epoch = 18).fingerprint != state.fingerprint)
         // The root is the scope of the request, not part of change detection.
         assertEquals(state.fingerprint, state.copy(rootId = "root-2").fingerprint)
     }
