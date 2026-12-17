@@ -165,6 +165,9 @@ class AppController(
     /** Every edit still owed to the PC, with its real stage. */
     var syncIssues by mutableStateOf<List<SyncEngine.SyncIssue>>(emptyList())
         private set
+    /** Generation asking Settings to bring its Sync details card into view. */
+    var syncDetailsFocusGeneration by mutableStateOf(0)
+        private set
     var lastSyncSummary by mutableStateOf<String?>(null)
         private set
     var notice by mutableStateOf<Notice?>(null)
@@ -602,6 +605,11 @@ class AppController(
         scope.launch { refreshCounts() }
     }
 
+    fun openSyncDetails() {
+        selectTab(Tab.SETTINGS)
+        syncDetailsFocusGeneration++
+    }
+
     fun rememberBrowseLocation(rootId: String?, path: String) {
         browseRootId = rootId
         browsePath = path
@@ -912,7 +920,9 @@ class AppController(
                 // A sync with no new work is not "everything matches" while an
                 // older conflict is still undecided. Say both facts separately:
                 // the queue is clean, and the earlier decision is still waiting.
-                val conflictReminder = if (report.conflicts == 0) {
+                val syncAttention = report.conflicts > 0 || report.failed > 0 ||
+                    report.unknown > 0 || report.waiting > 0
+                val conflictReminder = if (!syncAttention) {
                     SyncOutcome.conflictReminder(conflictCount)
                 } else {
                     null
@@ -942,11 +952,19 @@ class AppController(
                         report.pulled > 0 -> Tone.INFO
                         else -> Tone.SUCCESS
                     },
-                    actionLabel = if (conflictReminder != null) "Review" else null,
-                    action = if (conflictReminder != null) {
-                        { selectTab(Tab.CONFLICTS) }
-                    } else {
-                        null
+                    actionLabel = when {
+                        conflictReminder != null -> "Review"
+                        report.failed > 0 || report.unknown > 0 -> "Details"
+                        else -> null
+                    },
+                    action = when {
+                        conflictReminder != null -> {
+                            { selectTab(Tab.CONFLICTS) }
+                        }
+                        report.failed > 0 || report.unknown > 0 -> {
+                            { openSyncDetails() }
+                        }
+                        else -> null
                     },
                 )
                 // The confirmation the eyes may miss on a busy screen. Only for

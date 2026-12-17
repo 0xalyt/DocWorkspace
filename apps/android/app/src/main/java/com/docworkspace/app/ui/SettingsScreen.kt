@@ -3,6 +3,7 @@ package com.docworkspace.app.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +54,7 @@ import com.docworkspace.app.core.RemoteAccessGuide
 import com.docworkspace.app.core.RemoteAccessStep
 import com.docworkspace.app.core.RemotePhoneAccess
 import com.docworkspace.app.core.RouteQrParser
+import com.docworkspace.app.core.SyncIssueCopy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.Diagnostics
 import com.journeyapps.barcodescanner.ScanContract
@@ -63,7 +67,7 @@ import java.util.Date
 import java.util.Locale
 import java.io.File
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(controller: AppController) {
     val scope = rememberCoroutineScope()
@@ -120,6 +124,10 @@ fun SettingsScreen(controller: AppController) {
         }.getOrNull()
     }
     val host = controller.host
+    val syncDetailsRequester = remember { BringIntoViewRequester() }
+    LaunchedEffect(controller.syncDetailsFocusGeneration) {
+        if (controller.syncDetailsFocusGeneration > 0) syncDetailsRequester.bringIntoView()
+    }
 
     Column(
         Modifier
@@ -557,7 +565,7 @@ fun SettingsScreen(controller: AppController) {
             LaunchedEffect(controller.pendingCount, controller.syncing) {
                 controller.refreshSyncIssues()
             }
-            CardSurface(padding = 16) {
+            CardSurface(padding = 16, modifier = Modifier.bringIntoViewRequester(syncDetailsRequester)) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -604,7 +612,7 @@ fun SettingsScreen(controller: AppController) {
                         )
                         issue.detail?.let {
                             Text(
-                                it,
+                                SyncIssueCopy.userDetail(it),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DocColors.Faint,
                             )

@@ -3,6 +3,7 @@ package com.docworkspace.app.sync
 import com.docworkspace.app.core.ConflictNaming
 import com.docworkspace.app.core.ImportPlan
 import com.docworkspace.app.core.Delivery
+import com.docworkspace.app.core.HomeAttentionPolicy
 import com.docworkspace.app.core.SyncOutcome
 import com.docworkspace.app.core.SyncRetry
 import com.docworkspace.app.data.AppDatabase
@@ -1074,23 +1075,28 @@ class SyncEngine(
     }
 
     /**
-     * Everything the phone still owes the PC, phrased for the diagnostics
+     * Everything the phone still owes the PC, phrased for the recovery
      * surface. Read-only: it never changes an operation's state.
      */
     suspend fun issues(): List<SyncIssue> =
-        db.outboxDao().all().map { op ->
-            SyncIssue(
-                opId = op.opId,
-                fileId = op.fileId,
-                name = db.cacheDao().find(op.fileId)?.name
-                    ?: op.fileName.ifBlank { "New item" },
-                baseRev = op.baseRev,
-                state = op.state,
-                stage = SyncOutcome.stage(op.state),
-                attempts = op.attempts,
-                detail = op.lastError,
-            )
-        }
+        db.outboxDao().all()
+            // A conflict marker is bookkeeping for a decision already shown in
+            // Review. Listing it again as an independent owed edit makes the
+            // recovery surface noisier without giving the person another action.
+            .filterNot { HomeAttentionPolicy.isConflictMarker(it.state, it.lastError) }
+            .map { op ->
+                SyncIssue(
+                    opId = op.opId,
+                    fileId = op.fileId,
+                    name = db.cacheDao().find(op.fileId)?.name
+                        ?: op.fileName.ifBlank { "New item" },
+                    baseRev = op.baseRev,
+                    state = op.state,
+                    stage = SyncOutcome.stage(op.state),
+                    attempts = op.attempts,
+                    detail = op.lastError,
+                )
+            }
 
     suspend fun retryUnknown(): Report = gate.withLock {
         for (op in db.outboxDao().all()) {

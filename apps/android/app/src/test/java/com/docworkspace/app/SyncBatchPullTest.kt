@@ -159,6 +159,21 @@ class SyncBatchPullTest {
     }
 
     @Test
+    fun conflictMarkersDoNotAppearAsIndependentSyncDetailsRows() = runBlocking {
+        db.outboxDao().upsert(
+            OutboxEntity("conflict-op", "conflicted", 1, "mine", null, "FAILED", 1, "conflict awaiting resolution", 1),
+        )
+        db.outboxDao().upsert(
+            OutboxEntity("real-failure", "create-me", 0, "", null, "FAILED", 3, "Windows paused sharing, or this phone no longer has access", 1, kind = "create_file", fileName = "create-me.txt"),
+        )
+        val engine = SyncEngine(db, files) { null }
+
+        val issues = engine.issues()
+
+        assertEquals(listOf("real-failure"), issues.map { it.opId })
+    }
+
+    @Test
     fun anAlreadyMissingFileDoesNotRepeatDeletionNewsOnEverySync() = runBlocking {
         val cached = cache("already-gone")
         db.cacheDao().upsert(cached.copy(hostDeleted = true))
