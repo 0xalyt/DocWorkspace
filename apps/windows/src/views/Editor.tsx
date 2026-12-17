@@ -31,6 +31,9 @@ const LARGE_DOCUMENT_BYTES = 2 * 1024 * 1024;
    of DOM nodes. Past this point the active match remains truthful and the
    count still reports every match. */
 const MAX_PAINTED_MATCHES = 200;
+/* Matches the phone's quiet autosave rhythm: long enough to batch a sentence,
+   short enough that closing or a crash does not depend on a manual Ctrl+S. */
+const AUTOSAVE_IDLE_MS = 1800;
 
 interface Props {
   doc: DocumentView | null;
@@ -85,6 +88,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmConflict, setConfirmConflict] = useState<'reload' | 'mine' | null>(null);
   const [closing, setClosing] = useState(false);
+  const [autosaveBlockedText, setAutosaveBlockedText] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replacement, setReplacement] = useState('');
@@ -95,6 +99,8 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const highlightRef = useRef<HTMLPreElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
 
   const docId = doc?.file_id ?? null;
 
@@ -110,6 +116,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     setMarkdownPreview(false);
     setConfirmClose(false);
     setConfirmConflict(null);
+    setAutosaveBlockedText(null);
     setFindOpen(false);
     setFindQuery('');
     setReplacement('');
@@ -320,20 +327,27 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   }, [json, readOnly, text]);
 
   const save = useCallback(
-    async (baseRevOverride?: number): Promise<boolean> => {
+    async (baseRevOverride?: number, options?: { automatic?: boolean }): Promise<boolean> => {
       if (!doc || saving || readOnly) return false;
+      const snapshot = text;
       setSaving(true);
       setError(null);
       try {
-        const result = await api.saveDocument(doc.file_id, text, baseRevOverride ?? rev);
+        const result = await api.saveDocument(doc.file_id, snapshot, baseRevOverride ?? rev);
         if (result.status === 'APPLIED') {
           setRev(result.new_rev);
-          setBaseline(text);
+          setBaseline(snapshot);
           setSavedAt(Date.now());
           setConflict(null);
-          onUpdate({ ...doc, content: text, rev: result.new_rev, size: result.size, content_hash: result.content_hash });
-          notify(`Saved on PC · revision ${result.new_rev}`, 'success');
-          return true;
+          setAutosaveBlockedText(null);
+          onUpdate({ ...doc, content: snapshot, rev: result.new_rev, size: result.size, content_hash: result.content_hash });
+          if (!options?.automatic) {
+            notify(`Saved on PC · revision ${result.new_rev}`, 'success');
+          }
+          // True means everything visible now is saved. If typing continued
+          // while the write was in flight, the newer text is still dirty and
+          // must not let a close/navigation treat it as committed.
+          return textRef.current === snapshot;
         }
         if (result.status === 'CONFLICT') {
           setConflict({
@@ -344,12 +358,15 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
           notify('Conflict — your version was kept as a separate file.', 'warning');
         } else if (result.status === 'REJECTED') {
           setError(result.detail || result.error);
+          setAutosaveBlockedText(snapshot);
         } else {
           setError('The save is still in progress. Try again in a moment.');
+          setAutosaveBlockedText(snapshot);
         }
         return false;
       } catch (e) {
         setError(api.errorText(e));
+        setAutosaveBlockedText(snapshot);
         return false;
       } finally {
         setSaving(false);
@@ -361,6 +378,18 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const saveRef = useRef(save);
   saveRef.current = save;
   useImperativeHandle(ref, () => ({ save: () => save() }), [save]);
+
+  /* The default interface is no interface: pausing is enough. Conflicts and
+     rejected writes stop automatic retry for those exact bytes; the next
+     keystroke re-arms it, while explicit Save/Ctrl+S remains available. */
+  useEffect(() => {
+    if (!docId || readOnly || tooLarge || saving || !dirty || conflict) return undefined;
+    if (autosaveBlockedText === text) return undefined;
+    const timer = window.setTimeout(() => {
+      void saveRef.current(undefined, { automatic: true });
+    }, AUTOSAVE_IDLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [autosaveBlockedText, conflict, dirty, docId, readOnly, saving, text, tooLarge]);
 
   const saveAndClose = useCallback(async () => {
     if (closing) return;
@@ -406,11 +435,19 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   }, [jsonNote]);
 
   const requestClose = () => {
-    if (dirty) {
-      setConfirmClose(true);
+    if (!dirty) {
+      onClose();
       return;
     }
-    onClose();
+    // Clean autosave candidates do not need a farewell dialog. The close is
+    // conditional on the exact visible bytes being committed; continued typing,
+    // a conflict, or a failed write leaves the editor open instead of dropping
+    // the newest work.
+    if (!conflict && autosaveBlockedText !== text) {
+      void saveAndClose();
+      return;
+    }
+    setConfirmClose(true);
   };
 
   const reload = async () => {
@@ -482,7 +519,9 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
       : readOnly
         ? 'View only'
         : dirty
-          ? 'Unsaved changes'
+          ? autosaveBlockedText === text
+            ? 'Unsaved changes'
+            : 'Will save automatically'
           : savedAt
             ? `Saved on PC ${formatTime(savedAt)}`
             : 'No unsaved changes';
@@ -821,7 +860,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               className="small faint editor-note"
               title="Writes are atomic: the file is replaced in one step and never left half-written."
             >
-              Ctrl+S saves
+              Autosaves when you pause · Ctrl+S saves now
             </span>
           </div>
         </div>
