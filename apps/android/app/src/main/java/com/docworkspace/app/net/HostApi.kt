@@ -144,12 +144,17 @@ class HostApi(
         )
 
     /** Cheap indexed-state aggregate used to notice PC-side changes without refetching a folder blindly. */
-    fun indexState(rootId: String): IndexStateDto = ApiJson.decode(
-        "/v1/index-state",
-        get("/v1/index-state?root_id=${encode(rootId)}"),
-        gson,
-        IndexStateDto::class.java,
-    )
+    fun indexState(rootId: String, since: String? = null, waitMs: Long = 0): IndexStateDto {
+        var uri = "/v1/index-state?root_id=${encode(rootId)}"
+        if (since != null) uri += "&since=${encode(since)}"
+        if (waitMs > 0) uri += "&wait_ms=$waitMs"
+        return ApiJson.decode(
+            "/v1/index-state",
+            get(uri),
+            gson,
+            IndexStateDto::class.java,
+        )
+    }
 
     /**
      * Flat inventory of a whole share. One request replaces one round trip per

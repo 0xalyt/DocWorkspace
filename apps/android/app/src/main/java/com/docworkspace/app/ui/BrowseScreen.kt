@@ -70,6 +70,7 @@ import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.EntryRefresh
 import com.docworkspace.app.core.ExternalEditPolicy
+import com.docworkspace.app.core.LivePollTiming
 import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
@@ -483,35 +484,45 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
 
     // The PC watches approved locations and updates its index within seconds.
-    // While this screen is open, poll only the tiny aggregate fingerprint; a
-    // change then refreshes the visible listing without a progress skeleton or
-    // a full-folder request every few seconds. Failures intentionally leave
-    // the current truthful listing alone.
+    // While this screen is open, hold one tiny long-poll; a fingerprint change
+    // refreshes the visible listing without a progress skeleton. Older hosts
+    // ignore the wait parameters and answer immediately, so the pacing guard
+    // preserves the previous five-second fallback rather than spinning.
     LaunchedEffect(rootId) {
         val id = rootId ?: return@LaunchedEffect
-        var baseline: String? = null
+        var baseline = ""
+        var waitFailures = 0
         while (true) {
-            val state = withContext(Dispatchers.IO) { repo.indexState(id) }
-            state.onSuccess {
-                val fingerprint = it.fingerprint
-                if (baseline == null) {
-                    baseline = fingerprint
-                } else if (baseline != fingerprint) {
-                    baseline = fingerprint
-                    loadDir(id, currentPath.value.joinToString("/"), showLoading = false)
-                    if (currentSearchScope.value == "share" && currentQuery.value.isNotBlank()) {
-                        loadShareInventory(id, force = true)
-                        shareSearchRefresh += 1
-                    }
-                    scope.launch {
-                        val shares = withContext(Dispatchers.IO) { repo.roots() }
-                        shares.onSuccess { list ->
-                            if (rootId == id) roots = list
-                        }
+            val started = System.nanoTime()
+            val state = withContext(Dispatchers.IO) {
+                repo.liveIndexState(id, since = baseline, waitMs = LivePollTiming.WAIT_MS)
+            }
+            if (state == null) {
+                waitFailures += 1
+                kotlinx.coroutines.delay(LivePollTiming.failureDelayMs(waitFailures))
+                continue
+            }
+            waitFailures = 0
+            val hadBaseline = baseline.isNotEmpty()
+            val changed = hadBaseline && baseline != state.fingerprint
+            baseline = state.fingerprint
+            if (changed) {
+                loadDir(id, currentPath.value.joinToString("/"), showLoading = false)
+                if (currentSearchScope.value == "share" && currentQuery.value.isNotBlank()) {
+                    loadShareInventory(id, force = true)
+                    shareSearchRefresh += 1
+                }
+                scope.launch {
+                    val shares = withContext(Dispatchers.IO) { repo.roots() }
+                    shares.onSuccess { list ->
+                        if (rootId == id) roots = list
                     }
                 }
+                continue
             }
-            kotlinx.coroutines.delay(5_000)
+            if (!hadBaseline) continue
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            kotlinx.coroutines.delay(LivePollTiming.unchangedDelayMs(elapsedMs, fallbackMs = 5_000))
         }
     }
 

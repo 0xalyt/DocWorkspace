@@ -93,6 +93,7 @@ import com.docworkspace.app.core.EditorTools
 import com.docworkspace.app.core.JsonIssue
 import com.docworkspace.app.core.JsonSpan
 import com.docworkspace.app.core.JsonTokenKind
+import com.docworkspace.app.core.LivePollTiming
 import com.docworkspace.app.core.TextEdit
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.Repository
@@ -257,34 +258,57 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
     }
 
     // An open document is a live workspace surface, not a snapshot the person
-    // must remember to refresh. While the editor is foreground, ask the PC for
-    // this document's tiny metadata on a short cadence. `refreshDocument`
-    // itself refuses to touch drafts or queued edits, and the adopt check below
-    // protects text that appeared after the check began; a real divergence
-    // still becomes a conflict instead of an overwrite.
+    // must remember to refresh. The root's tiny long-poll is the wakeup;
+    // document metadata/bytes are pulled only after that fingerprint changes.
+    // Older hosts ignore the wait parameters and answer immediately, so the
+    // pacing guard below preserves the previous 2.5 second fallback instead of
+    // spinning. Drafts and queued edits are still protected by refreshDocument,
+    // and real divergence still becomes a conflict instead of an overwrite.
     LaunchedEffect(target.fileId, controller.connected) {
         if (!controller.connected) return@LaunchedEffect
+        var fingerprint = ""
         var unavailableReported = false
+        var waitFailures = 0
         while (true) {
-            delay(2_500)
-            if (!controller.connected || loading || busy) continue
-            val refresh = withContext(Dispatchers.IO) { repo.refreshDocumentDetailed(target.fileId, foregroundLive = true) }
-            // Refreshing state is cheap and also surfaces deletion: a removed
-            // document is not an "update", but the open editor must stop
-            // presenting it as a normal live file.
-            refreshState()
-            if (refresh != Repository.DocumentRefresh.UNAVAILABLE) unavailableReported = false
-            if (refresh == Repository.DocumentRefresh.UPDATED && field.text == baseline) {
-                load()
-                controller.showTransient("Updated from your PC", Tone.INFO)
-            } else if (refresh == Repository.DocumentRefresh.UNAVAILABLE && !unavailableReported) {
-                // Without this, a stopped PC would be probed through every
-                // saved route every 2.5 seconds while the editor merely sat open.
-                // If the PC proves reachable but this document remains refused,
-                // do not keep repeating the same connection rediscovery.
-                unavailableReported = true
-                controller.reverifyConnectionAfterDataFailure()
+            if (!controller.connected || loading || busy) {
+                delay(500)
+                continue
             }
+            val started = System.nanoTime()
+            val indexState = withContext(Dispatchers.IO) {
+                repo.liveIndexState(target.rootId, since = fingerprint, waitMs = LivePollTiming.WAIT_MS)
+            }
+            if (indexState == null) {
+                waitFailures += 1
+                if (!unavailableReported) {
+                    unavailableReported = true
+                    controller.reverifyConnectionAfterDataFailure()
+                }
+                delay(LivePollTiming.failureDelayMs(waitFailures))
+                continue
+            }
+            waitFailures = 0
+            unavailableReported = false
+            val hadBaseline = fingerprint.isNotEmpty()
+            val changed = hadBaseline && indexState.fingerprint != fingerprint
+            fingerprint = indexState.fingerprint
+            if (changed) {
+                val refresh = withContext(Dispatchers.IO) {
+                    repo.refreshDocumentDetailed(target.fileId, foregroundLive = true)
+                }
+                // Refreshing state is cheap and also surfaces deletion: a removed
+                // document is not an "update", but the open editor must stop
+                // presenting it as a normal live file.
+                refreshState()
+                if (refresh == Repository.DocumentRefresh.UPDATED && field.text == baseline) {
+                    load()
+                    controller.showTransient("Updated from your PC", Tone.INFO)
+                }
+                continue
+            }
+            if (!hadBaseline) continue
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            delay(LivePollTiming.unchangedDelayMs(elapsedMs, fallbackMs = 2_500))
         }
     }
 

@@ -242,9 +242,56 @@ async fn host_protocol_end_to_end() {
     assert!(body.get("entries").is_none());
     let first_updated = body["updated_at"].as_i64().unwrap();
     assert!(first_updated > 0);
+    let first_fingerprint = format!(
+        "{}:{}:{}:{}:{}",
+        body["files"].as_i64().unwrap(),
+        first_updated,
+        body["bytes"].as_i64().unwrap(),
+        body["revision_sum"].as_i64().unwrap(),
+        body["mtime_sum"].as_i64().unwrap(),
+    )
+    .replace(':', "%3A");
 
-    std::fs::write(root_dir.join("notes/external.md"), b"changed outside the app\n").unwrap();
+    // An unchanged long-poll waits instead of answering in a tight loop.
+    let idle_started = std::time::Instant::now();
+    let (status, idle_body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("{state_uri}&since={first_fingerprint}&wait_ms=300"),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(idle_started.elapsed() >= std::time::Duration::from_millis(250));
+    assert_eq!(idle_body["files"], body["files"]);
+
+    // When the index changes, the waiting request wakes without another client poll.
+    let waiting_router = router.clone();
+    let waiting_token = token.clone();
+    let waiting_uri = format!("{state_uri}&since={first_fingerprint}&wait_ms=3000");
+    let waiter = tokio::spawn(async move {
+        send(
+            &waiting_router,
+            request("GET", &waiting_uri, Some(&waiting_token), None),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let wake_started = std::time::Instant::now();
+
+    std::fs::write(
+        root_dir.join("notes/external.md"),
+        b"changed outside the app\n",
+    )
+    .unwrap();
     index::scan_roots().unwrap();
+    let (status, woken_body) = waiter.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert!(wake_started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(woken_body["files"], 2);
     let (status, body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["files"], 2);
@@ -1676,7 +1723,47 @@ async fn host_protocol_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     index::set_access_mode(&root.root_id, "EDIT").unwrap();
 
+    // A long-poll must not outlive the authorization granted when it started.
+    let (status, access_state) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/index-state?root_id={}", root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let access_fingerprint = format!(
+        "{}:{}:{}:{}:{}",
+        access_state["files"].as_i64().unwrap(),
+        access_state["updated_at"].as_i64().unwrap(),
+        access_state["bytes"].as_i64().unwrap(),
+        access_state["revision_sum"].as_i64().unwrap(),
+        access_state["mtime_sum"].as_i64().unwrap(),
+    )
+    .replace(':', "%3A");
+    let access_router = router.clone();
+    let access_token = token.clone();
+    let access_uri = format!(
+        "/v1/index-state?root_id={}&since={access_fingerprint}&wait_ms=3000",
+        root.root_id
+    );
+    let waiting_access = tokio::spawn(async move {
+        send(
+            &access_router,
+            request("GET", &access_uri, Some(&access_token), None),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     index::set_paused(&root.root_id, true).unwrap();
+    let (status, body) = waiting_access.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "RESOURCE_UNAVAILABLE");
+
+    // Paused state is already active here; ordinary reads are refused too.
     let (status, body) = send(
         &router,
         request(

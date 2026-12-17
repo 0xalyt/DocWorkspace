@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
@@ -478,11 +479,26 @@ async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
 #[derive(Deserialize)]
 struct IndexStateQuery {
     root_id: String,
+    since: Option<String>,
+    wait_ms: Option<u64>,
 }
+
+fn index_state_fingerprint(state: &index::IndexState) -> String {
+    format!(
+        "{}:{}:{}:{}:{}",
+        state.files, state.updated_at, state.bytes, state.revision_sum, state.mtime_sum
+    )
+}
+
+const INDEX_WAIT_MAX: Duration = Duration::from_secs(10);
+const INDEX_WAIT_CHECK: Duration = Duration::from_millis(200);
 
 /// A cheap authenticated freshness hint for one approved share. Polling this
 /// small aggregate lets a phone notice filesystem changes without repeatedly
 /// downloading a large folder listing; it grants no paths or file metadata.
+/// `since`/`wait_ms` are optional so older clients keep the original immediate
+/// response, while a foreground client can hold one inexpensive long-poll
+/// instead of waking the radio on a fixed cadence.
 async fn index_state(headers: HeaderMap, Query(q): Query<IndexStateQuery>) -> Response {
     let device = match authorize(&headers) {
         Ok(id) => id,
@@ -495,17 +511,47 @@ async fn index_state(headers: HeaderMap, Query(q): Query<IndexStateQuery>) -> Re
         )
         .into_response();
     }
-    match index::root_index_state(&q.root_id) {
-        Ok(state) => Json(json!({
-            "root_id": state.root_id,
-            "files": state.files,
-            "updated_at": state.updated_at,
-            "bytes": state.bytes,
-            "revision_sum": state.revision_sum,
-            "mtime_sum": state.mtime_sum,
-        }))
-        .into_response(),
-        Err(_) => ApiError::internal("the workspace index state is unavailable").into_response(),
+    let wait = q
+        .wait_ms
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::ZERO)
+        .min(INDEX_WAIT_MAX);
+    let started = Instant::now();
+    loop {
+        // A wait must not outlive authorization. Permission can be paused or
+        // revoked while the request is open; the aggregate is still metadata
+        // and must stop being answered at that moment.
+        if !index::device_can_access(&q.root_id, &device) {
+            return ApiError::unavailable(
+                "RESOURCE_UNAVAILABLE",
+                "this resource is paused or not granted to this device",
+            )
+            .into_response();
+        }
+        let state = match index::root_index_state(&q.root_id) {
+            Ok(state) => state,
+            Err(_) => {
+                return ApiError::internal("the workspace index state is unavailable")
+                    .into_response()
+            }
+        };
+        let fingerprint = index_state_fingerprint(&state);
+        let unchanged = q.since.as_deref() == Some(fingerprint.as_str());
+        let remaining = wait
+            .checked_sub(started.elapsed())
+            .unwrap_or(Duration::ZERO);
+        if !unchanged || remaining.is_zero() {
+            return Json(json!({
+                "root_id": state.root_id,
+                "files": state.files,
+                "updated_at": state.updated_at,
+                "bytes": state.bytes,
+                "revision_sum": state.revision_sum,
+                "mtime_sum": state.mtime_sum,
+            }))
+            .into_response();
+        }
+        tokio::time::sleep(remaining.min(INDEX_WAIT_CHECK)).await;
     }
 }
 
