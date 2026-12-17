@@ -406,6 +406,10 @@ pub fn capability_for(name: &str) -> &'static str {
         "pdf"
     } else if ext == "doc" || ext == "docx" {
         "word"
+    } else if ext == "xls" || ext == "xlsx" {
+        "spreadsheet"
+    } else if ext == "ppt" || ext == "pptx" {
+        "presentation"
     } else if ext == "rtf" {
         "rtf"
     } else if IMAGE.contains(&ext.as_str()) {
@@ -427,7 +431,12 @@ pub fn mime_for(name: &str) -> &'static str {
         "json" => "application/json",
         "xml" => "application/xml",
         "pdf" => "application/pdf",
+        "word" if name.to_ascii_lowercase().ends_with(".doc") => "application/msword",
         "word" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "spreadsheet" if name.to_ascii_lowercase().ends_with(".xls") => "application/vnd.ms-excel",
+        "spreadsheet" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "presentation" if name.to_ascii_lowercase().ends_with(".ppt") => "application/vnd.ms-powerpoint",
+        "presentation" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "rtf" => "application/rtf",
         "image" => "image/*",
         "audio" => "audio/*",
@@ -2587,6 +2596,13 @@ mod tests {
         assert_eq!(super::capability_for("a/readme.md"), "markdown");
         assert_eq!(super::capability_for("report.PDF"), "pdf");
         assert_eq!(super::capability_for("letter.docx"), "word");
+        assert_eq!(super::capability_for("budget.xlsx"), "spreadsheet");
+        assert_eq!(super::capability_for("deck.pptx"), "presentation");
+        assert_eq!(super::mime_for("legacy.doc"), "application/msword");
+        assert_eq!(super::mime_for("legacy.xls"), "application/vnd.ms-excel");
+        assert_eq!(super::mime_for("legacy.ppt"), "application/vnd.ms-powerpoint");
+        assert!(super::mime_for("deck.pptx").contains("presentationml"));
+        assert!(super::mime_for("budget.xlsx").contains("spreadsheetml"));
         assert_eq!(super::capability_for("shot.webp"), "image");
         assert_eq!(super::capability_for("blob.qqq"), "binary");
         assert_eq!(

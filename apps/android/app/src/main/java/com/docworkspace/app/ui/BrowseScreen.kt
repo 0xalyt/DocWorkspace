@@ -153,7 +153,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // the PC for the same outcome instead of minting another revision.
     var restoreOpIds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var query by remember { mutableStateOf("") }
-    // All | text | pdf | image | word | offline. Never hides a type: ``All``
+    // All | text | pdf | image | office | offline. Never hides a type: ``All``
     // still lists unknown formats with an honest label.
     var typeFilter by remember { mutableStateOf("all") }
     var sort by remember { mutableStateOf("name") }
@@ -185,6 +185,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var restoringMissing by remember { mutableStateOf<Set<String>>(emptySet()) }
     // New files/folders exist as durable outbox rows before the PC sees them.
     var pendingCreates by remember { mutableStateOf<List<OutboxEntity>>(emptyList()) }
+    var pendingCreateGeneration by remember { mutableStateOf(0) }
     var renameCreateTarget by remember { mutableStateOf<OutboxEntity?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var importBusy by remember { mutableStateOf("") }
@@ -247,7 +248,18 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     }
 
     suspend fun loadPendingCreates() {
-        pendingCreates = withContext(Dispatchers.IO) { repo.pendingCreates() }
+        val generation = ++pendingCreateGeneration
+        val visibleRoot = rootId
+        val visibleDir = path.joinToString("/")
+        val rows = withContext(Dispatchers.IO) { repo.pendingCreates() }
+            .filter { com.docworkspace.app.core.PendingCreate.belongsIn(it.rootId, it.dirPath, visibleRoot, visibleDir) }
+        if (generation == pendingCreateGeneration) pendingCreates = rows
+    }
+
+    // Queued creates belong to one exact destination. Changing folders must not
+    // carry their rows into an unrelated share or directory.
+    LaunchedEffect(rootId, path) {
+        loadPendingCreates()
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -1128,7 +1140,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         "text" -> formatOf(entry) in EntryDto.TEXT_CAPABILITIES
         "pdf" -> formatOf(entry) == "pdf"
         "image" -> formatOf(entry) == "image"
-        "word" -> formatOf(entry) == "word"
+        "office" -> formatOf(entry) in setOf("word", "spreadsheet", "presentation", "rtf")
         "offline" -> entry.fileId?.let { states[it] } == DocState.OFFLINE_PREPARED
         else -> true
     }
@@ -1136,7 +1148,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         "text" -> Capabilities.forName(root.name) in EntryDto.TEXT_CAPABILITIES
         "pdf" -> Capabilities.forName(root.name) == "pdf"
         "image" -> Capabilities.forName(root.name) == "image"
-        "word" -> Capabilities.forName(root.name) == "word"
+        "office" -> Capabilities.forName(root.name) in setOf("word", "spreadsheet", "presentation", "rtf")
         "offline" -> false
         else -> true
     }
@@ -1573,11 +1585,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     items(pendingCreates, key = { "pending-${it.opId}" }) { op ->
                         PendingCreateRow(
                             op = op,
-                            destination = listOfNotNull(
-                                currentRoot?.name,
-                                op.dirPath.ifBlank { null },
-                                op.fileName,
-                            ).joinToString(" / "),
+                            destination = com.docworkspace.app.core.PendingCreate.destination(
+                                rootNamesById = roots.associate { it.rootId to it.name },
+                                rootId = op.rootId,
+                                dirPath = op.dirPath,
+                                fileName = op.fileName,
+                            ),
                             onRetry = { controller.retrySync() },
                             onRename = { renameCreateTarget = op },
                             onDiscard = {
@@ -3348,7 +3361,7 @@ private fun BrowseToolbar(
                 "text" to "Text",
                 "pdf" to "PDF",
                 "image" to "Images",
-                "word" to "Word",
+                "office" to "Office",
                 "offline" to "Offline",
             )
             filters.forEach { (id, label) ->

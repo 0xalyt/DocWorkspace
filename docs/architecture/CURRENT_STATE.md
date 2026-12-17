@@ -39,7 +39,7 @@ machine. Nothing is described as working without a pointer to evidence.
 | GET | `/v1/files?root_id&dir` | flattened file list |
 | GET | `/v1/file/:id` | metadata |
 | POST | `/v1/files/meta` | batched metadata for up to 500 cached files; present, missing and unavailable stay distinct |
-| POST | `/v1/search` | bounded share-wide name/path plus UTF-8/PDF/DOCX content search with snippets, unreadable-extraction and index-completeness truth |
+| POST | `/v1/search` | bounded share-wide name/path plus UTF-8/PDF/Office Open XML content search with snippets, unreadable-extraction and index-completeness truth |
 | GET | `/v1/file/:id/download-info` | streaming integrity proof for ranged large download |
 | GET | `/v1/file/:id/content` | bytes, hash headers; whole response ≤64 MiB, bounded byte ranges above it |
 | POST | `/v1/ops` | replace_content / create_file / create_folder |
@@ -56,7 +56,7 @@ Host (`docworkspace.db`):
 | --- | --- |
 | `roots` | id, path, name, created_at, kind(file/folder), access_mode, recursive, paused, granted_at, verified_at |
 | `files` | id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at |
-| `file_text` | FTS5 file_id/content/extract_status rows for searchable UTF-8, PDF and DOCX text; removed on delete/unshare |
+| `file_text` | FTS5 file_id/content/extract_status rows for searchable UTF-8, PDF, DOCX, XLSX and PPTX text; removed on delete/unshare |
 | `versions` | id, file_id, rev, content_hash, size, path, created_at, device |
 | `ops` | op_id, device_id, file_id, base_rev, state, intent_hash, new_rev, new_hash, conflict_file_id, error, detail, kind, root_id, dir_path, name, timestamps |
 | `devices` | device_id, name, token_hash, paired_at, last_seen_at, revoked_at |
