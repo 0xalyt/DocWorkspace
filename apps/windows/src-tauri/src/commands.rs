@@ -2,8 +2,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::{auto_backup, backup, db, diagnostics, identity, index, ops, recovery, util, versions, SERVER_PORT};
-
-pub const HOST_DEVICE_ID: &str = "windows-host";
+use crate::index::HOST_DEVICE_ID;
 
 #[derive(Serialize)]
 pub struct DocumentView {

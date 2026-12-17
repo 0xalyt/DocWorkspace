@@ -74,6 +74,7 @@ import com.docworkspace.app.core.LivePollTiming
 import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
+import com.docworkspace.app.core.VersionPreviewPolicy
 import com.docworkspace.app.data.CacheEntry
 import com.docworkspace.app.data.ExternalEditEntity
 import com.docworkspace.app.data.MirrorEntity
@@ -2341,13 +2342,15 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     color = DocColors.Foreground,
                 )
                 Spacer(Modifier.height(3.dp))
-                Text(
-                    shown.relPath.ifBlank { shown.name },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DocColors.Muted,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (shown.relPath.isNotBlank() && shown.relPath != shown.name) {
+                    Text(
+                        shown.relPath,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     detailState?.let { StatusPill(it) }
@@ -2493,6 +2496,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 KeyValueRow("Access", if (currentRoot?.canEdit == true) "View and edit" else "View only")
                 if (!shown.isDir && shown.fileId != null) {
                     VersionHistorySection(
+                        historyKey = shown.fileId ?: shown.relPath,
                         versions = detailVersions,
                         snapshotMaxBytes = detailSnapshotMaxBytes,
                         currentSize = shown.size,
@@ -2740,6 +2744,7 @@ private fun versionTime(at: Long): String =
  */
 @Composable
 private fun VersionHistorySection(
+    historyKey: String,
     versions: List<VersionDto>?,
     snapshotMaxBytes: Long,
     currentSize: Long,
@@ -2784,7 +2789,9 @@ private fun VersionHistorySection(
         )
 
         else -> Column {
-            versions.take(4).forEachIndexed { index, version ->
+            var showAll by remember(historyKey) { mutableStateOf(false) }
+            val visibleVersions = if (showAll) versions else versions.take(4)
+            visibleVersions.forEachIndexed { index, version ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -2830,6 +2837,14 @@ private fun VersionHistorySection(
                 }
                 if (previewFor == version.versionId && preview != null) {
                     Spacer(Modifier.height(2.dp))
+                    if (VersionPreviewPolicy.isTruncated(preview.text)) {
+                        Text(
+                            "First ${String.format(java.util.Locale.US, "%,d", VersionPreviewPolicy.CHARACTER_LIMIT)} characters · complete backup stays on the PC",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Faint,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -2840,22 +2855,20 @@ private fun VersionHistorySection(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         Text(
-                            preview.text.take(4000),
+                            VersionPreviewPolicy.visibleText(preview.text),
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
                 }
-                if (index < versions.take(4).lastIndex) DividerLine()
+                if (index < visibleVersions.lastIndex) DividerLine()
             }
             if (versions.size > 4) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "${versions.size - 4} more on the PC",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DocColors.Faint,
-                )
+                Spacer(Modifier.height(2.dp))
+                QuietButton(
+                    if (showAll) "Show fewer versions" else "Show all ${versions.size} versions",
+                ) { showAll = !showAll }
             }
         }
     }
@@ -3026,13 +3039,15 @@ private fun DetailsPane(
             color = DocColors.Foreground,
         )
         Spacer(Modifier.height(3.dp))
-        Text(
-            entry.relPath.ifBlank { entry.name },
-            style = MaterialTheme.typography.bodySmall,
-            color = DocColors.Muted,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (entry.relPath.isNotBlank() && entry.relPath != entry.name) {
+            Text(
+                entry.relPath,
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Muted,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             state?.let { StatusPill(it) }
@@ -3068,6 +3083,7 @@ private fun DetailsPane(
         KeyValueRow("Access", if (canWrite) "View and edit" else "View only")
         if (!entry.isDir && entry.fileId != null) {
             VersionHistorySection(
+                historyKey = entry.fileId ?: entry.relPath,
                 versions = versions,
                 snapshotMaxBytes = snapshotMaxBytes,
                 currentSize = entry.size,

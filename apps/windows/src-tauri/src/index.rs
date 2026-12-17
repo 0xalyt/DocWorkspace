@@ -9,6 +9,9 @@ use crate::paths;
 use crate::text_extract;
 use crate::util;
 
+/// Index-observed filesystem snapshots are made on the Windows host itself.
+pub const HOST_DEVICE_ID: &str = "windows-host";
+
 /// True when the index already proves this file's content cannot have changed.
 ///
 /// `has_version` keeps the first scan after an upgrade honest: a file with no
@@ -2062,8 +2065,8 @@ fn store_delete_version_file(
         rev
     };
     let stored = conn.execute(
-        "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at, device)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             uuid::Uuid::now_v7().to_string(),
             file_id,
@@ -2071,7 +2074,8 @@ fn store_delete_version_file(
             copied_hash,
             copied_size as i64,
             target.to_string_lossy().to_string(),
-            db::now_ms()
+            db::now_ms(),
+            HOST_DEVICE_ID,
         ],
     );
     if let Err(error) = stored {
@@ -2143,8 +2147,8 @@ fn record_safety_snapshot(
         let _ = handle.sync_all();
     }
     let stored = tx.execute(
-        "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at, device)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             uuid::Uuid::now_v7().to_string(),
             file_id,
@@ -2152,7 +2156,8 @@ fn record_safety_snapshot(
             hash,
             size,
             target.to_string_lossy().to_string(),
-            db::now_ms()
+            db::now_ms(),
+            HOST_DEVICE_ID,
         ],
     );
     prune_snapshot_files(tx, file_id, SNAPSHOT_KEEP);

@@ -1909,16 +1909,21 @@ async fn host_protocol_end_to_end() {
     );
 
     // Indexing alone keeps a restorable snapshot, before any edit happens.
-    let snapshot: (String, String) = db::db()
+    let snapshot: (String, String, String) = db::db()
         .read()
         .unwrap()
         .query_row(
-            "SELECT id, path FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            "SELECT id, path, device FROM versions WHERE file_id = ?1 ORDER BY created_at DESC LIMIT 1",
             [&solo_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .expect("a snapshot must exist for an indexed file");
     assert_eq!(std::fs::read(&snapshot.1).unwrap(), b"only me\n");
+    assert_eq!(
+        snapshot.2,
+        index::HOST_DEVICE_ID,
+        "filesystem scan snapshots are host observations, not unknown devices"
+    );
 
     // The file vanishes behind the app's back (deleted outside DocWorkspace).
     std::fs::remove_file(&solo).unwrap();

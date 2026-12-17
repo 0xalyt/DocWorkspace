@@ -19,7 +19,7 @@ pub fn file_id_for(version_id: &str) -> Option<String> {
 }
 
 fn device_name(device: &str, paired_name: &str) -> String {
-    if device == crate::commands::HOST_DEVICE_ID {
+    if device == index::HOST_DEVICE_ID {
         "This PC".to_string()
     } else if paired_name.is_empty() {
         if device.is_empty() {
