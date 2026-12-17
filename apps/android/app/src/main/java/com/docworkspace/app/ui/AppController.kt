@@ -19,6 +19,7 @@ import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ProbeSchedule
 import com.docworkspace.app.core.RemotePhoneAccess
 import com.docworkspace.app.core.RemotePhoneFacts
+import com.docworkspace.app.core.SyncOutcome
 import com.docworkspace.app.data.ConnectionProbe
 import com.docworkspace.app.data.RemoteAccessProof
 import com.docworkspace.app.data.HostRouteStore
@@ -908,6 +909,20 @@ class AppController(
                 level = if (report.failed > 0 || report.unknown > 0) "error" else "info",
             )
             if (announce) {
+                // A sync with no new work is not "everything matches" while an
+                // older conflict is still undecided. Say both facts separately:
+                // the queue is clean, and the earlier decision is still waiting.
+                val conflictReminder = if (report.conflicts == 0) {
+                    SyncOutcome.conflictReminder(conflictCount)
+                } else {
+                    null
+                }
+                val baseMessage = report.message
+                    ?: if (conflictReminder == null) {
+                        "Everything on this phone matches the PC."
+                    } else {
+                        "This sync did not send or receive changes."
+                    }
                 notice = Notice(
                     title = when {
                         report.conflicts > 0 -> "A document needs your decision"
@@ -916,22 +931,29 @@ class AppController(
                         report.waiting > 0 -> "Waiting for your PC"
                         report.pulled > 0 -> "Updated from your PC"
                         report.applied > 0 -> "Saved to your PC"
+                        conflictReminder != null -> "Decisions still waiting"
                         else -> "Up to date"
                     },
-                    body = report.message
-                        ?: "Everything on this phone matches the PC.",
+                    body = listOfNotNull(baseMessage, conflictReminder).joinToString(" "),
                     tone = when {
                         report.failed > 0 -> Tone.DANGER
                         report.conflicts > 0 || report.unknown > 0 || report.waiting > 0 -> Tone.WARNING
+                        conflictReminder != null -> Tone.WARNING
                         report.pulled > 0 -> Tone.INFO
                         else -> Tone.SUCCESS
+                    },
+                    actionLabel = if (conflictReminder != null) "Review" else null,
+                    action = if (conflictReminder != null) {
+                        { selectTab(Tab.CONFLICTS) }
+                    } else {
+                        null
                     },
                 )
                 // The confirmation the eyes may miss on a busy screen. Only for
                 // a sync the person actually asked for, and only when something
                 // changed: a background tick must never buzz.
                 when {
-                    report.failed > 0 || report.conflicts > 0 -> DocHaptics.warning()
+                    report.failed > 0 || report.conflicts > 0 || conflictReminder != null -> DocHaptics.warning()
                     report.applied > 0 || report.pulled > 0 -> DocHaptics.success()
                     else -> Unit
                 }

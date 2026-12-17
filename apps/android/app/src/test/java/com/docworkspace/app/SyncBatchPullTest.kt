@@ -159,6 +159,20 @@ class SyncBatchPullTest {
     }
 
     @Test
+    fun anAlreadyMissingFileDoesNotRepeatDeletionNewsOnEverySync() = runBlocking {
+        val cached = cache("already-gone")
+        db.cacheDao().upsert(cached.copy(hostDeleted = true))
+        val client = FakeRefreshClient()
+        client.items["already-gone"] = FileMetaBatchItem(fileId = "already-gone", status = "MISSING")
+        val engine = SyncEngine(db, files) { null }
+
+        val result = engine.pullChanges(client)
+
+        assertEquals(0, result.deleted)
+        assertTrue(db.cacheDao().find("already-gone")!!.hostDeleted)
+    }
+
+    @Test
     fun anOlderHostWithoutTheBatchEndpointFallsBackToSingleMetadataRequests() = runBlocking {
         cache("legacy")
         val client = FakeRefreshClient()

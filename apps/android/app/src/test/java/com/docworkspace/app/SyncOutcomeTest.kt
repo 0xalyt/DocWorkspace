@@ -83,6 +83,75 @@ class SyncOutcomeTest {
         assertTrue(message, message.contains("Sync details"))
     }
 
+
+
+    @Test
+    fun attention_is_not_hidden_by_a_success_in_the_same_run() {
+        assertEquals(
+            "A conflict needs your decision",
+            SyncOutcome.message(applied = 1, conflicts = 1, unknown = 0, waiting = 0, failed = 0),
+        )
+    }
+
+    @Test
+    fun a_push_failure_is_not_replaced_by_unrelated_pull_news() {
+        val message = SyncOutcome.combinedMessage(
+            pushMessage = "Sync failed. Open Sync details to see why.",
+            applied = 0,
+            pulledUpdated = 0,
+            pulledDeleted = 25,
+            pullFailed = 0,
+        )
+
+        assertEquals("Sync failed. Open Sync details to see why.", message)
+    }
+
+    @Test
+    fun removal_news_reassures_that_phone_bytes_were_not_deleted() {
+        assertEquals(
+            "25 files are gone on the PC. No phone copy was deleted.",
+            SyncOutcome.combinedMessage(
+                pushMessage = null,
+                applied = 0,
+                pulledUpdated = 0,
+                pulledDeleted = 25,
+                pullFailed = 0,
+            ),
+        )
+        assertEquals(
+            "1 file is gone on the PC. No phone copy was deleted.",
+            SyncOutcome.removedMessage(1),
+        )
+    }
+
+    @Test
+    fun successful_push_and_pull_still_share_one_compact_message() {
+        assertEquals(
+            "2 sent to PC · 3 updated from PC",
+            SyncOutcome.combinedMessage(
+                pushMessage = "2 changes saved on PC",
+                applied = 2,
+                pulledUpdated = 3,
+                pulledDeleted = 0,
+                pullFailed = 0,
+            ),
+        )
+    }
+
+
+    @Test
+    fun unresolved_conflicts_remain_visible_after_a_clean_sync() {
+        assertNull(SyncOutcome.conflictReminder(0))
+        assertEquals(
+            "1 document still needs your decision in Review.",
+            SyncOutcome.conflictReminder(1),
+        )
+        assertEquals(
+            "6 documents still need your decision in Review.",
+            SyncOutcome.conflictReminder(6),
+        )
+    }
+
     @Test
     fun every_queued_state_has_a_plain_language_stage() {
         assertEquals("Waiting to send", SyncOutcome.stage("QUEUED"))
