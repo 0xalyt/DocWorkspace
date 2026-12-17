@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -53,7 +54,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,6 +64,36 @@ import com.docworkspace.app.R
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.Tone
+
+/** Rename selection follows platform file-manager behaviour: the base name, not the extension. */
+internal fun renameSelectionEnd(name: String): Int {
+    val dot = name.lastIndexOf('.')
+    return if (dot > 0 && dot < name.length - 1) dot else name.length
+}
+
+/**
+ * Text-entry sheets should open ready for typing. The requester retries across
+ * the first sheet/dialog layout frames instead of relying on animation timing.
+ */
+@Composable
+fun rememberTypingFocus(enabled: Boolean = true): FocusRequester {
+    val requester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(enabled) {
+        if (!enabled) return@LaunchedEffect
+        var focused = false
+        repeat(4) {
+            if (!focused) {
+                focused = runCatching {
+                    requester.requestFocus()
+                    true
+                }.getOrDefault(false)
+                if (focused) keyboard?.show() else kotlinx.coroutines.delay(50)
+            }
+        }
+    }
+    return requester
+}
 
 /** Press feedback: rows and cards sink slightly under the finger. */
 @OptIn(ExperimentalFoundationApi::class)

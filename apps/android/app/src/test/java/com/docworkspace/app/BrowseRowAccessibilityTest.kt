@@ -6,6 +6,7 @@ import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.ui.attentionRowDescription
 import com.docworkspace.app.ui.browseRowDescription
 import com.docworkspace.app.ui.recentRowDescription
+import com.docworkspace.app.ui.renameSelectionEnd
 import com.docworkspace.app.ui.workspaceRowDescription
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -100,4 +101,13 @@ class BrowseRowAccessibilityTest {
             attentionRowDescription("2 conflicts", "Edits are waiting for a decision", "Review"),
         )
     }
+
+    @Test
+    fun renameSelectionKeepsTheExtensionUnselected() {
+        assertEquals("report".length, renameSelectionEnd("report.txt"))
+        assertEquals("archive.tar".length, renameSelectionEnd("archive.tar.gz"))
+        assertEquals(".env".length, renameSelectionEnd(".env"))
+        assertEquals("README".length, renameSelectionEnd("README"))
+    }
+
 }

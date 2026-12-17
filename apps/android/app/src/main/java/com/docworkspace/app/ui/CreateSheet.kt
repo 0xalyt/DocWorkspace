@@ -32,6 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docworkspace.app.core.DocumentTemplates
@@ -168,9 +172,11 @@ fun RenameCreateDialog(
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
 ) {
-    var name by remember(op.opId) { mutableStateOf(op.fileName) }
+    var name by remember(op.opId) {
+        mutableStateOf(TextFieldValue(op.fileName, selection = TextRange(0, renameSelectionEnd(op.fileName))))
+    }
     val folder = op.kind == "create_folder"
-    val trimmed = name.trim()
+    val trimmed = name.text.trim()
     val problem = if (trimmed == op.fileName) null else NewItemName.problem(trimmed, folder)
     val unchanged = trimmed == op.fileName
     val canSubmit = trimmed.isNotBlank() && problem == null && !unchanged
@@ -199,7 +205,11 @@ fun RenameCreateDialog(
                     label = { Text(if (folder) "Folder name" else "File name") },
                     singleLine = true,
                     isError = problem != null,
-                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onDone = { if (canSubmit) onRename(trimmed) },
+                    ),
+                    modifier = Modifier.fillMaxWidth().focusRequester(rememberTypingFocus()),
                 )
                 if (problem != null) {
                     Spacer(Modifier.height(6.dp))
@@ -261,6 +271,16 @@ fun CreateSheet(
     val textLike = normalizedExtension.lowercase() in
         setOf("", ".txt", ".md", ".markdown", ".json", ".xml", ".csv", ".log")
     val templateLabel = if (!folder) DocumentTemplates.labelForName(fullName) else null
+    val nameFocus = rememberTypingFocus(!importing)
+    val customExtensionFocus = rememberTypingFocus(extension == "custom" && !importing && !folder)
+
+    fun submit() {
+        when {
+            importing -> onImport()
+            folder -> onCreate(true, baseName.trim(), "")
+            else -> onCreate(false, fullName, content)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -326,7 +346,11 @@ fun CreateSheet(
                 label = { Text(if (folder) "Folder name" else "File name") },
                 placeholder = { Text(if (folder) "Invoices" else "Report") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onDone = { if (canCreate) submit() },
+                ),
+                modifier = Modifier.fillMaxWidth().focusRequester(nameFocus),
             )
 
             if (!importing && !folder) {
@@ -358,7 +382,11 @@ fun CreateSheet(
                         label = { Text("Any extension") },
                         placeholder = { Text(".docx") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onDone = { if (canCreate) submit() },
+                        ),
+                        modifier = Modifier.fillMaxWidth().focusRequester(customExtensionFocus),
                     )
                 }
             }
@@ -451,13 +479,7 @@ fun CreateSheet(
                     },
                     enabled = canCreate,
                     icon = DocIconKind.Plus,
-                    onClick = {
-                        when {
-                            importing -> onImport()
-                            folder -> onCreate(true, baseName.trim(), "")
-                            else -> onCreate(false, fullName, content)
-                        }
-                    },
+                    onClick = { submit() },
                 )
             }
         }

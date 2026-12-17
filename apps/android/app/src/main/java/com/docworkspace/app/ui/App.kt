@@ -3,6 +3,9 @@ package com.docworkspace.app.ui
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -52,6 +55,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -329,6 +334,60 @@ private fun ShellContent(controller: AppController) {
                     Tab.SETTINGS -> SettingsScreen(controller)
                 }
             }
+            TransientNoticeOverlay(
+                controller = controller,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp),
+            )
+        }
+    }
+}
+
+/** Quiet inverse-pill confirmation. It is live-region polite without taking focus. */
+@Composable
+private fun TransientNoticeOverlay(controller: AppController, modifier: Modifier = Modifier) {
+    var lastNotice by remember { mutableStateOf<TransientNotice?>(null) }
+    controller.transientNotice?.let { lastNotice = it }
+    val reduceMotion = DocMotionSettings.reduceMotion
+    val enterDuration = if (reduceMotion) 0 else DocMotion.MEDIUM
+    val exitDuration = if (reduceMotion) 0 else DocMotion.FAST
+    AnimatedVisibility(
+        visible = controller.transientNotice != null,
+        enter = fadeIn(tween(enterDuration, easing = DocMotion.EASE)) +
+            slideInVertically(tween(enterDuration, easing = DocMotion.EASE)) { it / 4 },
+        exit = fadeOut(tween(exitDuration, easing = DocMotion.EASE)) +
+            slideOutVertically(tween(exitDuration, easing = DocMotion.EASE)) { it / 4 },
+        modifier = modifier,
+    ) {
+        val note = controller.transientNotice ?: lastNotice ?: return@AnimatedVisibility
+        val dot = when (note.tone) {
+            Tone.SUCCESS -> DocColors.Success
+            Tone.WARNING -> DocColors.Warning
+            Tone.DANGER -> DocColors.Danger
+            Tone.INFO -> DocColors.Accent
+            Tone.MUTED -> DocColors.Faint
+        }
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(DocRadii.pill))
+                .background(DocColors.Ink)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = note.text
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusDot(dot)
+            Spacer(Modifier.width(7.dp))
+            Text(
+                note.text,
+                style = MaterialTheme.typography.labelLarge,
+                color = DocColors.OnInk,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
