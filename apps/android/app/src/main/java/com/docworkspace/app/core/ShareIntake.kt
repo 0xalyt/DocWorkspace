@@ -23,6 +23,12 @@ object ShareIntake {
             intent.getParcelableExtra(Intent.EXTRA_STREAM)
         }
 
+    /** Direct parcelable list extraction for the app's internal copy-service intent. */
+    fun streamList(intent: Intent?): List<Uri> {
+        intent ?: return emptyList()
+        return streams(intent).distinct()
+    }
+
     private fun streams(intent: Intent): List<Uri> =
         (
             if (Build.VERSION.SDK_INT >= 33) {

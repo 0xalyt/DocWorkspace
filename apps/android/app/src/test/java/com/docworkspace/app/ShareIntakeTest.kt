@@ -33,6 +33,18 @@ class ShareIntakeTest {
     }
 
     @Test
+    fun internalCopyIntentExtractsStreamListWithoutSendAction() {
+        val one = Uri.parse("content://example/one.pdf")
+        val two = Uri.parse("content://example/two.jpg")
+        val intent = Intent("com.docworkspace.COPY").putParcelableArrayListExtra(
+            Intent.EXTRA_STREAM,
+            arrayListOf(one, two),
+        )
+
+        assertEquals(listOf(one, two), ShareIntake.streamList(intent))
+    }
+
+    @Test
     fun launcherAndTextOnlyIntentsProduceNoFiles() {
         assertEquals(emptyList<Uri>(), ShareIntake.streamUris(Intent(Intent.ACTION_MAIN)))
         assertEquals(
