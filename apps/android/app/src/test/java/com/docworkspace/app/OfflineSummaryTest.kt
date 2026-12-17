@@ -31,13 +31,65 @@ class OfflineSummaryTest {
 
     @Test
     fun failedOutboxRowsAreAttentionNotWaiting() {
-        val summary = OfflineSummary.pendingSummary(listOf("FAILED", "UNKNOWN", "QUEUED"))
+        val summary = OfflineSummary.pendingSummary(
+            listOf(
+                OfflineSummary.PendingOperation("FAILED", "permission denied"),
+                OfflineSummary.PendingOperation("UNKNOWN", null),
+                OfflineSummary.PendingOperation("QUEUED", null),
+            ),
+        )
         assertEquals(1, summary.waiting)
+        assertEquals(0, summary.decisions)
+        assertEquals(2, summary.failures)
         assertEquals(2, summary.attention)
         assertEquals("1 change waiting · 2 changes need attention", OfflineSummary.pendingTitle(summary))
         assertEquals(
             "2 changes need attention",
-            OfflineSummary.pendingTitle(OfflineSummary.pendingSummary(listOf("FAILED", "FAILED"))),
+            OfflineSummary.pendingTitle(
+                OfflineSummary.pendingSummary(
+                    listOf(
+                        OfflineSummary.PendingOperation("FAILED", "permission denied"),
+                        OfflineSummary.PendingOperation("FAILED", "permission denied"),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun conflictMarkersAreExplainedAsDecisionsSeparateFromSyncFailures() {
+        val summary = OfflineSummary.pendingSummary(
+            listOf(
+                OfflineSummary.PendingOperation("FAILED", "conflict awaiting resolution"),
+                OfflineSummary.PendingOperation("FAILED", "permission denied"),
+                OfflineSummary.PendingOperation("QUEUED", null),
+            ),
+        )
+
+        assertEquals(1, summary.waiting)
+        assertEquals(1, summary.decisions)
+        assertEquals(1, summary.failures)
+        assertEquals(2, summary.attention)
+        assertEquals(
+            "1 conflict is waiting for your decision. 1 change could not be sent.",
+            OfflineSummary.pendingAttentionBody(summary),
+        )
+    }
+
+    @Test
+    fun conflictOnlyAttentionUsesPlainDecisionLanguage() {
+        val summary = OfflineSummary.pendingSummary(
+            listOf(
+                OfflineSummary.PendingOperation("FAILED", "conflict awaiting resolution"),
+                OfflineSummary.PendingOperation("FAILED", "conflict awaiting resolution"),
+            ),
+        )
+
+        assertEquals(2, summary.decisions)
+        assertEquals(0, summary.failures)
+        assertEquals(
+            "2 conflicts are waiting for your decision.",
+            OfflineSummary.pendingAttentionBody(summary),
         )
     }
 }

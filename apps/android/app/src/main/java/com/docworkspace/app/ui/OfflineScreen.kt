@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class OfflineGroup(val label: String, val hint: String) {
-    ATTENTION("Needs attention", "A copy or change cannot be trusted yet."),
+    ATTENTION("Copies needing attention", "A copy or change cannot be trusted yet."),
     PENDING("Waiting for your PC", "Saved on this phone. Sent when the PC is reachable."),
     OFFLINE("Ready offline", "Downloaded in full and protected from cleanup."),
     CACHED("Cached copies", "Opened recently. Can be removed when space is needed."),
@@ -233,6 +233,9 @@ fun OfflineScreen(controller: AppController) {
                 item(key = "pending-card") {
                     CardSurface(padding = 14) {
                         Column {
+                            val summary = OfflineSummary.pendingSummary(
+                                pending.map { OfflineSummary.PendingOperation(it.state, it.lastError) },
+                            )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     Modifier
@@ -245,7 +248,6 @@ fun OfflineScreen(controller: AppController) {
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
-                                    val summary = OfflineSummary.pendingSummary(pending.map { it.state })
                                     Text(
                                         OfflineSummary.pendingTitle(summary),
                                         style = MaterialTheme.typography.titleMedium,
@@ -253,13 +255,51 @@ fun OfflineScreen(controller: AppController) {
                                     )
                                     Text(
                                         if (summary.attention > 0) {
-                                            "Saved here first. Blocked changes need attention before they can continue."
+                                            OfflineSummary.pendingAttentionBody(summary)
                                         } else {
                                             "Saved here first. Nothing is lost if the PC stays away."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = DocColors.Muted,
                                     )
+                                }
+                            }
+                            if (summary.decisions > 0 || summary.failures > 0) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    if (summary.failures > 0) {
+                                        Text(
+                                            if (controller.syncing) "Retrying…" else "Retry",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (controller.syncing) DocColors.Faint else DocColors.Accent,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .pressable(
+                                                    enabled = !controller.syncing,
+                                                    label = "Retry changes that could not be sent",
+                                                    onClick = { controller.retrySync() },
+                                                )
+                                                .padding(horizontal = 9.dp, vertical = 8.dp),
+                                        )
+                                    }
+                                    if (summary.decisions > 0) {
+                                        Text(
+                                            "Review decisions",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = DocColors.Accent,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .pressable(
+                                                    enabled = true,
+                                                    label = "Review conflict decisions",
+                                                    onClick = { controller.selectTab(Tab.CONFLICTS) },
+                                                )
+                                                .padding(horizontal = 9.dp, vertical = 8.dp),
+                                        )
+                                    }
                                 }
                             }
                             if (pending.any { it.state == "UNKNOWN" }) {
@@ -338,6 +378,7 @@ fun OfflineScreen(controller: AppController) {
                                     },
                                     onTogglePin = { setPinned(entry, !entry.pinned) },
                                     onDownloadAgain = { downloadAgain(entry) },
+                                    onReview = { controller.selectTab(Tab.CONFLICTS) },
                                 )
                                 if (index < rows.lastIndex) DividerLine(insetStart = 58)
                             }
@@ -368,6 +409,7 @@ private fun OfflineRow(
     onOpen: () -> Unit,
     onTogglePin: () -> Unit,
     onDownloadAgain: () -> Unit,
+    onReview: () -> Unit,
 ) {
     val parent = entry.relPath.substringBeforeLast('/', missingDelimiterValue = "")
     val detail = listOfNotNull(
@@ -394,12 +436,17 @@ private fun OfflineRow(
     val showState = state != null &&
         state != DocState.RECONCILED_WITH_HOST &&
         state != DocState.OFFLINE_PREPARED
+    val needsDecision = state == DocState.CONFLICT
 
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
-                .pressable(enabled = integrity == OfflineIntegrity.READY, label = "Open ${entry.name}", onClick = onOpen)
+                .pressable(
+                    enabled = integrity == OfflineIntegrity.READY,
+                    label = if (needsDecision) "Review the conflict in ${entry.name}" else "Open ${entry.name}",
+                    onClick = if (needsDecision) onReview else onOpen,
+                )
                 .padding(start = 13.dp, end = 5.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
