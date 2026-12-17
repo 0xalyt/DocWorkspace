@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DatabaseMigrationTest {
     @Test
-    fun migration6To14KeepsQueuedWorkAndAddsRouteEvidenceLocalProofAndShareInbox() {
+    fun migration6To15KeepsQueuedWorkAndAddsExternalEditAndBinaryConflictState() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(TEST_DB)
         val callback = object : SupportSQLiteOpenHelper.Callback(6) {
@@ -35,6 +35,12 @@ class DatabaseMigrationTest {
                         "content TEXT NOT NULL, hostHash TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, " +
                         "lastError TEXT, createdAt INTEGER NOT NULL, lastAttemptAt INTEGER NOT NULL, " +
                         "kind TEXT NOT NULL, rootId TEXT NOT NULL, dirPath TEXT NOT NULL, fileName TEXT NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE TABLE conflicts (" +
+                        "id TEXT NOT NULL PRIMARY KEY, fileId TEXT NOT NULL, name TEXT NOT NULL, " +
+                        "localContent TEXT NOT NULL, localBaseRev INTEGER NOT NULL, hostRev INTEGER NOT NULL, " +
+                        "hostHash TEXT, reason TEXT NOT NULL, createdAt INTEGER NOT NULL, resolvedAt INTEGER)",
                 )
                 db.execSQL(
                     "CREATE TABLE cache_entries (" +
@@ -75,8 +81,14 @@ class DatabaseMigrationTest {
                 ")",
         )
 
+        raw.execSQL(
+            "INSERT INTO conflicts (" +
+                "id, fileId, name, localContent, localBaseRev, hostRev, hostHash, reason, createdAt, resolvedAt" +
+                ") VALUES ('conflict-1', 'file-1', 'doc.md', 'local text', 3, 4, NULL, 'BASE_REV_MISMATCH', 100, NULL)",
+        )
+
         com.docworkspace.app.data.AppDatabase.MIGRATIONS
-            .filter { it.startVersion >= 6 && it.endVersion <= 14 }
+            .filter { it.startVersion >= 6 && it.endVersion <= 15 }
             .sortedBy { it.startVersion }
             .forEach { it.migrate(raw) }
 
@@ -112,6 +124,16 @@ class DatabaseMigrationTest {
             assertEquals(true, cursor.moveToFirst())
             assertEquals("host-identity", cursor.getString(0))
             assertEquals("", cursor.getString(1))
+        }
+        raw.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'external_edits'").use { cursor ->
+            assertEquals(true, cursor.moveToFirst())
+        }
+        raw.query("SELECT localContent, localPayloadPath, localPayloadBytes, localPayloadSha256 FROM conflicts WHERE id = 'conflict-1'").use { cursor ->
+            assertEquals(true, cursor.moveToFirst())
+            assertEquals("local text", cursor.getString(0))
+            assertEquals("", cursor.getString(1))
+            assertEquals(0L, cursor.getLong(2))
+            assertEquals("", cursor.getString(3))
         }
         raw.close()
         helper.close()

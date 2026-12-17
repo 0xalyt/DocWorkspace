@@ -18,9 +18,10 @@ class FileStore(context: Context) {
     val journalDir: File = File(root, "journal")
     val copiesDir: File = File(root, "local-copies")
     val payloadDir: File = File(root, "payloads")
+    val externalEditDir: File = File(root, "external-edits")
 
     init {
-        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir).forEach { it.mkdirs() }
+        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir, externalEditDir).forEach { it.mkdirs() }
     }
 
     fun fileName(fileId: String, displayName: String): String =
@@ -46,6 +47,9 @@ class FileStore(context: Context) {
 
     /** Durable bytes for a queued binary import, named by op id rather than file name. */
     fun payloadFile(opId: String): File = File(payloadDir, "$opId.bin")
+
+    /** Verified bytes handed to another app for editing. Name is stable per document so reopening never resets user work. */
+    fun externalEditFile(fileId: String, name: String): File = File(externalEditDir, fileName(fileId, name))
 
     fun copyFile(name: String): File = File(copiesDir, sanitize(name))
 
@@ -141,6 +145,24 @@ class FileStore(context: Context) {
         }
     }
 
+    /**
+     * Streaming copy that is complete or absent, never half-written. Used for
+     * external-edit staging because those bytes may become the user's only
+     * copy of work done in another app.
+     */
+    fun copyAtomicSynced(source: File, target: File) {
+        target.parentFile?.mkdirs()
+        val temp = tempFor(target)
+        try {
+            copySynced(source, temp)
+        } catch (error: Exception) {
+            temp.delete()
+            throw error
+        }
+        promote(temp, target)
+        syncDirectory(target.parentFile)
+    }
+
     /** Durable write: fsync before returning, so a crash cannot lose the draft. */
     fun writeSynced(target: File, bytes: ByteArray) {
         target.parentFile?.mkdirs()
@@ -197,12 +219,11 @@ class FileStore(context: Context) {
     fun freeBytes(): Long = root.usableSpace
 
     fun usedBytes(): Long =
-        sizeOf(cacheDir) + sizeOf(offlineDir) + sizeOf(copiesDir) + sizeOf(journalDir) + sizeOf(payloadDir)
+        sizeOf(cacheDir) + sizeOf(offlineDir) + sizeOf(copiesDir) + sizeOf(journalDir) + sizeOf(payloadDir) + sizeOf(externalEditDir)
 
     fun delete(target: File) {
         target.delete()
     }
-
 
     /** Confirmed resumable bytes keyed by the file id prefix embedded in staging names. */
     fun confirmedPartialBytesByFileId(): Map<String, Long> {
@@ -234,7 +255,7 @@ class FileStore(context: Context) {
     /** Unpair removes every document copy, including "keep both" copies. */
     fun clearAll() {
         root.deleteRecursively()
-        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir).forEach { it.mkdirs() }
+        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir, externalEditDir).forEach { it.mkdirs() }
     }
 
     fun localCopies(): List<File> =

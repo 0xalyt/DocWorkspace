@@ -168,4 +168,32 @@ data class ConflictEntity(
     val reason: String,
     val createdAt: Long,
     val resolvedAt: Long?,
+    /** Binary local bytes preserved for this conflict. Empty means [localContent] is the payload. */
+    val localPayloadPath: String = "",
+    val localPayloadBytes: Long = 0,
+    val localPayloadSha256: String = "",
+)
+
+/**
+ * A verified copy handed to another app for editing. The row is the durable
+ * proof that the staging bytes belong to a user intent; without it a process
+ * death could make an edited file look like unexplained scratch data.
+ */
+@Entity(tableName = "external_edits")
+data class ExternalEditEntity(
+    @PrimaryKey val fileId: String,
+    val rootId: String,
+    val relPath: String,
+    val name: String,
+    /** Host revision whose verified bytes were copied into staging. */
+    val baseRev: Long,
+    val originalSha256: String,
+    val originalSize: Long,
+    val stagingPath: String,
+    /** OPEN, CHANGED or MISSING after the latest integrity scan. */
+    val state: String,
+    val lastSha256: String,
+    val lastSize: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
 )

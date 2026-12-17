@@ -133,7 +133,6 @@ interface OutboxDao {
     @Update
     suspend fun update(op: OutboxEntity)
 
-
     /** Progress updates must not overwrite state/error fields with a stale in-memory row mid-upload. */
     @Query("UPDATE outbox SET payloadSentBytes = :sent WHERE opId = :opId")
     suspend fun updateUploadProgress(opId: String, sent: Long)
@@ -183,6 +182,24 @@ interface IncomingShareDao {
 
     @Query("DELETE FROM incoming_shares")
     suspend fun clear()
+}
+
+@Dao
+interface ExternalEditDao {
+    @Query("SELECT * FROM external_edits ORDER BY updatedAt DESC")
+    suspend fun all(): List<ExternalEditEntity>
+
+    @Query("SELECT * FROM external_edits WHERE fileId = :fileId")
+    suspend fun find(fileId: String): ExternalEditEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(edit: ExternalEditEntity)
+
+    @Query("DELETE FROM external_edits WHERE fileId = :fileId")
+    suspend fun delete(fileId: String)
+
+    @Query("SELECT COUNT(*) FROM external_edits")
+    suspend fun count(): Int
 }
 
 @Dao

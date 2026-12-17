@@ -1949,6 +1949,20 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
             .into_response();
         }
     }
+    // Replacement uses the same end-to-end staged-payload proof as creation.
+    // A phone that froze bytes before queueing must not have a same-length
+    // corrupted staging file silently become the PC original.
+    if let Some(declared) = body.payload_sha256.as_deref() {
+        if !declared.is_empty() && !declared.eq_ignore_ascii_case(&util::sha256_hex(&content)) {
+            return Json(json!({
+                "status": "REJECTED",
+                "op_id": body.op_id,
+                "error": "PAYLOAD_CHANGED",
+                "detail": "the phone's saved copy changed before it reached the PC; nothing was written",
+            }))
+            .into_response();
+        }
+    }
     match ops::apply(ops::ApplyOp {
         op_id: body.op_id,
         device_id,

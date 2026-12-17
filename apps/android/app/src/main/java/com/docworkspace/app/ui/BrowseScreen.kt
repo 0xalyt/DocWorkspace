@@ -66,10 +66,12 @@ import com.docworkspace.app.core.CopyIntegrity
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.EntryRefresh
+import com.docworkspace.app.core.ExternalEditPolicy
 import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.CacheEntry
+import com.docworkspace.app.data.ExternalEditEntity
 import com.docworkspace.app.data.MirrorEntity
 import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.sync.MirrorEngine
@@ -192,6 +194,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var exportRequest by remember { mutableStateOf<PendingExport?>(null) }
     var exportBusy by remember { mutableStateOf("") }
     var exportPhase by remember { mutableStateOf("") }
+    // Durable write-back sessions in other apps. Their bytes are scanned when
+    // the app returns to the foreground; this list is never guessed from time.
+    var externalEdits by remember { mutableStateOf<List<ExternalEditEntity>>(emptyList()) }
+    var externalBusy by remember { mutableStateOf("") }
+    var externalSendTarget by remember { mutableStateOf<ExternalEditEntity?>(null) }
+    var externalDiscardTarget by remember { mutableStateOf<ExternalEditEntity?>(null) }
     // Keeping the whole share on the phone: one durable job, shown as a strip
     // under the header so progress is visible without opening anything.
     var showShareSync by remember { mutableStateOf(false) }
@@ -261,6 +269,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     LaunchedEffect(rootId, path) {
         loadPendingCreates()
     }
+
+    suspend fun loadExternalEdits(scanBytes: Boolean = false) {
+        externalEdits = withContext(Dispatchers.IO) {
+            if (scanBytes) repo.refreshExternalEdits() else repo.externalEdits()
+        }
+    }
+
+    // The first composition scans bytes because the app may have been restored
+    // directly into Browse; later scans are driven by the foreground controller.
+    LaunchedEffect(Unit) { loadExternalEdits(scanBytes = true) }
+    LaunchedEffect(controller.externalEditScanVersion) { loadExternalEdits() }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -969,6 +988,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     .setDataAndType(uri, Capabilities.externalMime(capability, entry.mime, entry.name))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 context.startActivity(intent)
+                controller.setNotice(
+                    "Read-only copy opened",
+                    "${entry.name} was opened only for viewing. Changes made in that app are not sent back to the PC.",
+                    Tone.INFO,
+                )
             } catch (_: ActivityNotFoundException) {
                 controller.setNotice(
                     "No app can open this file",
@@ -982,6 +1006,135 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     Tone.DANGER,
                 )
             }
+        }
+    }
+
+    /** Launches the durable staging copy with write access. Reopening never recopies it. */
+    fun openExternalEditSession(edit: ExternalEditEntity) {
+        val file = java.io.File(edit.stagingPath)
+        if (!file.isFile) {
+            controller.setNotice(
+                "Editing copy is missing",
+                "${edit.name} cannot be handed over because its staging copy is gone. The original PC file was not changed.",
+                Tone.WARNING,
+            )
+            return
+        }
+        val capability = Capabilities.resolve("", edit.name)
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file,
+            )
+            val intent = Intent(Intent.ACTION_EDIT)
+                .setDataAndType(uri, Capabilities.externalMime(capability, "", edit.name))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            controller.setNotice(
+                "No editing app answered",
+                "${edit.name} remains saved as a separate editing copy on this phone. Install an editor, or discard the unchanged copy. The PC original was not changed.",
+                Tone.WARNING,
+            )
+        } catch (_: Exception) {
+            controller.setNotice(
+                "Could not hand this file over",
+                "The editing copy remains saved on this phone. The PC original was not changed.",
+                Tone.DANGER,
+            )
+        }
+    }
+
+    /** Starts a verified write-back session. The original cached copy is never the file another app edits. */
+    fun beginExternalEdit(entry: EntryDto, ownerRootId: String) {
+        val fileId = entry.fileId ?: return
+        val format = Capabilities.resolve(entry.capability, entry.name)
+        if (!ExternalEditPolicy.canWriteBack(format, entry.size)) {
+            controller.setNotice(
+                "Too large to edit in another app",
+                "${entry.name} is ${StoragePolicy.formatBytes(entry.size)}. External write-back currently supports files up to ${StoragePolicy.formatBytes(ExternalEditPolicy.MAX_WRITE_BACK_BYTES)} because larger replacements are not resumable yet.",
+                Tone.WARNING,
+            )
+            return
+        }
+        scope.launch {
+            externalBusy = entry.name
+            val cached = ensureLocal(
+                entry,
+                ownerRootId,
+                failureTitle = "Could not prepare external editing",
+                requireLocalProof = true,
+            )
+            if (cached == null) {
+                externalBusy = ""
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) { repo.beginExternalEdit(fileId, entry.name) }
+            externalBusy = ""
+            result.onSuccess { start ->
+                loadExternalEdits()
+                controller.setNotice(
+                    if (start.alreadyExisted) "Editing copy reopened" else "Editing copy prepared",
+                    if (start.alreadyExisted) {
+                        "${entry.name} keeps the bytes already written in the other app. Nothing was overwritten."
+                    } else {
+                        "${entry.name} was copied byte-for-byte. The other app edits only that copy; the PC file changes only when you send the edited copy back."
+                    },
+                    Tone.INFO,
+                )
+                openExternalEditSession(start.edit)
+            }.onFailure { error ->
+                controller.setNotice(
+                    "External editing did not start",
+                    error.message ?: "The editing copy could not be prepared safely.",
+                    Tone.WARNING,
+                )
+            }
+        }
+    }
+
+    fun sendExternalEdit(edit: ExternalEditEntity) {
+        externalSendTarget = null
+        scope.launch {
+            externalBusy = edit.name
+            val result = withContext(Dispatchers.IO) { repo.queueExternalEdit(edit.fileId) }
+            externalBusy = ""
+            loadExternalEdits()
+            controller.refreshWorkspaceCounts()
+            result.onSuccess {
+                controller.setNotice(
+                    "Edited copy saved for sync",
+                    "${edit.name} is queued byte-for-byte for the PC. If the PC file moved on, both versions will be kept instead of overwritten.",
+                    Tone.INFO,
+                )
+                controller.syncNow(announce = false)
+            }.onFailure { error ->
+                controller.setNotice(
+                    "Edited copy was not sent",
+                    error.message ?: "The editing copy remains preserved on this phone.",
+                    Tone.DANGER,
+                )
+            }
+        }
+    }
+
+    fun discardExternalEdit(edit: ExternalEditEntity) {
+        externalDiscardTarget = null
+        scope.launch {
+            externalBusy = edit.name
+            val removed = withContext(Dispatchers.IO) { repo.discardExternalEdit(edit.fileId) }
+            externalBusy = ""
+            loadExternalEdits()
+            controller.setNotice(
+                if (removed) "Editing copy discarded" else "Editing copy already gone",
+                if (removed) {
+                    "Only the separate copy on this phone was removed. The original PC file was not changed."
+                } else {
+                    "There was no editing session left to discard."
+                },
+                if (removed) Tone.INFO else Tone.WARNING,
+            )
         }
     }
 
@@ -1095,7 +1248,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     )
                 }
             } else {
-                openExternally(entry, ownerRootId)
+                val ownerCanEdit = roots.firstOrNull { it.rootId == ownerRootId }?.canEdit == true
+                if (ownerCanEdit && ExternalEditPolicy.canWriteBack(capability, entry.size)) {
+                    beginExternalEdit(entry, ownerRootId)
+                } else {
+                    openExternally(entry, ownerRootId)
+                }
             }
             return
         }
@@ -1440,6 +1598,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             )
         }
 
+        if (externalEdits.isNotEmpty()) {
+            ExternalEditSessions(
+                edits = externalEdits,
+                busyName = externalBusy,
+                onOpen = { openExternalEditSession(it) },
+                onSend = { externalSendTarget = it },
+                onDiscard = { externalDiscardTarget = it },
+            )
+        }
+
         if (path.isNotEmpty()) {
             Row(
                 Modifier
@@ -1657,9 +1825,20 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 root = owner,
                                 entry = only,
                                 state = only?.fileId?.let { states[it] },
+                                canEditExternally = only?.let { entry ->
+                                    owner.canEdit && entry.fileId != null &&
+                                        ExternalEditPolicy.canWriteBack(Capabilities.resolve(entry.capability, entry.name), entry.size)
+                                } == true,
+                                externalEditActive = only?.fileId?.let { id -> externalEdits.any { it.fileId == id } } == true,
+                                externalBusy = externalBusy.isNotEmpty(),
                                 onOpen = { only?.let { open(it) } },
                                 onKeep = { only?.let { pendingKeep = it } },
                                 onRemove = { only?.let { removeOffline(it) } },
+                                onEditExternally = { only?.let { beginExternalEdit(it, owner.rootId) } },
+                                onReturnExternalEdit = {
+                                    only?.fileId?.let { id -> externalEdits.firstOrNull { it.fileId == id } }
+                                        ?.let { openExternalEditSession(it) }
+                                },
                             )
                         }
                     }
@@ -1776,10 +1955,26 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 versionMessage = versionMessage,
                 versionBusy = versionBusy,
                 canWrite = currentRoot?.canEdit == true,
+                canEditExternally = detail?.let { entry ->
+                    currentRoot?.canEdit == true && !entry.missing && !entry.isDir &&
+                        entry.fileId != null &&
+                        ExternalEditPolicy.canWriteBack(Capabilities.resolve(entry.capability, entry.name), entry.size)
+                } == true,
+                externalEditActive = detail?.fileId?.let { id -> externalEdits.any { it.fileId == id } } == true,
                 onClose = { detail = null },
                 onOpen = {
                     detail = null
                     open(it)
+                },
+                onEditExternally = {
+                    val owner = rootId ?: ""
+                    detail = null
+                    beginExternalEdit(it, owner)
+                },
+                onReturnExternalEdit = {
+                    val active = detail?.fileId?.let { id -> externalEdits.firstOrNull { it.fileId == id } }
+                    detail = null
+                    active?.let { openExternalEditSession(it) }
                 },
                 onKeep = { pendingKeep = it },
                 onRemoveOffline = { removeOffline(it) },
@@ -1972,6 +2167,46 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         )
     }
 
+    val sendingExternal = externalSendTarget
+    if (sendingExternal != null) {
+        ConfirmDialog(
+            title = "Send edited copy to Windows?",
+            body = buildString {
+                append(sendingExternal.name)
+                append(" · ")
+                append(StoragePolicy.formatBytes(sendingExternal.lastSize))
+                append("\n\nMake sure the other app has finished saving. DocWorkspace freezes these bytes exactly as they are now and sends them as an edit based on revision ")
+                append(sendingExternal.baseRev)
+                append(". If the PC file changed in the meantime, neither version is overwritten silently: the conflict is kept for a decision.")
+            },
+            confirmLabel = "Send to Windows",
+            onConfirm = { sendExternalEdit(sendingExternal) },
+            onDismiss = { externalSendTarget = null },
+        )
+    }
+
+    val discardingExternal = externalDiscardTarget
+    if (discardingExternal != null) {
+        val changed = discardingExternal.state == ExternalEditPolicy.STATE_CHANGED
+        val missing = discardingExternal.state == ExternalEditPolicy.STATE_MISSING
+        ConfirmDialog(
+            title = if (changed) "Discard the edited copy?" else "Discard the editing copy?",
+            body = buildString {
+                append(discardingExternal.name)
+                append("\n\nThe original PC file is not changed. ")
+                when {
+                    changed -> append("The separate copy on this phone has changes that are not on the PC. Discarding permanently removes those edited bytes from DocWorkspace.")
+                    missing -> append("The staging copy is already missing. This removes only the editing-session record.")
+                    else -> append("The copy has no changes, so nothing written in another app is lost.")
+                }
+            },
+            confirmLabel = "Discard copy",
+            destructive = changed || missing,
+            onConfirm = { discardExternalEdit(discardingExternal) },
+            onDismiss = { externalDiscardTarget = null },
+        )
+    }
+
     val prep = pendingKeep
     if (prep != null) {
         ConfirmDialog(
@@ -2133,6 +2368,27 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         }
                     }
                 }
+                val shownFormat = Capabilities.resolve(shown.capability, shown.name)
+                val activeExternalEdit = shown.fileId?.let { id -> externalEdits.firstOrNull { it.fileId == id } }
+                val canEditExternally = currentRoot?.canEdit == true && !shown.missing && !shown.isDir &&
+                    shown.fileId != null && ExternalEditPolicy.canWriteBack(shownFormat, shown.size)
+                if (activeExternalEdit != null || canEditExternally) {
+                    Row(Modifier.fillMaxWidth()) {
+                        QuietButton(
+                            if (activeExternalEdit != null) "Return to external editing" else "Edit in another app",
+                            modifier = Modifier.weight(1f),
+                            enabled = externalBusy.isEmpty(),
+                        ) {
+                            val active = activeExternalEdit
+                            detail = null
+                            if (active != null) {
+                                openExternalEditSession(active)
+                            } else {
+                                beginExternalEdit(shown, rootId ?: "")
+                            }
+                        }
+                    }
+                }
                 if (!shown.missing && !shown.isDir && shown.fileId != null) {
                     Row(Modifier.fillMaxWidth()) {
                         QuietButton(
@@ -2206,7 +2462,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 )
                 val format = Capabilities.resolve(shown.capability, shown.name)
                 KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
-                KeyValueRow("Access", if (shown.editable) "View and edit" else "View only")
+                KeyValueRow("Access", if (currentRoot?.canEdit == true) "View and edit" else "View only")
                 if (!shown.isDir && shown.fileId != null) {
                     VersionHistorySection(
                         versions = detailVersions,
@@ -2574,6 +2830,78 @@ private fun VersionHistorySection(
     }
 }
 
+@Composable
+private fun ExternalEditSessions(
+    edits: List<ExternalEditEntity>,
+    busyName: String,
+    onOpen: (ExternalEditEntity) -> Unit,
+    onSend: (ExternalEditEntity) -> Unit,
+    onDiscard: (ExternalEditEntity) -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        SectionLabel("Editing in another app")
+        edits.forEachIndexed { index, edit ->
+            if (index > 0) Spacer(Modifier.height(6.dp))
+            val changed = edit.state == ExternalEditPolicy.STATE_CHANGED
+            val missing = edit.state == ExternalEditPolicy.STATE_MISSING
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(DocRadii.md))
+                    .background(if (missing) DocColors.DangerSoft else DocColors.Subtle)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DocIcon(
+                        fileIcon(Capabilities.resolve("", edit.name)),
+                        if (missing) DocColors.Danger else if (changed) DocColors.Warning else DocColors.Faint,
+                        size = 17.dp,
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            edit.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DocColors.Foreground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            when {
+                                missing -> "Editing copy is missing. The original PC file was not changed."
+                                changed -> "Changed on this phone · ${StoragePolicy.formatBytes(edit.lastSize)} · based on revision ${edit.baseRev}"
+                                else -> "No changes yet · based on revision ${edit.baseRev}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (missing) DocColors.Danger else DocColors.Muted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!missing) {
+                        QuietButton("Open again", enabled = busyName.isEmpty()) { onOpen(edit) }
+                    }
+                    if (changed) {
+                        QuietButton("Send…", enabled = busyName.isEmpty()) { onSend(edit) }
+                    }
+                    QuietButton("Discard", enabled = busyName.isEmpty(), destructive = changed || missing) { onDiscard(edit) }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Width inspector for tablets and foldables: the details that open in a modal
  * sheet on a phone live beside the list once there is room, so browsing keeps
@@ -2591,8 +2919,12 @@ private fun DetailsPane(
     versionMessage: String?,
     versionBusy: String,
     canWrite: Boolean,
+    canEditExternally: Boolean,
+    externalEditActive: Boolean,
     onClose: () -> Unit,
     onOpen: (EntryDto) -> Unit,
+    onEditExternally: (EntryDto) -> Unit,
+    onReturnExternalEdit: () -> Unit,
     onKeep: (EntryDto) -> Unit,
     onRemoveOffline: (EntryDto) -> Unit,
     onPreviewVersion: (VersionDto) -> Unit,
@@ -2693,7 +3025,7 @@ private fun DetailsPane(
         )
         val format = Capabilities.resolve(entry.capability, entry.name)
         KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
-        KeyValueRow("Access", if (entry.editable) "View and edit" else "View only")
+        KeyValueRow("Access", if (canWrite) "View and edit" else "View only")
         if (!entry.isDir && entry.fileId != null) {
             VersionHistorySection(
                 versions = versions,
@@ -2710,6 +3042,11 @@ private fun DetailsPane(
         }
         Spacer(Modifier.height(16.dp))
         PrimaryButton(if (entry.missing) "Restore" else "Open", Modifier.fillMaxWidth()) { onOpen(entry) }
+        if (externalEditActive) {
+            QuietButton("Return to external editing") { onReturnExternalEdit() }
+        } else if (canEditExternally) {
+            QuietButton("Edit in another app") { onEditExternally(entry) }
+        }
         Spacer(Modifier.height(4.dp))
         if (pinned) {
             QuietButton("Remove offline copy") { onRemoveOffline(entry) }
@@ -3406,9 +3743,14 @@ private fun SingleFileShare(
     root: RootDto,
     entry: EntryDto?,
     state: DocState?,
+    canEditExternally: Boolean,
+    externalEditActive: Boolean,
+    externalBusy: Boolean,
     onOpen: () -> Unit,
     onKeep: () -> Unit,
     onRemove: () -> Unit,
+    onEditExternally: () -> Unit,
+    onReturnExternalEdit: () -> Unit,
 ) {
     val format = Capabilities.forName(root.name)
     // The host can omit ``path`` for a file share; Gson then leaves a null in a
@@ -3464,6 +3806,11 @@ private fun SingleFileShare(
             enabled = entry != null,
             onClick = onOpen,
         )
+        if (externalEditActive) {
+            QuietButton("Return to external editing", enabled = !externalBusy) { onReturnExternalEdit() }
+        } else if (canEditExternally) {
+            QuietButton("Edit in another app", enabled = !externalBusy) { onEditExternally() }
+        }
         if (entry?.fileId != null) {
             Spacer(Modifier.height(4.dp))
             QuietButton(if (prepared) "Remove offline copy" else "Keep offline") {

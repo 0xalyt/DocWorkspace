@@ -1016,3 +1016,29 @@ Excel and PowerPoint are normal working documents, not exotic formats. Search co
 ### Trade-offs
 - Spreadsheet dates and formatted numbers are indexed by stored cell values, not locale-specific display formatting. A search for exactly what Excel renders may therefore miss some formatted cells.
 - PowerPoint embedded charts, images, video captions and OLE objects are outside this extraction pass. Search is truthful about visible text in the OOXML text parts it reads, not every possible object inside the container.
+
+---
+
+## A-41 — External Editing Is Verified Staging, Then a Frozen Full-Content Replacement
+
+**Status:** IMPLEMENTED IN EXTERNAL-DOCUMENT-EDITING WORK
+
+**Category:** Opaque document editing and data ownership
+
+### Decision
+- Office and other opaque files may be edited through another Android app only from a separate verified staging copy. The canonical cached PC copy is never handed over or mutated by that app.
+- A durable `external_edits` row exists before the staging file is exposed. Reopening a session must never overwrite bytes the other app may already have written.
+- There is at most one external editing session per document. Text drafts, queued operations and unresolved conflicts must be settled first so two owners cannot diverge silently.
+- Returning to DocWorkspace scans the staging copy by byte count and SHA-256. `OPEN`, `CHANGED` and `MISSING` are evidence states, not guesses.
+- Sending freezes the changed bytes by copying them into outbox-owned payload storage. The copied payload and the staging source must both still hash to the scanned bytes before the durable replace operation is committed.
+- The PC validates `payload_sha256` before applying a replacement. Opaque formats remain complete-content replacements: matching `base_rev` may write; changed base revision becomes a visible conflict, never a merge guess or silent overwrite.
+- Binary conflict bytes stay as byte files and are never decoded through UTF-8 preview or text journal paths.
+- External replacement is currently limited to the existing single-request 40 MiB ceiling. Larger opaque replacements are refused truthfully until there is a resumable replace transport.
+
+### Rationale
+Users need to work with real Office/PDF-adjacent/binary documents in the apps that understand them, but Android external editors cannot be treated as part of DocWorkspace's storage engine. Durable ownership, frozen payloads and host conflict protection let the external app be powerful without making it authoritative.
+
+### Trade-offs
+- A copy costs extra local storage while a session is active.
+- DocWorkspace cannot guarantee that every third-party editor honors write access or saves in place. It must show truthful preparation/no-editor states and detect only the bytes that actually exist when the user returns.
+- Large binary replacements remain incomplete until replacement-specific resumable upload exists; the 40 MiB boundary is explicit rather than hidden.

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.docworkspace.app.core.DocSignals
+import com.docworkspace.app.core.ExternalEditPolicy
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ImportPlan
 import com.docworkspace.app.core.NewItemName
@@ -81,6 +82,9 @@ class Repository(
 
     /** Import copying and orphan cleanup must never see each other's half-written state. */
     private val importLock = Mutex()
+
+    /** One external-edit session per document; copying, scanning, queueing and discard are one ownership boundary. */
+    private val externalEditLock = Mutex()
 
     /**
      * Writes are versioned at the moment a save is requested. A slow autosave
@@ -734,7 +738,8 @@ class Repository(
         val draft = db.draftDao().find(fileId)
         val outbox = db.outboxDao().activeFor(fileId)
         val conflict = db.conflictDao().openFor(fileId)
-        return resolveState(entry, draft, outbox, conflict != null, hostDeleted, syncPaused())
+        val externallyChanged = db.externalEditDao().find(fileId)?.state == ExternalEditPolicy.STATE_CHANGED
+        return resolveState(entry, draft, outbox, conflict != null, externallyChanged, hostDeleted, syncPaused())
     }
 
     /**
@@ -754,9 +759,13 @@ class Repository(
             .groupBy { it.fileId }
             .mapValues { (_, rows) -> rows.maxByOrNull { it.createdAt } }
         val conflicts = db.conflictDao().open().filter { it.fileId in wanted }.map { it.fileId }.toSet()
+        val externallyChanged = db.externalEditDao().all()
+            .filter { it.fileId in wanted && it.state == ExternalEditPolicy.STATE_CHANGED }
+            .map { it.fileId }
+            .toSet()
         val paused = syncPaused()
         wanted.associateWith { id ->
-            resolveState(entries[id], drafts[id], outbox[id], id in conflicts, false, paused)
+            resolveState(entries[id], drafts[id], outbox[id], id in conflicts, id in externallyChanged, false, paused)
         }
     }
 
@@ -765,13 +774,14 @@ class Repository(
         draft: DraftEntity?,
         outbox: OutboxEntity?,
         hasOpenConflict: Boolean,
+        externallyChanged: Boolean,
         hostDeleted: Boolean,
         paused: Boolean,
     ): DocState {
         val signals = DocSignals(
             hasLocalContent = entry != null && File(entry.localPath).isFile,
             offlinePrepared = entry?.pinned == true,
-            hasUnsyncedDraft = draft != null && outbox == null,
+            hasUnsyncedDraft = (draft != null || externallyChanged) && outbox == null,
             hostAcknowledged = entry?.acknowledged == true && draft == null && outbox == null,
             outbox = outbox?.state?.let {
                 when (it) {
@@ -1969,6 +1979,224 @@ class Repository(
 
     suspend fun pendingCreates(): List<OutboxEntity> = db.outboxDao().creates()
 
+    data class ExternalEditStart(
+        val edit: ExternalEditEntity,
+        val alreadyExisted: Boolean,
+    )
+
+    private fun scanExternalEdit(row: ExternalEditEntity): ExternalEditEntity {
+        val staging = File(row.stagingPath)
+        val exists = staging.isFile
+        val size = if (exists) staging.length() else 0L
+        val hash = if (exists) {
+            runCatching { sha256File(staging) }.getOrDefault("")
+        } else {
+            ""
+        }
+        val state = ExternalEditPolicy.state(exists && hash.length == 64, row.originalSha256, hash)
+        return row.copy(
+            state = state,
+            lastSha256 = hash,
+            lastSize = size,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * Starts or reopens write-back through another app. Reopening must never
+     * overwrite the staging file: bytes written by the other app are user work
+     * even when DocWorkspace was killed before it could inspect them.
+     */
+    suspend fun beginExternalEdit(fileId: String, fallbackName: String): Result<ExternalEditStart> =
+        externalEditLock.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    db.externalEditDao().find(fileId)?.let { existing ->
+                        return@runCatching ExternalEditStart(existing, alreadyExisted = true)
+                    }
+                    val cached = db.cacheDao().find(fileId)
+                        ?: error("Download the PC copy before editing it in another app.")
+                    if (cached.hostDeleted) {
+                        error("The PC no longer has this file. Restore it before editing it in another app.")
+                    }
+                    if (!ExternalEditPolicy.canWriteBack("binary", cached.size)) {
+                        error(
+                            "This file is ${StoragePolicy.formatBytes(cached.size)}. External write-back currently supports files up to " +
+                                "${StoragePolicy.formatBytes(ExternalEditPolicy.MAX_WRITE_BACK_BYTES)} because larger replacements are not resumable yet.",
+                        )
+                    }
+                    if (db.draftDao().find(fileId) != null) {
+                        error("This document already has an unsent text edit. Send or discard that edit before editing it in another app.")
+                    }
+                    if (db.outboxDao().activeFor(fileId) != null) {
+                        error("This document already has a change waiting for the PC. Let it finish before editing it in another app.")
+                    }
+                    if (db.conflictDao().openFor(fileId) != null) {
+                        error("Resolve this document's conflict before editing it in another app.")
+                    }
+                    val source = File(cached.localPath)
+                    if (!source.isFile) {
+                        error("The verified copy is no longer on this phone. Download it again before editing.")
+                    }
+                    if (cached.size >= 0 && source.length() != cached.size) {
+                        error("The copy on this phone no longer has the byte count verified from the PC. Download it again before editing.")
+                    }
+                    val sourceHash = sha256File(source)
+                    if (cached.localSha256.length == 64 && !sourceHash.equals(cached.localSha256, ignoreCase = true)) {
+                        error("The copy on this phone no longer matches the bytes verified from the PC. Download it again before editing.")
+                    }
+                    val target = files.externalEditFile(fileId, cached.name.ifBlank { fallbackName })
+                    files.copyAtomicSynced(source, target)
+                    val stagedHash = sha256File(target)
+                    if (!stagedHash.equals(sourceHash, ignoreCase = true) || target.length() != source.length()) {
+                        files.delete(target)
+                        error("The editing copy could not be verified byte-for-byte. Nothing was handed to another app.")
+                    }
+                    val now = System.currentTimeMillis()
+                    val row = ExternalEditEntity(
+                        fileId = fileId,
+                        rootId = cached.rootId,
+                        relPath = cached.relPath,
+                        name = cached.name.ifBlank { fallbackName },
+                        baseRev = cached.rev,
+                        originalSha256 = sourceHash,
+                        originalSize = source.length(),
+                        stagingPath = target.absolutePath,
+                        state = ExternalEditPolicy.STATE_OPEN,
+                        lastSha256 = sourceHash,
+                        lastSize = source.length(),
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                    db.externalEditDao().upsert(row)
+                    ExternalEditStart(row, alreadyExisted = false)
+                }
+            }
+        }
+
+    /** Rehashes active staging copies after a return to the app. Missing/changed states are evidence, not guesses. */
+    suspend fun refreshExternalEdits(): List<ExternalEditEntity> = externalEditLock.withLock {
+        withContext(Dispatchers.IO) {
+            db.externalEditDao().all().forEach { row ->
+                val scanned = scanExternalEdit(row)
+                if (scanned.state != row.state || scanned.lastSha256 != row.lastSha256 || scanned.lastSize != row.lastSize) {
+                    db.externalEditDao().upsert(scanned)
+                }
+            }
+            db.externalEditDao().all()
+        }
+    }
+
+    suspend fun externalEdits(): List<ExternalEditEntity> = withContext(Dispatchers.IO) {
+        db.externalEditDao().all()
+    }
+
+    /**
+     * Turns a changed staging copy into an ordinary durable replace operation.
+     * The outbox row and removal of the external-edit record commit together:
+     * after this point the payload belongs to the sync queue and cannot become
+     * ownerless if the process dies between those writes.
+     */
+    suspend fun queueExternalEdit(fileId: String): Result<String> = externalEditLock.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val row = db.externalEditDao().find(fileId)
+                    ?: error("That editing session is no longer on this phone.")
+                val scanned = scanExternalEdit(row)
+                db.externalEditDao().upsert(scanned)
+                when (scanned.state) {
+                    ExternalEditPolicy.STATE_MISSING -> error("The edited copy is missing from this phone, so nothing was sent. The original PC file was not changed.")
+                    ExternalEditPolicy.STATE_OPEN -> error("The editing copy has not changed. There is nothing to send to the PC.")
+                }
+                if (scanned.lastSize > ExternalEditPolicy.MAX_WRITE_BACK_BYTES) {
+                    error(
+                        "The edited copy is now ${StoragePolicy.formatBytes(scanned.lastSize)}. External write-back currently supports up to " +
+                            "${StoragePolicy.formatBytes(ExternalEditPolicy.MAX_WRITE_BACK_BYTES)}; the edited bytes remain preserved on this phone.",
+                    )
+                }
+                if (db.draftDao().find(fileId) != null) {
+                    error("A text draft appeared for this document. Resolve that before sending the external edit.")
+                }
+                if (db.outboxDao().activeFor(fileId) != null) {
+                    error("This document already has a change waiting for the PC.")
+                }
+                if (db.conflictDao().openFor(fileId) != null) {
+                    error("Resolve this document's conflict before sending the external edit.")
+                }
+                val opId = UUID.randomUUID().toString()
+                val payloadTarget = files.payloadFile(opId)
+                val staging = File(scanned.stagingPath)
+                // Queueing must freeze the bytes. The other app can still hold
+                // the original staging file open, so renaming it would not stop
+                // later writes; copy into outbox-owned payload storage instead.
+                files.copyAtomicSynced(staging, payloadTarget)
+                val payloadHash = sha256File(payloadTarget)
+                val sourceAfterCopy = sha256File(staging)
+                if (!payloadHash.equals(scanned.lastSha256, ignoreCase = true) ||
+                    !sourceAfterCopy.equals(scanned.lastSha256, ignoreCase = true)
+                ) {
+                    files.delete(payloadTarget)
+                    error("The editing copy changed while it was being frozen for sync. Nothing was sent; finish saving in the other app and try again.")
+                }
+                val op = OutboxEntity(
+                    opId = opId,
+                    fileId = fileId,
+                    baseRev = scanned.baseRev,
+                    content = "",
+                    hostHash = null,
+                    state = "QUEUED",
+                    attempts = 0,
+                    lastError = null,
+                    createdAt = System.currentTimeMillis(),
+                    kind = "replace_content",
+                    rootId = scanned.rootId,
+                    dirPath = scanned.relPath.substringBeforeLast('/', ""),
+                    fileName = scanned.name,
+                    payloadPath = payloadTarget.absolutePath,
+                    payloadBytes = scanned.lastSize,
+                    payloadSha256 = scanned.lastSha256,
+                    payloadSentBytes = 0,
+                )
+                db.withTransaction {
+                    db.outboxDao().upsert(op)
+                    db.externalEditDao().delete(fileId)
+                }
+                // Ownership has moved to the frozen outbox payload. Removing the
+                // handoff copy after the database transition cannot strand user
+                // work, and a crash leaves only a safe orphan for startup cleanup.
+                files.delete(staging)
+                opId
+            }
+        }
+    }
+
+    /**
+     * A crash before the durable row commits can leave only the never-handed-over
+     * copy or a `.part` temporary. Those bytes cannot be user edits because the
+     * file is not handed to another app until after the row exists, so they are
+     * safe to remove; every referenced staging file is preserved.
+     */
+    suspend fun cleanupOrphanExternalEditFiles(): Int = externalEditLock.withLock {
+        withContext(Dispatchers.IO) {
+            val keep = db.externalEditDao().all().map { File(it.stagingPath).absolutePath }.toSet()
+            var removed = 0
+            files.externalEditDir.listFiles()?.forEach { file ->
+                if (file.absolutePath !in keep && file.delete()) removed++
+            }
+            removed
+        }
+    }
+
+    /** Explicitly abandons an editing session. The PC original is untouched; only the separate staging copy is removed. */
+    suspend fun discardExternalEdit(fileId: String): Boolean = externalEditLock.withLock {
+        withContext(Dispatchers.IO) {
+            val row = db.externalEditDao().find(fileId) ?: return@withContext false
+            db.externalEditDao().delete(fileId)
+            files.delete(File(row.stagingPath))
+            true
+        }
+    }
+
     data class RenameCreateResult(
         val renamed: Boolean,
         val newOpId: String? = null,
@@ -2118,7 +2346,7 @@ class Repository(
             free = files.freeBytes(),
             cache = files.sizeOf(files.cacheDir) - cachePartialBytes,
             offline = files.sizeOf(files.offlineDir) - offlinePartialBytes,
-            journal = files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir),
+            journal = files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir) + files.sizeOf(files.externalEditDir),
             copies = files.localCopies(),
             entries = db.cacheDao().all(),
             partials = partials,

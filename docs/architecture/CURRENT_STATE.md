@@ -71,8 +71,9 @@ Phone (Room):
 | `hosts` | id, name, baseUrl, routes, routeMeta, hiddenRoutes, manualRoutes, fingerprint, pairedAt |
 | `cache_entries` | fileId, hostId, rootId, relPath, name, size, rev, contentHash, localPath, cachedAt, lastAccess, pinned, pinReason, acknowledged, hostDeleted, localSha256 |
 | `drafts` | fileId, baseRev, content, updatedAt |
-| `outbox` | opId, fileId, baseRev, content, hostHash, state, attempts, lastError, createdAt, lastAttemptAt, kind, rootId, dirPath, fileName |
-| `conflicts` | id, fileId, name, localContent, localBaseRev, hostRev, hostHash, reason, resolvedAt |
+| `outbox` | opId, fileId, baseRev, content, hostHash, state, attempts, lastError, createdAt, lastAttemptAt, kind, rootId, dirPath, fileName, payloadPath, payloadBytes, payloadSha256, payloadSentBytes |
+| `conflicts` | id, fileId, name, localContent, localBaseRev, hostRev, hostHash, reason, resolvedAt, localPayloadPath, localPayloadBytes, localPayloadSha256 |
+| `external_edits` | fileId, rootId, relPath, name, baseRev, originalSha256, originalSize, stagingPath, state, lastSha256, lastSize, createdAt, updatedAt |
 | `mirrors` | rootId, rootName, dirPath, mode, state, total, done, skipped, failed, bytesTotal, bytesDone, message |
 | `incoming_shares` | opId, batchId, name, sizeBytes, sha256, payloadPath, createdAt, position |
 
@@ -99,6 +100,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Failed creates are recoverable on Android: before any confirmed upload bytes exist, renaming produces a fresh operation id while preserving and revalidating the unsent payload.
 - Android has an in-workspace PDF/image viewer for verified cached copies, with bounded rendering, page navigation, zoom, integrity refusal, and explicit external handoff; it does not pretend those formats are editable in place.
 - Android also plays audio/video in place through Media3 ExoPlayer after the same verified-cache integrity checks. Playback is read-only, starts paused, survives rotation at the correct offset, pauses in the background, and reports unsupported codecs truthfully instead of pretending success.
+- Android external editing uses a separate verified staging copy, durable session record, SHA-256 scan, frozen outbox payload and host-side `payload_sha256` validation. Opaque replacements still require the original base revision; a PC-side change is a conflict, never a silent overwrite. The current honest ceiling is 40 MiB because replacement-specific resumable upload is not built yet.
 - Not present: relay, per-op rate limits, encrypted snapshots, PQ on the Android side.
 
 ## 6. What has been measured (this machine)
@@ -108,7 +110,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Rust unit/integration, per module | protocol 4/4, journey 2/2, failures 9/9 (own process), perf ignored |
 | Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
 | Front end | `tsc` 0; vitest 25/25; build 281 KB / 87 KB gzip; a11y probe 0/0/0 |
-| Android | 196 JVM tests, 0 failures; `assembleDebug` OK |
+| Android | 292 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, and real emulator large-download/mirror workflows |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |
@@ -120,4 +122,5 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 3. **No phone-side management ops.** Rename/move/delete exist only as Windows commands.
 4. **Snapshots are plaintext** and only on the same disk as the originals.
 5. **Protocol has no version negotiation beyond major.** `proto_version` checked at pairing only.
-6. **The Rust test suite cannot run as one command** because modules share a process-wide DB.
+6. **Large opaque replacements are not resumable.** External write-back uses the verified single-request path up to 40 MiB; larger edited binaries are preserved locally and refused truthfully.
+7. **The Rust test suite cannot run as one command** because modules share a process-wide DB.

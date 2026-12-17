@@ -4,5 +4,6 @@
     <files-path name="offline" path="docworkspace/offline/" />
     <files-path name="journal" path="docworkspace/journal/" />
     <files-path name="copies" path="docworkspace/local-copies/" />
+    <files-path name="external-edits" path="docworkspace/external-edits/" />
     <cache-path name="cache" path="." />
 </paths>

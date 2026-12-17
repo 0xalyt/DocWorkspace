@@ -77,7 +77,7 @@ class RepositoryStatesTest {
     }
 
     @Test
-    fun folderStatesUseFourQueriesAndMatchTheSingleFilePath() = runBlocking {
+    fun folderStatesUseAConstantNumberOfQueriesAndMatchTheSingleFilePath() = runBlocking {
         val entries = (1..40).map { entry("doc-$it", pinned = it % 10 == 0) }
         entries.forEach { db.cacheDao().upsert(it) }
         db.draftDao().upsert(DraftEntity("doc-2", 1, "unsaved", 1))
@@ -94,7 +94,7 @@ class RepositoryStatesTest {
         println("statesFor(${entries.size}) queries=$batchQueries: ${queries.joinToString(" | ")}")
 
         assertEquals(entries.size, states.size)
-        assertTrue("expected a constant number of statements, saw $batchQueries", batchQueries <= 8)
+        assertTrue("expected a constant number of statements, saw $batchQueries", batchQueries <= 9)
         assertEquals(DocState.SAVED_LOCALLY, states["doc-2"])
         assertEquals(DocState.CONFLICT, states["doc-4"])
         assertTrue(states["doc-1"] != null)

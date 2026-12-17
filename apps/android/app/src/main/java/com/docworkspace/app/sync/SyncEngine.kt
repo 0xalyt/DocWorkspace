@@ -25,6 +25,7 @@ import com.docworkspace.app.net.UploadInitiateRequest
 import com.docworkspace.app.net.UploadStateDto
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -209,8 +210,20 @@ class SyncEngine(
                 name = op.fileName.ifBlank { null },
             )
             val result: OpResult = try {
-                if (binaryPayload) {
+                if (binaryPayload && op.kind == KIND_CREATE_FILE) {
                     pushBinaryCreate(client, request, op)
+                } else if (binaryPayload) {
+                    val backing = File(op.payloadPath)
+                    if (backing.length() <= ImportPlan.SINGLE_REQUEST_MAX_BYTES) {
+                        client.pushBinaryOp(request, backing)
+                    } else {
+                        OpResult(
+                            status = "REJECTED",
+                            opId = op.opId,
+                            error = "REPLACE_NOT_RESUMABLE",
+                            detail = "this edited file is too large for the current write-back upload; its bytes remain saved on this phone",
+                        )
+                    }
                 } else {
                     client.pushOp(request)
                 }
@@ -662,6 +675,7 @@ class SyncEngine(
                 rev = newRev,
                 contentHash = hash.ifBlank { hostHash.orEmpty() },
                 size = bytes.size.toLong(),
+                localSha256 = sha256Bytes(bytes),
                 localPath = target.absolutePath,
                 lastAccess = System.currentTimeMillis(),
                 acknowledged = true,
@@ -710,6 +724,12 @@ class SyncEngine(
                     )
                 }
             }
+        }
+        if (op.payloadPath.isNotBlank()) {
+            // The cache copy is now the verified local representation. Delete
+            // staging only after the outbox row has retired; before that point
+            // it is still needed for an idempotent retry.
+            OutboxPayload.deleteFor(op)
         }
     }
 
@@ -778,24 +798,35 @@ class SyncEngine(
     private suspend fun recordConflict(op: OutboxEntity, result: OpResult) {
         val existing = db.conflictDao().openFor(op.fileId)
         val entry = db.cacheDao().find(op.fileId)
-        val name = result.conflictName ?: entry?.name ?: "document"
+        val name = entry?.name ?: result.conflictName ?: "document"
+        val binaryPayload = op.payloadPath.isNotBlank()
         db.conflictDao().insert(
             ConflictEntity(
                 id = existing?.id ?: UUID.randomUUID().toString(),
                 fileId = op.fileId,
                 name = name,
-                localContent = op.content,
+                // Binary bytes cannot be represented as UTF-8 text. Their durable
+                // payload path is the evidence; text keeps the historical column.
+                localContent = if (binaryPayload) "" else op.content,
                 localBaseRev = op.baseRev,
                 hostRev = if (result.currentRev > 0) result.currentRev else result.newRev,
                 hostHash = result.currentHash ?: result.contentHash,
                 reason = result.detail ?: result.error ?: "host revision changed",
                 createdAt = System.currentTimeMillis(),
                 resolvedAt = null,
+                localPayloadPath = if (binaryPayload) op.payloadPath else "",
+                localPayloadBytes = if (binaryPayload) op.payloadBytes else 0,
+                localPayloadSha256 = if (binaryPayload) op.payloadSha256 else "",
             ),
         )
-        // Preserve local bytes on disk as well, independent of the database.
-        val conflictFile = files.cacheFile(op.fileId, name)
-        files.writeSynced(conflictFile, op.content)
+        if (!binaryPayload) {
+            // Preserve local bytes on disk as well, independent of the database.
+            // Binary payloads already live in their own immutable staging file;
+            // writing an empty UTF-8 placeholder here would corrupt the verified
+            // cached copy they came from.
+            val conflictFile = files.cacheFile(op.fileId, name)
+            files.writeSynced(conflictFile, op.content)
+        }
         db.outboxDao().update(
             op.copy(state = "FAILED", lastError = "conflict awaiting resolution", hostHash = result.contentHash),
         )
@@ -813,30 +844,65 @@ class SyncEngine(
         // separate liveness request here used to run after the decision had
         // already been recorded, and could turn a completed choice into an
         // error dialog.
+        val binaryPayload = conflict.localPayloadPath.isNotBlank()
+        var payloadBytes = 0L
+        if (binaryPayload) {
+            val payload = File(conflict.localPayloadPath)
+            if (!payload.isFile || payload.length() != conflict.localPayloadBytes) {
+                return Report(
+                    0,
+                    0,
+                    1,
+                    0,
+                    "The saved binary version is missing or changed on this phone, so it was not sent. The conflict remains visible.",
+                )
+            }
+            if (conflict.localPayloadSha256.length != 64 || !sha256File(payload).equals(conflict.localPayloadSha256, ignoreCase = true)) {
+                return Report(
+                    0,
+                    0,
+                    1,
+                    0,
+                    "The saved binary version failed its integrity check, so it was not sent. The conflict remains visible.",
+                )
+            }
+            payloadBytes = payload.length()
+        }
         api() ?: return Report(0, 0, 0, 0, "Not connected to a host")
         val op = OutboxEntity(
             opId = UUID.randomUUID().toString(),
             fileId = conflict.fileId,
             baseRev = conflict.hostRev,
-            content = conflict.localContent,
+            content = if (binaryPayload) "" else conflict.localContent,
             hostHash = null,
             state = "QUEUED",
             attempts = 0,
             lastError = null,
             createdAt = System.currentTimeMillis(),
+            kind = KIND_REPLACE_CONTENT,
+            fileName = conflict.name,
+            payloadPath = if (binaryPayload) conflict.localPayloadPath else "",
+            payloadBytes = if (binaryPayload) payloadBytes else 0,
+            payloadSha256 = if (binaryPayload) conflict.localPayloadSha256 else "",
         )
-        DraftJournalLock.mutex.withLock {
-            files.writeAtomicSynced(files.journalMetaFile(conflict.fileId), conflict.hostRev.toString())
-            files.writeAtomicSynced(files.journalFile(conflict.fileId), conflict.localContent)
-            db.draftDao().upsert(
-                DraftEntity(
-                    fileId = conflict.fileId,
-                    baseRev = conflict.hostRev,
-                    content = conflict.localContent,
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            )
+        if (binaryPayload) {
+            // Binary payloads are already durable byte files; writing them into
+            // the UTF-8 text journal would corrupt them before sync even began.
             db.outboxDao().upsert(op)
+        } else {
+            DraftJournalLock.mutex.withLock {
+                files.writeAtomicSynced(files.journalMetaFile(conflict.fileId), conflict.hostRev.toString())
+                files.writeAtomicSynced(files.journalFile(conflict.fileId), conflict.localContent)
+                db.draftDao().upsert(
+                    DraftEntity(
+                        fileId = conflict.fileId,
+                        baseRev = conflict.hostRev,
+                        content = conflict.localContent,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+                db.outboxDao().upsert(op)
+            }
         }
         val report = syncPending()
         // Only a deleted outbox row proves the PC took these bytes: reconcile
@@ -903,12 +969,18 @@ class SyncEngine(
         }
         retireResolvedConflictOps(conflict.fileId)
         db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
+        if (conflict.localPayloadPath.isNotBlank()) {
+            // The user explicitly ruled this version out; remove the separate
+            // binary staging bytes after the resolution is durable.
+            files.delete(File(conflict.localPayloadPath))
+        }
         return true
     }
 
     /**
-     * Keep both versions: the local text is written to a visible local copy
-     * (the PC copy stays authoritative for the document itself).
+     * Keep both versions: the losing local bytes are written to a visible local
+     * copy (the PC copy stays authoritative for the document itself). Binary
+     * copies are streamed and verified instead of decoded as text.
      */
     suspend fun keepBoth(conflict: ConflictEntity): Boolean {
         val copyName = ConflictNaming.uniqueCopyName(
@@ -917,7 +989,20 @@ class SyncEngine(
             files.existingNames(),
         )
         val target = files.copyFile(copyName)
-        files.writeSynced(target, conflict.localContent)
+        if (conflict.localPayloadPath.isNotBlank()) {
+            val source = File(conflict.localPayloadPath)
+            if (!source.isFile || source.length() != conflict.localPayloadBytes) return false
+            if (conflict.localPayloadSha256.length != 64 || !sha256File(source).equals(conflict.localPayloadSha256, ignoreCase = true)) {
+                return false
+            }
+            files.copyAtomicSynced(source, target)
+            if (!sha256File(target).equals(conflict.localPayloadSha256, ignoreCase = true)) {
+                files.delete(target)
+                return false
+            }
+        } else {
+            files.writeSynced(target, conflict.localContent)
+        }
         if (!keepHost(conflict)) return false
         return true
     }
@@ -969,11 +1054,28 @@ class SyncEngine(
 
     suspend fun host(): HostEntity? = db.hostDao().first()
 
+    private fun sha256Bytes(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private companion object {
         /** One sync per process: WorkManager and the UI must not race the queue. */
         val gate = Mutex()
         const val KIND_CREATE_FILE = "create_file"
         const val KIND_CREATE_FOLDER = "create_folder"
+        const val KIND_REPLACE_CONTENT = "replace_content"
         internal const val META_BATCH_SIZE = 500
     }
 }
