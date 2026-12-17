@@ -1222,7 +1222,7 @@ export function Settings({ host, notify, onChanged }: Props) {
                 <span className="tick">
                   <Icon name="check" size={11} strokeWidth={2.4} />
                 </span>
-                <span>One revocable token per device, hashed at rest. No cloud, no account.</span>
+                <span>One revocable token per device, hashed at rest. No DocWorkspace cloud copy or account.</span>
               </div>
             </div>
             <div className="divider" />

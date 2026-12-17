@@ -2,6 +2,20 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
   "description": "Permissions for the DocWorkspace host window: core IPC plus the native folder picker used by the Files screen.",
-  "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open", "core:window:allow-destroy"]
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://tailscale.com/download/windows"
+        }
+      ]
+    },
+    "core:window:allow-destroy"
+  ]
 }

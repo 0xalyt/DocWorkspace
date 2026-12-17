@@ -1067,3 +1067,30 @@ Creation is the first promise the product makes. A button that cannot succeed, a
 - Bundled blank containers add a small amount of application size, but they create real editable documents rather than placeholders.
 - Permission freshness now costs a roots request during ordinary sync. That request is small compared with the confusion caused by stale write affordances.
 - Local duplicate preflight can miss a PC-side duplicate when offline or stale. The durable outbox and truthful host rejection remain necessary.
+
+---
+
+## A-43 — Remote Access Uses a Private Overlay as Transport, Never as Identity
+
+**Status:** IMPLEMENTED IN TRUTHFUL-REMOTE-ACCESS WORK
+
+**Category:** Remote connectivity and setup truth
+
+### Decision
+- Away-from-home access is a private-overlay networking problem, not a new trust model. Tailscale is the recommended path because it solves NAT traversal and encrypted overlay routing; a user-managed WireGuard/private route remains valid transport when it carries the same pinned DocWorkspace host.
+- Neither Tailscale nor any VPN is document identity. Host identity remains host id plus pinned certificate, and authorization remains the per-device bearer token on every route.
+- Windows reports setup evidence as distinct states — Tailscale missing, sign-in/machine authorization needed, stopped, private route present, or unknown. CLI presence is tri-state because an overlay interface can exist even when the CLI cannot be inspected.
+- Windows may open only the scoped official Tailscale download URL. The setup checklist must not tell an already paired phone to pair again merely because a private route appeared later; phones learn newly advertised routes through later authenticated contact.
+- Android guides the next action from evidence in this order: answering private route, prior authenticated proof, install Tailscale, connect VPN, add/copy/scan the PC's private route, then check it. Android VPN detection is only evidence that some VPN transport is active; it cannot prove the correct tailnet or account.
+- A route QR contains only the bare HTTPS route. It is a transport hint, never a pairing credential, and the route is still refused if the pinned certificate is wrong.
+- When Android currently sees VPN transport, private-overlay routes may be tried first as a latency optimization. A stale LAN or overlay success must not override that network context. Every saved route remains in the fallback list; prioritization must never silently narrow connectivity.
+- Android network-transport callbacks trigger a debounced pinned reprobe. Moving between Wi-Fi, cellular and VPN should recover without making the user wait for the periodic timer or press a refresh button.
+- No DocWorkspace cloud relay or automatic account creation is implied. A successful pinned connection over the private route is the only end-to-end proof.
+
+### Rationale
+The user's goal is seamless remote use, but pretending NAT traversal is automatic would be false, and building an invisible relay would create a new data-control and infrastructure trust surface. The honest product boundary is to make the well-established private-overlay path guided, fast and verifiable while preserving the existing zero-cloud identity model.
+
+### Trade-offs
+- Tailscale still requires installation and sign-in on both devices. That friction cannot truthfully be removed without either user-managed VPN infrastructure or a DocWorkspace-operated relay/control service.
+- Android cannot always tell whether the active VPN is the correct one, so guidance remains evidence-based rather than a guarantee.
+- The host cannot prove the phone-side half of setup by inspecting only itself; “route present” means the PC has a private address, not that remote use has already succeeded.

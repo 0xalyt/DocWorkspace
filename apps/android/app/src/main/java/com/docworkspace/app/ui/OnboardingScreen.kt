@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.OnboardingStep
 import com.docworkspace.app.core.PairingPayloadParser
 import com.docworkspace.app.core.Tone
@@ -153,7 +154,7 @@ private fun WelcomePage(onConnect: (manual: Boolean) -> Unit) {
         Spacer(Modifier.height(18.dp))
         PrepLine(DocIconKind.Shield, "Only the folders you share on the PC")
         PrepLine(DocIconKind.Sync, "Edits save here first, then your PC confirms them")
-        PrepLine(DocIconKind.Cloud, "No account, no cloud, no subscription")
+        PrepLine(DocIconKind.Cloud, "No DocWorkspace account, cloud copy or subscription")
 
         Spacer(Modifier.height(24.dp))
         PrimaryButton("Connect my PC", Modifier.fillMaxWidth(), onClick = { onConnect(false) })
@@ -438,7 +439,7 @@ private fun PairPage(
         Spacer(Modifier.height(8.dp))
         Text(
             "Your files stay on the PC. Pairing links this phone to that one machine — " +
-                "no account, no cloud.",
+                "no DocWorkspace account or cloud copy.",
             style = MaterialTheme.typography.bodyMedium,
             color = DocColors.Muted,
         )
@@ -662,7 +663,7 @@ private fun PairPage(
             Spacer(Modifier.width(8.dp))
             Text(
                 "Your documents stay on your own devices. The phone checks the PC's certificate " +
-                    "before it sends anything, and DocWorkspace has no account and no cloud.",
+                    "before it sends anything, and there is no DocWorkspace account or cloud copy.",
                 style = MaterialTheme.typography.bodySmall,
                 color = DocColors.Faint,
             )
@@ -799,6 +800,22 @@ private fun ReadyPage(controller: AppController, host: HostEntity?, onOpen: () -
                     },
                     done = (sharedFolders ?: 0) > 0,
                 )
+                val routeMeta = host?.let { HostAddress.decodeRouteMeta(it.routeMeta) } ?: emptyMap()
+                val hasPrivateRoute = host?.let {
+                    HostAddress.routes(it.baseUrl, it.routes).any { route ->
+                        HostAddress.routeKind(route, routeMeta[route]) == HostAddress.RouteKind.PRIVATE_OVERLAY
+                    }
+                } == true
+                NextStep(
+                    DocIconKind.Cloud,
+                    if (hasPrivateRoute) "Away-from-home route saved" else "Optional: use it away from home",
+                    if (hasPrivateRoute) {
+                        "A private-network route came with pairing. The phone will still prove it with the pinned certificate before relying on it."
+                    } else {
+                        "When you want access outside Wi-Fi, open Settings → Away from home and follow the private-network checklist."
+                    },
+                    done = hasPrivateRoute,
+                )
                 NextStep(
                     DocIconKind.Document,
                     "Open a document on this phone",
@@ -819,8 +836,8 @@ private fun ReadyPage(controller: AppController, host: HostEntity?, onOpen: () -
             DocIcon(DocIconKind.Shield, DocColors.Faint, size = 14.dp)
             Spacer(Modifier.width(8.dp))
             Text(
-                "No account and no cloud. The PC issued this phone its own key, and you can " +
-                    "remove it any time from Devices on the PC.",
+                "No DocWorkspace account or cloud copy. The PC issued this phone its own key, and you can " +
+                    "remove it any time from Devices on the PC. Optional remote access uses your own private network.",
                 style = MaterialTheme.typography.bodySmall,
                 color = DocColors.Faint,
             )

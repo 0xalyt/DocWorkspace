@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
-import { plural, routeKind, routeKindLabel, shortFingerprint, timeAgo } from '../format';
-import type { Device, HostInfo, PairingSession, Root } from '../types';
+import { routeKind, routeKindLabel, shortFingerprint, timeAgo } from '../format';
+import type { Device, HostInfo, PairingSession, RemoteAccessStatus, Root } from '../types';
 
 interface Props {
   host: HostInfo | null;
@@ -21,6 +21,82 @@ function connectionFor(device: Device): {
   if (age < 60 * 60 * 1000) return { label: 'Recently connected', tone: 'success' };
   if (age < 24 * 60 * 60 * 1000) return { label: 'Seen earlier today', tone: 'warning' };
   return { label: 'Not seen recently', tone: 'warning' };
+}
+
+
+function remotePresentation(status: RemoteAccessStatus | null): {
+  badge: string;
+  tone: 'success' | 'warning' | 'neutral';
+  title: string;
+  body: string;
+} {
+  if (!status) {
+    return {
+      badge: 'Checking setup',
+      tone: 'neutral',
+      title: 'Checking this PC',
+      body: 'DocWorkspace is checking whether a private network route is already available.',
+    };
+  }
+  switch (status.state) {
+    case 'ready':
+      return {
+        badge: 'Private route available',
+        tone: 'success',
+        title: 'This PC has a private-network route',
+        body:
+          'The phone still needs the same private network. A successful pinned connection is the proof; the address alone is not.',
+      };
+    case 'sign_in':
+      return {
+        badge: 'Sign in needed',
+        tone: 'warning',
+        title: 'Tailscale needs sign-in',
+        body:
+          'Tailscale is installed but this PC is not signed in or the machine is not authorized. Open Tailscale on Windows and finish sign-in, then use the same tailnet on the phone.',
+      };
+    case 'start_tailscale':
+      return {
+        badge: 'Tailscale stopped',
+        tone: 'warning',
+        title: 'Start Tailscale',
+        body:
+          'Tailscale is installed but not running. Open it on Windows and connect; this checklist updates when the private address appears.',
+      };
+    case 'install_tailscale':
+      return {
+        badge: 'Not set up',
+        tone: 'warning',
+        title: 'Install a private network',
+        body:
+          'Local Wi-Fi pairing does not by itself make this PC reachable away from home. Tailscale is the simplest supported path: install it here and on the phone, then sign both into the same tailnet.',
+      };
+    default:
+      return {
+        badge: 'Setup unknown',
+        tone: 'neutral',
+        title: 'Remote access needs checking',
+        body:
+          'DocWorkspace could not inspect Tailscale. If it is installed, open it and connect; otherwise install it here and on the phone and sign both into the same tailnet.',
+      };
+  }
+}
+
+
+function privateNetworkLabel(status: RemoteAccessStatus | null): 'Tailscale' | 'WireGuard' | 'private network' {
+  if (!status) return 'private network';
+  const interfaceEvidence = status.overlay_routes.map((route) => route.interface.toLowerCase()).join(' ');
+  const urlEvidence = status.overlay_routes.map((route) => route.url.toLowerCase()).join(' ');
+  if (
+    status.tailscale_ips.length > 0 ||
+    interfaceEvidence.includes('tailscale') ||
+    urlEvidence.includes('.ts.net') ||
+    /https:\/\/100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(urlEvidence)
+  ) {
+    return 'Tailscale';
+  }
+  if (interfaceEvidence.includes('wireguard') || /(^|\s)wg/.test(interfaceEvidence)) return 'WireGuard';
+  return 'private network';
 }
 
 /* Title badges carry the status. The full identity is only needed when
@@ -42,6 +118,22 @@ export function Devices({ host }: Props) {
   const [renameBusy, setRenameBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState('');
+  const [remoteAccess, setRemoteAccess] = useState<RemoteAccessStatus | null>(null);
+  const [remoteChecking, setRemoteChecking] = useState(false);
+  const [showRemoteQr, setShowRemoteQr] = useState(false);
+
+  const openTailscale = async (url: string) => {
+    try {
+      await api.openTailscaleDownload(url);
+    } catch {
+      try {
+        await navigator.clipboard.writeText(url);
+        setError(`Windows would not open the browser. The official Tailscale download link was copied instead: ${url}`);
+      } catch {
+        setError(`Windows would not open the browser. Open this official Tailscale download link manually: ${url}`);
+      }
+    }
+  };
 
   const copy = async (value: string) => {
     try {
@@ -83,11 +175,30 @@ export function Devices({ host }: Props) {
     }
   }, []);
 
+  const loadRemoteAccess = useCallback(async (showChecking = false) => {
+    if (showChecking) setRemoteChecking(true);
+    try {
+      setRemoteAccess(await api.remoteAccessStatus());
+    } catch {
+      // The remote-access card must never make paired-device management look
+      // broken; an unknown setup state is more truthful than an error banner.
+      setRemoteAccess(null);
+    } finally {
+      if (showChecking) setRemoteChecking(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadDevices();
     const timer = window.setInterval(() => void loadDevices(), 5000);
     return () => window.clearInterval(timer);
   }, [loadDevices]);
+
+  useEffect(() => {
+    void loadRemoteAccess();
+    const timer = window.setInterval(() => void loadRemoteAccess(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [loadRemoteAccess]);
 
   useEffect(() => {
     if (!session) return;
@@ -129,10 +240,20 @@ export function Devices({ host }: Props) {
   const kindOf = (url: string) => routeKind(url, routeInterfaces.get(url) ?? '');
   const privateRoutes = advertisedRoutes.filter((url) => kindOf(url) === 'private');
   const customRoutes = advertisedRoutes.filter((url) => kindOf(url) === 'custom');
-  const remoteRoutes = [...privateRoutes, ...customRoutes];
   const active = devices.filter((d) => !d.revoked);
   const revoked = devices.filter((d) => d.revoked);
   const rootNames = new Map(roots.map((root) => [root.root_id, root.name]));
+  const remote = remotePresentation(remoteAccess);
+  const remoteNetwork = privateNetworkLabel(remoteAccess);
+  const phoneNetworkInstruction = remoteNetwork === 'Tailscale'
+    ? 'Install Tailscale on Android and sign in to the same tailnet.'
+    : remoteNetwork === 'WireGuard'
+      ? 'Connect Android to the same WireGuard network.'
+      : 'Connect Android to the same private network.';
+  const remoteRouteUrls = remoteAccess?.overlay_routes.map((route) => route.url) ?? privateRoutes;
+  const recommendedRemoteRoute = remoteAccess?.recommended_route ?? remoteRouteUrls[0] ?? null;
+  const displayedRemoteRoutes = [...remoteRouteUrls, ...customRoutes]
+    .filter((url, index, all) => all.indexOf(url) === index);
 
   return (
     <div className="page flat-sections">
@@ -354,39 +475,74 @@ export function Devices({ host }: Props) {
                 <Icon name="devices" size={18} />
               </span>
               <div className="grow">
-                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <h2>Remote access</h2>
-                  {privateRoutes.length ? (
-                    <Badge tone="success">Private route available</Badge>
-                  ) : customRoutes.length ? (
-                    <Badge>Custom route available</Badge>
-                  ) : (
-                    <Badge tone="warning">Not set up</Badge>
-                  )}
+                  <Badge tone={remote.tone}>{remote.badge}</Badge>
                 </div>
-                {privateRoutes.length ? (
-                  <p className="small faint" style={{ marginTop: 5, maxWidth: '64ch' }}>
-                    This PC is advertising {plural(privateRoutes.length, 'private-network address', 'private-network addresses')}.
-                    Pair or reconnect through it while the phone and PC are both online on that private
-                    network. DocWorkspace does not claim outside connectivity until such a connection
-                    actually succeeds.
-                  </p>
-                ) : customRoutes.length ? (
-                  <p className="small faint" style={{ marginTop: 5, maxWidth: '64ch' }}>
-                    This PC has a non-local address, but DocWorkspace cannot tell whether your network
-                    forwards it safely. A private network such as Tailscale or WireGuard is the
-                    recommended route away from home.
-                  </p>
-                ) : (
-                  <p className="small faint" style={{ marginTop: 5, maxWidth: '64ch' }}>
-                    Local Wi-Fi pairing does not by itself make this PC reachable away from home.
-                    Install the same private network on this PC and the phone (for example Tailscale),
-                    then generate a new pairing code so its address is carried to the phone.
-                  </p>
-                )}
-                {remoteRoutes.length ? (
+                <h3 style={{ margin: '8px 0 0' }}>{remote.title}</h3>
+                <p className="small faint" style={{ marginTop: 5, maxWidth: '68ch' }}>
+                  {remote.body}
+                </p>
+
+                <ol className="remote-steps" aria-label="Remote access checklist">
+                  <li className="remote-step">
+                    <span className="remote-step-index" aria-hidden="true">1</span>
+                    <div>
+                      <strong>PC joins the private network</strong>
+                      <span>
+                        {remoteAccess?.state === 'ready'
+                          ? 'Done — this PC has a private-network address.'
+                          : 'Install or connect Tailscale on Windows.'}
+                      </span>
+                    </div>
+                  </li>
+                  <li className="remote-step">
+                    <span className="remote-step-index" aria-hidden="true">2</span>
+                    <div>
+                      <strong>Phone joins the same network</strong>
+                      <span>{phoneNetworkInstruction}</span>
+                    </div>
+                  </li>
+                  <li className="remote-step">
+                    <span className="remote-step-index" aria-hidden="true">3</span>
+                    <div>
+                      <strong>DocWorkspace proves the route</strong>
+                      <span>
+                        The phone accepts the address only after the pinned certificate and device token prove this PC.
+                      </span>
+                    </div>
+                  </li>
+                </ol>
+
+                {recommendedRemoteRoute ? (
+                  <div className="pair-hand-row" style={{ marginTop: 10 }}>
+                    <span className="pair-hand-label">Private route</span>
+                    <span className="mono pair-hand-value">{recommendedRemoteRoute.replace('https://', '')}</span>
+                    <button className="btn btn-sm btn-ghost" onClick={() => void copy(recommendedRemoteRoute)}>
+                      {copied === recommendedRemoteRoute ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                ) : null}
+
+                {recommendedRemoteRoute ? (
+                  <div style={{ marginTop: 9 }}>
+                    <button className="btn btn-sm" onClick={() => setShowRemoteQr((visible) => !visible)}>
+                      {showRemoteQr ? 'Hide route QR' : 'Show route QR'}
+                    </button>
+                    {showRemoteQr ? (
+                      <div className="remote-qr" aria-label="Private route QR code">
+                        <QRCodeSVG value={recommendedRemoteRoute} size={126} marginSize={2} />
+                        <span className="small faint">
+                          On Android, open Settings → Away from home → Add PC address → Scan route QR.
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {displayedRemoteRoutes.length ? (
                   <div className="stack" style={{ gap: 6, marginTop: 9 }}>
-                    {remoteRoutes.slice(0, 3).map((url) => (
+                    {displayedRemoteRoutes.filter((url) => url !== recommendedRemoteRoute).slice(0, 2).map((url) => (
                       <div className="pair-hand-row" key={url}>
                         <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
                         <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
@@ -397,6 +553,26 @@ export function Devices({ host }: Props) {
                     ))}
                   </div>
                 ) : null}
+
+                <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                  {remoteAccess?.state === 'install_tailscale' ? (
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void openTailscale(remoteAccess.tailscale_download_url)}
+                    >
+                      Get Tailscale
+                    </button>
+                  ) : null}
+                  <button className="btn btn-sm" onClick={() => void loadRemoteAccess(true)} disabled={remoteChecking}>
+                    {remoteChecking ? 'Checking…' : 'Check again'}
+                  </button>
+                </div>
+
+                <p className="small faint" style={{ marginTop: 10, maxWidth: '68ch' }}>
+                  Already paired phones learn new routes automatically — they do not need to pair again. Routes are
+                  only addresses; identity stays the pinned certificate and device token. The PC must stay awake with
+                  DocWorkspace running.
+                </p>
               </div>
             </div>
           </section>

@@ -1,6 +1,9 @@
 package com.docworkspace.app.ui
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
@@ -13,6 +16,8 @@ import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.data.IncomingShareEntity
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ProbeSchedule
+import com.docworkspace.app.core.RemotePhoneAccess
+import com.docworkspace.app.core.RemotePhoneFacts
 import com.docworkspace.app.data.ConnectionProbe
 import com.docworkspace.app.data.RemoteAccessProof
 import com.docworkspace.app.data.HostRouteStore
@@ -29,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 enum class Tab(val label: String, val icon: DocIconKind, val visible: Boolean = true) {
     HOME("Home", DocIconKind.Home),
@@ -104,6 +110,9 @@ class AppController(
     /** Latest authenticated proof that a private-network route reached this same pinned PC. */
     var remoteAccessProof by mutableStateOf<RemoteAccessProof?>(null)
         private set
+    /** Phone-side Tailscale/VPN evidence. It never proves the right account or network by itself. */
+    var remotePhoneFacts by mutableStateOf<RemotePhoneFacts?>(null)
+        private set
     var testingRoute by mutableStateOf<String?>(null)
         private set
     /** The precise reason access is not usable; null while online or still checking. */
@@ -168,7 +177,40 @@ class AppController(
     private var hiddenIncomingShareBatches by mutableStateOf(setOf<String>())
     private var incomingSharePreparationJobs = 0
 
+    private val lastNetworkTriggeredProbeAt = AtomicLong(0L)
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = onSystemNetworkChanged()
+        override fun onLost(network: Network) = onSystemNetworkChanged()
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = onSystemNetworkChanged()
+    }
+
+    /**
+     * Android already knows when Wi-Fi/cellular/VPN transport changes. Use that
+     * signal to reprobe quickly instead of making a remote user wait for the
+     * periodic timer. Debounced because capability callbacks can arrive in bursts.
+     */
+    private fun onSystemNetworkChanged() {
+        val now = System.currentTimeMillis()
+        val last = lastNetworkTriggeredProbeAt.get()
+        if (now - last < 4_000L || !lastNetworkTriggeredProbeAt.compareAndSet(last, now)) return
+        scope.launch {
+            refreshRemotePhoneFacts()
+            if (host != null) {
+                diagnostics.record("network", "Android network transport changed; rechecking the pinned PC routes")
+                checkConnection()
+            }
+        }
+    }
+
     fun start() {
+        runCatching {
+            context.getSystemService(ConnectivityManager::class.java)
+                ?.registerDefaultNetworkCallback(networkCallback)
+        }
+        // The registration callback itself is startup noise, not a user network
+        // change. Real changes after this short window still reprobe promptly.
+        lastNetworkTriggeredProbeAt.set(System.currentTimeMillis())
         scope.launch {
             // Rebuild drafts whose journal file survived a crash that killed the
             // process before the Room row was written.
@@ -183,6 +225,7 @@ class AppController(
                 diagnostics.record("startup", "recovered $recoveredDrafts journaled drafts after an interrupted app shutdown")
             }
             refreshIncomingShares()
+            refreshRemotePhoneFacts()
             refreshHost()
         }
         scope.launch {
@@ -210,7 +253,14 @@ class AppController(
     fun setForeground(value: Boolean) {
         val becameForeground = value && !foreground
         foreground = value
-        if (becameForeground) scanExternalEdits()
+        if (becameForeground) {
+            refreshRemotePhoneFacts()
+            scanExternalEdits()
+        }
+    }
+
+    fun refreshRemotePhoneFacts() {
+        remotePhoneFacts = RemotePhoneAccess.detect(context)
     }
 
     /** Returning from another editor is the moment staging bytes can truthfully change. */

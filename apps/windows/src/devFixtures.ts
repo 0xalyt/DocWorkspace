@@ -497,12 +497,34 @@ const activity: ActivityData = {
 
 const scan: ScanSummary = { roots: 2, files: 48, changed: 2, removed: 0, errors: [] };
 
+function fixtureRemoteState(): string {
+  if (typeof window === 'undefined') return 'ready';
+  return new URLSearchParams(window.location.search).get('remoteState') ?? 'ready';
+}
+
+function remoteFixture() {
+  const state = fixtureRemoteState();
+  const ready = state === 'ready';
+  return {
+    state,
+    tailscale_installed: state === 'install_tailscale' ? false : ready ? null : true,
+    tailscale_backend: ready ? 'Running' : state === 'sign_in' ? 'NeedsLogin' : state === 'start_tailscale' ? 'Stopped' : null,
+    tailscale_ips: ready ? ['100.64.1.24'] : [],
+    overlay_routes: ready ? [{ url: 'https://100.64.1.24:53317', interface: 'Tailscale' }] : [],
+    recommended_route: ready ? 'https://100.64.1.24:53317' : null,
+    tailscale_download_url: 'https://tailscale.com/download/windows',
+    checked_at: now,
+  };
+}
+
 function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
   switch (cmd) {
     case 'host_info':
       return host;
     case 'server_status':
       return { running: true, port: host.port, url: host.url, proto_version: host.proto_version };
+    case 'remote_access_status':
+      return remoteFixture();
     case 'workspace_stats':
       return stats;
     case 'automatic_backup_state':

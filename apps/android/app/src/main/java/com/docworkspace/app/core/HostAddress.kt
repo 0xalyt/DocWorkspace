@@ -206,6 +206,47 @@ object HostAddress {
     }
 
     /**
+     * Network-context ordering is an optimization only. A private overlay is
+     * tried first when Android currently sees VPN transport; every saved route
+     * remains in the list because VPN detection cannot prove which network is correct.
+     */
+    fun prioritizeRoutes(
+        routes: List<String>,
+        routeMeta: Map<String, String>,
+        vpnActive: Boolean,
+    ): List<String> {
+        if (!vpnActive) return routes
+        val private = routes.filter { routeKind(it, routeMeta[it]) == RouteKind.PRIVATE_OVERLAY }
+        if (private.isEmpty()) return routes
+        return private + routes.filter { it !in private }
+    }
+
+
+    /**
+     * Combines the last answering route with network-context ordering. A stale
+     * LAN success must not keep leading after the phone moves onto a VPN, and
+     * a stale overlay success must not hide the LAN route after VPN disconnects.
+     */
+    fun orderRoutesForNetwork(
+        routes: List<String>,
+        routeMeta: Map<String, String>,
+        vpnActive: Boolean,
+        lastWorkingRoute: String?,
+    ): List<String> {
+        val contextOrdered = prioritizeRoutes(routes, routeMeta, vpnActive)
+        if (lastWorkingRoute == null || lastWorkingRoute !in contextOrdered) return contextOrdered
+        val leadPrivate = routeKind(lastWorkingRoute, routeMeta[lastWorkingRoute]) == RouteKind.PRIVATE_OVERLAY
+        val privateExists = contextOrdered.any { routeKind(it, routeMeta[it]) == RouteKind.PRIVATE_OVERLAY }
+        val mismatchedToNetwork = if (vpnActive) {
+            privateExists && !leadPrivate
+        } else {
+            leadPrivate && contextOrdered.size > 1
+        }
+        if (mismatchedToNetwork) return contextOrdered
+        return listOf(lastWorkingRoute) + contextOrdered.filter { it != lastWorkingRoute }
+    }
+
+    /**
      * Runs [call] against each route in order, stopping at the first answer.
      * Returns the successful value with the route that answered, or rethrows
      * the last route failure when no route answered. A failure that is not a
