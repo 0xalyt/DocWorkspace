@@ -111,6 +111,8 @@ data class OutboxEntity(
     val payloadSha256: String = "",
     /** Bytes the PC has confirmed for a resumable upload. Never a claim about completion. */
     val payloadSentBytes: Long = 0,
+    /** Machine-readable host refusal for choosing recovery actions; empty for transport/local failures. */
+    val lastErrorCode: String = "",
 )
 
 /**

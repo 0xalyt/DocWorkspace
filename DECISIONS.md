@@ -1042,3 +1042,28 @@ Users need to work with real Office/PDF-adjacent/binary documents in the apps th
 - A copy costs extra local storage while a session is active.
 - DocWorkspace cannot guarantee that every third-party editor honors write access or saves in place. It must show truthful preparation/no-editor states and detect only the bytes that actually exist when the user returns.
 - Large binary replacements remain incomplete until replacement-specific resumable upload exists; the 40 MiB boundary is explicit rather than hidden.
+
+---
+
+## A-42 — Creation Must Offer Only Possible Actions and Produce Honest Artifacts
+
+**Status:** IMPLEMENTED IN ANDROID-CREATION-RECOVERY WORK
+
+**Category:** Creation truth and recovery
+
+### Decision
+- Creation affordances belong only where the current confirmed share metadata says creation is possible. A View-only or single-file share does not present a prominent dead create action; the interface explains the constraint instead.
+- Ordinary sync refreshes share permissions into Android Room, not only screen opening or app relaunch. Permission-only changes must reach create/edit affordances after sync even when the file-index fingerprint does not change.
+- `.docx`, `.xlsx`, `.pptx` and `.pdf` creation uses bundled valid blank document containers. The checked-in assets are reproducible through `scripts/generate_blank_templates.py`; an impressive extension must never mean a zero-byte impostor for these formats.
+- Unknown binary extensions may still be empty files because they have no required container format, but the interface must say that some applications may refuse them. This is not represented as native editing support.
+- Duplicate names visible in the current folder or pending-create list are blocked before queueing as a convenience. This client preflight never replaces host collision enforcement because the PC is authoritative and the local inventory can be stale.
+- Host refusal codes are stored beside failed creates. Recovery actions must be failure-specific: Rename is offered only when renaming can help; permission, missing-folder and wrong-share failures explain their real recovery instead.
+- Create-sheet actions remain visible as a stable footer while content scrolls; narrow screens wrap choices rather than hiding them in silent horizontal overflow.
+
+### Rationale
+Creation is the first promise the product makes. A button that cannot succeed, a `.docx` that is not a Word document, or a duplicate discovered only after a network round trip all feel like broken sync even when the host is enforcing correctly. The interface must prevent easy mistakes while preserving the PC as the final authority.
+
+### Trade-offs
+- Bundled blank containers add a small amount of application size, but they create real editable documents rather than placeholders.
+- Permission freshness now costs a roots request during ordinary sync. That request is small compared with the confusion caused by stale write affordances.
+- Local duplicate preflight can miss a PC-side duplicate when offline or stale. The durable outbox and truthful host rejection remain necessary.

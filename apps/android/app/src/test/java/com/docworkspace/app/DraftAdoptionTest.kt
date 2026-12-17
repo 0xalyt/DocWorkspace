@@ -116,6 +116,20 @@ class DraftAdoptionTest {
         assertEquals(1, db.outboxDao().all().size)
     }
 
+
+    @Test
+    fun fullSyncStillAdoptsLocalDraftsWhileThePcIsUnreachable() = runBlocking {
+        db.cacheDao().upsert(entry("offline-doc", "old"))
+        db.draftDao().upsert(DraftEntity("offline-doc", 3, "safe offline words", 2))
+
+        engine().syncAll(force = true)
+
+        val op = db.outboxDao().all().single()
+        assertEquals("offline-doc", op.fileId)
+        assertEquals("safe offline words", op.content)
+        assertEquals("QUEUED", op.state)
+    }
+
     @Test
     fun aDraftThatMatchesTheConfirmedCopyIsNotSentAgain() = runBlocking {
         db.cacheDao().upsert(entry("doc", "same words", acknowledged = true))

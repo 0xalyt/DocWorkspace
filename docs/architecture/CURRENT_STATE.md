@@ -71,7 +71,7 @@ Phone (Room):
 | `hosts` | id, name, baseUrl, routes, routeMeta, hiddenRoutes, manualRoutes, fingerprint, pairedAt |
 | `cache_entries` | fileId, hostId, rootId, relPath, name, size, rev, contentHash, localPath, cachedAt, lastAccess, pinned, pinReason, acknowledged, hostDeleted, localSha256 |
 | `drafts` | fileId, baseRev, content, updatedAt |
-| `outbox` | opId, fileId, baseRev, content, hostHash, state, attempts, lastError, createdAt, lastAttemptAt, kind, rootId, dirPath, fileName, payloadPath, payloadBytes, payloadSha256, payloadSentBytes |
+| `outbox` | opId, fileId, baseRev, content, hostHash, state, attempts, lastError, createdAt, lastAttemptAt, kind, rootId, dirPath, fileName, payloadPath, payloadBytes, payloadSha256, payloadSentBytes, lastErrorCode |
 | `conflicts` | id, fileId, name, localContent, localBaseRev, hostRev, hostHash, reason, resolvedAt, localPayloadPath, localPayloadBytes, localPayloadSha256 |
 | `external_edits` | fileId, rootId, relPath, name, baseRev, originalSha256, originalSize, stagingPath, state, lastSha256, lastSize, createdAt, updatedAt |
 | `mirrors` | rootId, rootName, dirPath, mode, state, total, done, skipped, failed, bytesTotal, bytesDone, message |
@@ -98,6 +98,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Export truth: Android Save a copy uses the newest local draft snapshot or a SHA-256-proven cached copy, preflights corruption before destination creation, and requires the exported destination to read back byte-for-byte.
 - Android share intake: ACTION_SEND file bytes are copied by a foreground data-sync service into private staging before destination selection, hashed, and only then converted by explicit user choice into ordinary durable create operations.
 - Failed creates are recoverable on Android: before any confirmed upload bytes exist, renaming produces a fresh operation id while preserving and revalidating the unsent payload.
+- Android creation preflights visible duplicate names, refreshes share permissions during ordinary sync, hides impossible create affordances in View-only/single-file shares, stores host refusal codes for failure-specific recovery, and creates `.docx`/`.xlsx`/`.pptx`/`.pdf` as valid blank document containers rather than zero-byte impostors. Unknown extensions remain empty files with truthful wording.
 - Android has an in-workspace PDF/image viewer for verified cached copies, with bounded rendering, page navigation, zoom, integrity refusal, and explicit external handoff; it does not pretend those formats are editable in place.
 - Android also plays audio/video in place through Media3 ExoPlayer after the same verified-cache integrity checks. Playback is read-only, starts paused, survives rotation at the correct offset, pauses in the background, and reports unsupported codecs truthfully instead of pretending success.
 - Android external editing uses a separate verified staging copy, durable session record, SHA-256 scan, frozen outbox payload and host-side `payload_sha256` validation. Opaque replacements still require the original base revision; a PC-side change is a conflict, never a silent overwrite. The current honest ceiling is 40 MiB because replacement-specific resumable upload is not built yet.
@@ -110,7 +111,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Rust unit/integration, per module | protocol 4/4, journey 2/2, failures 9/9 (own process), perf ignored |
 | Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
 | Front end | `tsc` 0; vitest 25/25; build 281 KB / 87 KB gzip; a11y probe 0/0/0 |
-| Android | 292 JVM tests, 0 failures; `assembleDebug` OK |
+| Android | 296 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, and real emulator large-download/mirror workflows |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |

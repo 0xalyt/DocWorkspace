@@ -14,6 +14,7 @@ import com.docworkspace.app.data.FileStore
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.data.OutboxPayload
+import com.docworkspace.app.data.ShareEntity
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.FileMetaBatchItem
 import com.docworkspace.app.net.FileMetaDto
@@ -27,8 +28,10 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import androidx.room.withTransaction
 
 /**
  * Pushes queued operations, then reconciles what the host actually committed.
@@ -80,10 +83,26 @@ class SyncEngine(
 
     private suspend fun syncAllLocked(force: Boolean): Report {
         // Drafts with no outbox row are work the PC has never seen. They used
-        // to sit here forever while Home said "Everything is in step".
+        // to sit here forever while Home said "Everything is in step". Adoption
+        // is local durability work and must still happen while the PC is away.
         adoptUnqueuedDrafts()
+        val client = api()
+        if (client != null) {
+            // Share access is security-sensitive interface state, not something
+            // to refresh only when a screen happens to open. A share switched to
+            // View only on the PC must stop offering creation after an ordinary
+            // sync; the host remains the enforcing boundary if a race happens.
+            try {
+                refreshShares(client)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                // Share metadata is important but must not make unrelated queued
+                // edits impossible when one metadata request fails; host-side
+                // authorization still enforces the real boundary on every write.
+            }
+        }
         val pushed = syncPendingLocked(force)
-        val client = api() ?: return pushed
+        if (client == null) return pushed
         val pulled = pullChanges(client)
         val message = when {
             pushed.applied > 0 && pulled.updated > 0 ->
@@ -309,6 +328,26 @@ class SyncEngine(
         }
         val message = SyncOutcome.message(applied, conflicts, unknown, waiting, failed)
         return Report(applied, conflicts, failed, unknown, message, waiting = waiting)
+    }
+
+
+    /** Replaces cached share metadata only after the PC successfully reports a complete list. */
+    private suspend fun refreshShares(client: HostApi) {
+        val shares = client.roots().map { root ->
+            ShareEntity(
+                rootId = root.rootId,
+                name = root.name,
+                kind = root.kind,
+                accessMode = root.accessMode,
+                paused = root.paused,
+                missing = root.missing,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+        db.withTransaction {
+            db.shareDao().clear()
+            db.shareDao().upsertAll(shares)
+        }
     }
 
     /**
@@ -611,7 +650,11 @@ class SyncEngine(
             }
             "REJECTED" -> {
                 db.outboxDao().update(
-                    op.copy(state = "FAILED", lastError = result.detail ?: result.error ?: "rejected"),
+                    op.copy(
+                        state = "FAILED",
+                        lastError = result.detail ?: result.error ?: "rejected",
+                        lastErrorCode = result.error.orEmpty(),
+                    ),
                 )
                 Handling.FAILED
             }
@@ -1045,7 +1088,7 @@ class SyncEngine(
         for (op in db.outboxDao().failed()) {
             if (db.conflictDao().openFor(op.fileId) != null) continue
             db.outboxDao().update(
-                op.copy(state = "QUEUED", attempts = 0, lastAttemptAt = 0, lastError = null),
+                op.copy(state = "QUEUED", attempts = 0, lastAttemptAt = 0, lastError = null, lastErrorCode = ""),
             )
             count++
         }
