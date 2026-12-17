@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.docworkspace.app.data.AppDatabase
 import com.docworkspace.app.data.CacheEntry
 import com.docworkspace.app.data.FileStore
+import com.docworkspace.app.data.LocalCommitTracker
 import com.docworkspace.app.data.Repository
 import com.docworkspace.app.data.SecureStore
 import java.io.File
@@ -142,5 +143,43 @@ class CrashSafeDraftTest {
 
         assertFalse(files.journalFile(fileId).exists())
         assertFalse(files.journalMetaFile(fileId).exists())
+    }
+
+    @Test
+    fun aNewDraftUsesTheCachedRevisionOnlyWhenThisPhoneCommittedIt() = runBlocking {
+        val fileId = id()
+        db.cacheDao().upsert(cacheEntry(fileId, rev = 4))
+        LocalCommitTracker.record(fileId, 4)
+
+        repo.saveDraft(fileId, 1, "after quiet sync", version = 1)
+
+        assertEquals(4L, db.draftDao().find(fileId)?.baseRev)
+        assertEquals("4", files.journalMetaFile(fileId).readText())
+    }
+
+    @Test
+    fun aNewDraftKeepsTheCallerBaseWhenTheCacheAdvancedExternally() = runBlocking {
+        val fileId = id()
+        db.cacheDao().upsert(cacheEntry(fileId, rev = 4))
+        LocalCommitTracker.record(fileId, 3)
+
+        repo.saveDraft(fileId, 2, "typed before seeing the pc change", version = 1)
+
+        assertEquals(2L, db.draftDao().find(fileId)?.baseRev)
+        assertEquals("2", files.journalMetaFile(fileId).readText())
+    }
+
+    @Test
+    fun anExistingDraftKeepsItsDivergenceBase() = runBlocking {
+        val fileId = id()
+        db.cacheDao().upsert(cacheEntry(fileId, rev = 4))
+        repo.saveDraft(fileId, 4, "first local edit", version = 1)
+        db.cacheDao().upsert(cacheEntry(fileId, rev = 5))
+
+        repo.saveDraft(fileId, 5, "continued local edit", version = 2)
+
+        val draft = db.draftDao().find(fileId)
+        assertEquals(4L, draft?.baseRev)
+        assertEquals("continued local edit", draft?.content)
     }
 }

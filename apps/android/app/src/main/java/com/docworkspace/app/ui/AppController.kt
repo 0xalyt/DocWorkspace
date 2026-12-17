@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.docworkspace.app.core.AutoSyncPolicy
 import com.docworkspace.app.core.OnboardingFlow
 import com.docworkspace.app.core.OnboardingStep
 import com.docworkspace.app.core.Tone
@@ -130,6 +131,7 @@ class AppController(
         private set
     private var connectionProbeGeneration = 0
     private var lastLoggedConnection: Connection? = null
+    private val draftAutosyncGenerations = mutableMapOf<String, Long>()
 
     @Volatile
     private var foreground = false
@@ -802,11 +804,53 @@ class AppController(
     }
 
     /**
+     * A journal write is the durable point at which autosync may be scheduled.
+     * Keeping the debounce here instead of in the editor means leaving the
+     * screen does not cancel the send. Generations replace cancellation: once a
+     * push has started it must be allowed to reach a host-visible outcome, while
+     * a newer keystroke only invalidates work that is still in its quiet delay.
+     * If the older push is still in flight when the newer delay ends, this job
+     * waits for the follow-up state instead of consuming the newer draft.
+     */
+    fun scheduleDraftAutosync(fileId: String) {
+        if (!connected || syncPaused) return
+        val generation = (draftAutosyncGenerations[fileId] ?: 0L) + 1L
+        draftAutosyncGenerations[fileId] = generation
+        scope.launch {
+            try {
+                while (true) {
+                    delay(AutoSyncPolicy.IDLE_MS)
+                    if (draftAutosyncGenerations[fileId] != generation) return@launch
+                    if (!connected || syncPaused) return@launch
+                    val state = withContext(Dispatchers.IO) { repo.stateFor(fileId) }
+                    if (AutoSyncPolicy.isInFlight(state)) {
+                        continue
+                    }
+                    if (!AutoSyncPolicy.shouldSend(connected, syncPaused, state)) {
+                        return@launch
+                    }
+                    withContext(Dispatchers.IO) { repo.queueAndSync(fileId) }
+                    lastSyncedAt = System.currentTimeMillis()
+                    refreshWorkspaceCounts()
+                    return@launch
+                }
+            } finally {
+                if (draftAutosyncGenerations[fileId] == generation) {
+                    draftAutosyncGenerations.remove(fileId)
+                }
+            }
+        }
+    }
+
+    /**
      * Journal write that outlives the editor's composition, used when the app
      * goes to the background or the editor closes mid-sentence.
      */
     fun persistDraftInBackground(fileId: String, baseRev: Long, content: String) {
-        scope.launch { withContext(Dispatchers.IO) { repo.saveDraft(fileId, baseRev, content) } }
+        scope.launch {
+            withContext(Dispatchers.IO) { repo.saveDraft(fileId, baseRev, content) }
+            scheduleDraftAutosync(fileId)
+        }
     }
 
     /**
