@@ -701,15 +701,20 @@ private fun ConflictCard(
                 color = DocColors.Muted,
             )
 
+            val binaryLocal = conflict.localPayloadPath.isNotBlank()
             Spacer(Modifier.height(12.dp))
             VersionPanel(
                 label = "On this phone",
-                detail = "Your edit · revision ${conflict.localBaseRev}",
+                detail = if (binaryLocal) {
+                    "Your edited document · ${com.docworkspace.app.core.StoragePolicy.formatBytes(conflict.localPayloadBytes)} · revision ${conflict.localBaseRev}"
+                } else {
+                    "Your edit · revision ${conflict.localBaseRev}"
+                },
                 tone = DocColors.AccentSoft,
                 dot = DocColors.Accent,
-                preview = if (phoneExpanded) conflict.localContent.take(1200) else null,
-                onToggle = onTogglePhonePreview,
-                expanded = phoneExpanded,
+                preview = if (!binaryLocal && phoneExpanded) conflict.localContent.take(1200) else null,
+                onToggle = if (binaryLocal) null else onTogglePhonePreview,
+                expanded = phoneExpanded && !binaryLocal,
                 toggleLabel = "Preview your version",
             )
             Spacer(Modifier.height(8.dp))
@@ -719,16 +724,16 @@ private fun ConflictCard(
                 tone = DocColors.Subtle,
                 dot = DocColors.Muted,
                 preview = when {
-                    !hostExpanded -> null
+                    binaryLocal || !hostExpanded -> null
                     hostPreview != null -> hostPreview.take(1200)
                     hostPreviewError != null -> hostPreviewError
                     else -> null
                 },
-                previewIsError = hostExpanded && hostPreviewError != null,
-                previewLoading = hostExpanded && hostPreviewLoading,
-                onToggle = onToggleHostPreview,
+                previewIsError = !binaryLocal && hostExpanded && hostPreviewError != null,
+                previewLoading = !binaryLocal && hostExpanded && hostPreviewLoading,
+                onToggle = if (binaryLocal) null else onToggleHostPreview,
                 onRetryPreview = onRetryHostPreview,
-                expanded = hostExpanded,
+                expanded = hostExpanded && !binaryLocal,
                 toggleLabel = "Preview the PC version",
             )
 

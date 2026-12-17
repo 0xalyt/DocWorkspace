@@ -147,6 +147,12 @@ class AppController(
         private set
     var notice by mutableStateOf<Notice?>(null)
 
+    /** Incremented after external-edit staging bytes are rehashed on return to the app. */
+    var externalEditScanVersion by mutableStateOf(0)
+        private set
+    @Volatile
+    private var externalEditScanRunning = false
+
     /** Shared bytes already copied privately on this phone but not yet assigned to a PC folder. */
     var incomingShares by mutableStateOf<List<IncomingShareEntity>>(emptyList())
         private set
@@ -170,6 +176,7 @@ class AppController(
             val recoveredDrafts = withContext(Dispatchers.IO) {
                 val recovered = repo.recoverOrphanDrafts()
                 repo.cleanupOrphanImportPayloads()
+                repo.cleanupOrphanExternalEditFiles()
                 recovered
             }
             if (recoveredDrafts > 0) {
@@ -201,7 +208,23 @@ class AppController(
 
     /** Probing is a foreground cadence; background recovery belongs to WorkManager. */
     fun setForeground(value: Boolean) {
+        val becameForeground = value && !foreground
         foreground = value
+        if (becameForeground) scanExternalEdits()
+    }
+
+    /** Returning from another editor is the moment staging bytes can truthfully change. */
+    fun scanExternalEdits() {
+        if (externalEditScanRunning) return
+        externalEditScanRunning = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { repo.refreshExternalEdits() }
+                externalEditScanVersion += 1
+            } finally {
+                externalEditScanRunning = false
+            }
+        }
     }
 
     fun setSyncPause(paused: Boolean) {

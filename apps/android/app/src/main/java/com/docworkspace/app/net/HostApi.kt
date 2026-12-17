@@ -519,8 +519,8 @@ class HostApi(
      * The JSON metadata is tiny; `content_b64` is streamed in small chunks as
      * the final field. The host contract is unchanged.
      */
-    fun pushBinaryCreateOp(op: OpPushRequest, payload: File): OpResult {
-        require(op.kind == "create_file") { "streaming upload is only for file creation" }
+    fun pushBinaryOp(op: OpPushRequest, payload: File): OpResult {
+        require(op.kind == "create_file" || op.kind == "replace_content") { "streaming upload is only for binary file operations" }
         require(payload.isFile) { "payload file does not exist" }
         val fields = mutableListOf<Pair<String, Any?>>(
             "op_id" to op.opId,
@@ -559,6 +559,9 @@ class HostApi(
         }
         return ApiJson.decode("/v1/ops", post("/v1/ops", body), gson, OpResult::class.java)
     }
+
+    /** Binary-safe create, kept as a named wrapper for the creation call sites. */
+    fun pushBinaryCreateOp(op: OpPushRequest, payload: File): OpResult = pushBinaryOp(op, payload)
 
     /** Starts or resumes one immutable binary create upload. */
     fun initiateUpload(request: UploadInitiateRequest): UploadStateDto = ApiJson.decode(

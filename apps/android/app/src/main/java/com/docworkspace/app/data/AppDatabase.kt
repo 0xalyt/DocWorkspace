@@ -17,8 +17,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConflictEntity::class,
         MirrorEntity::class,
         IncomingShareEntity::class,
+        ExternalEditEntity::class,
     ],
-    version = 14,
+    version = 15,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -33,6 +34,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun conflictDao(): ConflictDao
     abstract fun mirrorDao(): MirrorDao
     abstract fun incomingShareDao(): IncomingShareDao
+    abstract fun externalEditDao(): ExternalEditDao
 
     companion object {
         /**
@@ -195,6 +197,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // External-edit staging is durable user work, not a temporary
+                // handoff. Binary conflicts need their own byte reference
+                // because a SQLite text column cannot represent them.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS external_edits (" +
+                        "fileId TEXT NOT NULL PRIMARY KEY, " +
+                        "rootId TEXT NOT NULL, " +
+                        "relPath TEXT NOT NULL, " +
+                        "name TEXT NOT NULL, " +
+                        "baseRev INTEGER NOT NULL, " +
+                        "originalSha256 TEXT NOT NULL, " +
+                        "originalSize INTEGER NOT NULL, " +
+                        "stagingPath TEXT NOT NULL, " +
+                        "state TEXT NOT NULL, " +
+                        "lastSha256 TEXT NOT NULL, " +
+                        "lastSize INTEGER NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL)",
+                )
+                db.execSQL("ALTER TABLE conflicts ADD COLUMN localPayloadPath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE conflicts ADD COLUMN localPayloadBytes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conflicts ADD COLUMN localPayloadSha256 TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         internal val MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -209,6 +238,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
+            MIGRATION_14_15,
         )
 
         @Volatile

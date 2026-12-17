@@ -179,7 +179,7 @@ fun StorageScreen(controller: AppController) {
                     DividerLine()
                     BreakdownRow(
                         title = "Drafts and unsent edits",
-                        detail = "Your work, waiting to reach the PC. Never removed automatically.",
+                        detail = "Drafts, queued edits and external editing copies. Never removed automatically.",
                         bytes = current.journal,
                         color = DocColors.Warning,
                     )

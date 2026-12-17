@@ -324,7 +324,7 @@ data class OpPushRequest(
     @SerializedName("kind") val kind: String = "replace_content",
     @SerializedName("content_b64") val contentB64: String,
     @SerializedName("content_hash") val contentHash: String? = null,
-    /** Frozen end-to-end SHA-256 for binary imports; lets the PC prove the staged phone copy did not change. */
+    /** Frozen end-to-end SHA-256 for binary payloads; lets the PC prove the staged phone copy did not change. */
     @SerializedName("payload_sha256") val payloadSha256: String? = null,
     /** Creation only: the share, the folder inside it, and the exact name. */
     @SerializedName("root_id") val rootId: String? = null,

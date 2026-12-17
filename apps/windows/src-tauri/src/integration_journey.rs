@@ -435,6 +435,63 @@ async fn tls_journey_pair_read_write_and_collide() {
         "a clean apply must not create stray siblings"
     );
 
+    // Binary replacement is the same durable edit path, not a special lossy
+    // upload. A wrong frozen SHA-256 is refused before the original changes;
+    // the matching hash then lets arbitrary non-UTF-8 bytes land exactly.
+    let binary_entry = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "plain.bin")
+        .expect("indexed binary file");
+    let binary_id = binary_entry.file_id.clone().unwrap();
+    let binary_original = std::fs::read(root_dir.join("notes/plain.bin")).unwrap();
+    let binary_edit = vec![0u8, 159, 146, 150, 0, 255, 7, 42];
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "journey-op-binary-corrupt",
+                "file_id": binary_id,
+                "base_rev": binary_entry.rev,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(&binary_edit),
+                "payload_sha256": util::sha256_hex(&binary_original),
+            })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "REJECTED", "corrupt staged binary should be refused: {body}");
+    assert_eq!(body["error"], "PAYLOAD_CHANGED");
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/plain.bin")).unwrap(),
+        binary_original,
+        "a payload integrity refusal must not touch the original"
+    );
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "journey-op-binary",
+                "file_id": binary_id,
+                "base_rev": binary_entry.rev,
+                "kind": "replace_content",
+                "content_b64": base64::engine::general_purpose::STANDARD.encode(&binary_edit),
+                "payload_sha256": util::sha256_hex(&binary_edit),
+            })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "APPLIED", "binary replace refused: {body}");
+    assert_eq!(
+        std::fs::read(root_dir.join("notes/plain.bin")).unwrap(),
+        binary_edit,
+        "binary replacement must land byte-for-byte"
+    );
+
     // A second phone edits from the same base while the first is ahead: the
     // stale write is refused as a conflict, the host copy survives untouched,
     // and the losing edit is preserved rather than discarded.
