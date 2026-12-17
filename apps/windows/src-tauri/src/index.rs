@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::db;
 use crate::paths;
+use crate::text_extract;
 use crate::util;
 
 /// True when the index already proves this file's content cannot have changed.
@@ -30,11 +31,11 @@ fn unchanged_by_metadata(
         && (has_version || size > SNAPSHOT_MAX_BYTES)
 }
 
-/// Content indexing is part of knowing a file, but only for formats that are
-/// genuinely UTF-8 editable/searchable. Binary files are deliberately absent
+/// Content indexing is part of knowing a file, but only for formats with a
+/// real extraction path. Unsupported binary files are deliberately absent
 /// rather than full of lossy bytes.
 fn needs_text_index(rel_path: &str, size: i64) -> bool {
-    is_text_editable(rel_path, size)
+    is_text_editable(rel_path, size) || text_extract::is_extractable_binary(rel_path, size)
 }
 
 pub(crate) fn update_text_index(conn: &Connection, file_id: &str, rel_path: &str, path: &Path, size: i64) -> rusqlite::Result<()> {
@@ -42,18 +43,85 @@ pub(crate) fn update_text_index(conn: &Connection, file_id: &str, rel_path: &str
     if !needs_text_index(rel_path, size) {
         return Ok(());
     }
-    // Even invalid UTF-8 gets an empty row after being examined. That row is
-    // the proof that a later unchanged scan does not have to keep rereading a
-    // binary-looking file merely because its extension says text.
-    let text = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_default();
+    // Even a failed or empty extraction gets a row after being examined. That
+    // row is the proof that a later unchanged scan does not have to keep
+    // reparsing the same document merely because its extension is supported.
+    let (status, text) = if is_text_editable(rel_path, size) {
+        match std::fs::read(path).ok().map(String::from_utf8) {
+            Some(Ok(text)) if text.trim().is_empty() => (text_extract::ExtractStatus::Empty, String::new()),
+            Some(Ok(text)) => (text_extract::ExtractStatus::Ready, text),
+            _ => (text_extract::ExtractStatus::Failed, String::new()),
+        }
+    } else {
+        text_extract::extract_binary_document(rel_path, path)
+    };
     conn.execute(
-        "INSERT INTO file_text (file_id, content) VALUES (?1, ?2)",
-        params![file_id, text],
+        "INSERT INTO file_text (file_id, content, extract_status) VALUES (?1, ?2, ?3)",
+        params![file_id, text, status.as_str()],
     )?;
     Ok(())
+}
+
+fn mark_text_index_pending(conn: &Connection, file_id: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM file_text WHERE file_id = ?1", [file_id])?;
+    conn.execute(
+        "INSERT INTO file_text (file_id, content, extract_status) VALUES (?1, '', ?2)",
+        params![file_id, text_extract::ExtractStatus::Pending.as_str()],
+    )?;
+    Ok(())
+}
+
+fn queue_or_update_text_index(
+    conn: &Connection,
+    file_id: &str,
+    rel_path: &str,
+    path: &Path,
+    size: i64,
+) -> rusqlite::Result<bool> {
+    if text_extract::is_extractable_binary(rel_path, size) {
+        mark_text_index_pending(conn, file_id)?;
+        Ok(true)
+    } else {
+        update_text_index(conn, file_id, rel_path, path, size)?;
+        Ok(false)
+    }
+}
+
+struct PendingTextExtract {
+    file_id: String,
+    rel_path: String,
+    path: PathBuf,
+    size: i64,
+    hash: String,
+}
+
+/// Parse outside the scan transaction, then spend only the short insert inside
+/// SQLite. The content hash guard keeps a file changed during parsing from
+/// being labeled with text extracted from bytes it no longer has.
+fn complete_text_extract(pending: &PendingTextExtract) -> rusqlite::Result<()> {
+    let (status, text) = text_extract::extract_binary_document(&pending.rel_path, &pending.path);
+    let conn = db::db().conn();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM file_text WHERE file_id = ?1",
+        [&pending.file_id],
+    )?;
+    tx.execute(
+        "INSERT INTO file_text (file_id, content, extract_status)
+         SELECT ?1, ?2, ?3
+         WHERE EXISTS (
+           SELECT 1 FROM files
+           WHERE id = ?1 AND content_hash = ?4 AND size = ?5 AND deleted = 0
+         )",
+        params![
+            pending.file_id,
+            text,
+            status.as_str(),
+            pending.hash,
+            pending.size
+        ],
+    )?;
+    tx.commit()
 }
 
 fn remove_text_index(conn: &Connection, file_id: &str) {
@@ -1286,6 +1354,7 @@ pub struct SearchReport {
     pub truncated: bool,
     pub eligible_files: usize,
     pub indexed_files: usize,
+    pub unreadable_files: usize,
     pub index_complete: bool,
     pub results: Vec<SearchHit>,
 }
@@ -1488,7 +1557,7 @@ pub fn search_documents(root_id: &str, raw_query: &str, limit: usize) -> Result<
     })?;
     let mut eligible = 0usize;
     let mut indexed = 0usize;
-    let mut index_probe = conn.prepare("SELECT 1 FROM file_text WHERE file_id = ?1")?;
+    let mut index_probe = conn.prepare("SELECT 1 FROM file_text WHERE file_id = ?1 AND extract_status != 'pending'")?;
     for row in eligible_rows.flatten() {
         let (file_id, rel_path, size) = row;
         if needs_text_index(&rel_path, size) {
@@ -1499,6 +1568,14 @@ pub fn search_documents(root_id: &str, raw_query: &str, limit: usize) -> Result<
         }
     }
 
+    let unreadable: usize = conn.query_row(
+        "SELECT COUNT(*) FROM file_text ft
+         JOIN files f ON f.id = ft.file_id
+         WHERE f.root_id = ?1 AND f.deleted = 0 AND ft.extract_status = 'failed'",
+        [root_id],
+        |row| row.get::<_, i64>(0),
+    )? as usize;
+
     Ok(SearchReport {
         root_id: root_id.to_string(),
         query,
@@ -1506,6 +1583,7 @@ pub fn search_documents(root_id: &str, raw_query: &str, limit: usize) -> Result<
         truncated: had_extra,
         eligible_files: eligible,
         indexed_files: indexed,
+        unreadable_files: unreadable,
         index_complete: eligible == indexed,
         results: ordered,
     })
@@ -1650,7 +1728,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
         if let Ok(mut stmt) = conn.prepare(
             "SELECT f.id, f.rel_path, f.size, f.mtime,
                     EXISTS(SELECT 1 FROM versions v WHERE v.file_id = f.id),
-                    EXISTS(SELECT 1 FROM file_text ft WHERE ft.file_id = f.id)
+                    EXISTS(SELECT 1 FROM file_text ft WHERE ft.file_id = f.id AND ft.extract_status != 'pending')
              FROM files f WHERE f.root_id = ?1 AND f.deleted = 0",
         ) {
             if let Ok(rows) = stmt.query_map([&root.root_id], |row| {
@@ -1741,6 +1819,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
     let conn = db::db().conn();
     let tx = conn.unchecked_transaction()?;
     let mut seen: Vec<(String, String)> = Vec::new();
+    let mut pending_extracts: Vec<PendingTextExtract> = Vec::new();
     // Unchanged files still count as present, so `files` keeps its meaning and
     // the tombstone pass below leaves them alone.
     let mut files = unchanged.len() as i64;
@@ -1758,7 +1837,8 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
             mtime: sampled_mtime,
             hash: sampled_hash,
         } = item;
-        let path = path.as_path();
+        let full_path = path;
+        let path = full_path.as_path();
         // Re-stat inside the lock. If the file changed while we were hashing,
         // hash again rather than recording a revision for bytes that are gone.
         let metadata = match std::fs::metadata(path) {
@@ -1800,7 +1880,15 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 // Keep a restorable copy from the moment a file is first seen,
                 // so a file that vanishes later is never unrecoverable.
                 record_safety_snapshot(&tx, &id, 1, &hash, size, path);
-                update_text_index(&tx, &id, &rel, path, size)?;
+                if queue_or_update_text_index(&tx, &id, &rel, path, size)? {
+                    pending_extracts.push(PendingTextExtract {
+                        file_id: id.clone(),
+                        rel_path: rel.clone(),
+                        path: full_path.clone(),
+                        size,
+                        hash: hash.clone(),
+                    });
+                }
                 seen.push((id, rel));
                 files += 1;
                 changed += 1;
@@ -1813,7 +1901,15 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                         params![name, size, rev + 1, hash, mtime, db::now_ms(), id],
                     )?;
                     record_safety_snapshot(&tx, &id, rev + 1, &hash, size, path);
-                    update_text_index(&tx, &id, &rel, path, size)?;
+                    if queue_or_update_text_index(&tx, &id, &rel, path, size)? {
+                        pending_extracts.push(PendingTextExtract {
+                            file_id: id.clone(),
+                            rel_path: rel.clone(),
+                            path: full_path.clone(),
+                            size,
+                            hash: hash.clone(),
+                        });
+                    }
                     changed += 1;
                 } else {
                     // Same content: keep the revision, refresh metadata only.
@@ -1824,7 +1920,15 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                     // Covers a database upgraded from a build that never kept
                     // snapshots: the first scan gives every file one.
                     record_safety_snapshot(&tx, &id, rev, &current_hash, size, path);
-                    update_text_index(&tx, &id, &rel, path, size)?;
+                    if queue_or_update_text_index(&tx, &id, &rel, path, size)? {
+                        pending_extracts.push(PendingTextExtract {
+                            file_id: id.clone(),
+                            rel_path: rel.clone(),
+                            path: full_path.clone(),
+                            size,
+                            hash: hash.clone(),
+                        });
+                    }
                 }
                 seen.push((id, rel));
                 files += 1;
@@ -1862,6 +1966,14 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
         params![db::now_ms(), root.root_id],
     )?;
     tx.commit()?;
+    drop(conn);
+
+    // Binary parsers can be orders of magnitude slower than metadata writes.
+    // They run after the transaction so a large PDF does not keep every other
+    // write operation waiting behind one scan.
+    for pending in pending_extracts {
+        complete_text_extract(&pending)?;
+    }
     Ok((files, changed, removed))
 }
 

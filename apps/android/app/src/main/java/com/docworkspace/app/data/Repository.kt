@@ -642,6 +642,22 @@ class Repository(
         }
     }
 
+    /**
+     * A live row freshly returned by the PC is newer evidence than a cached
+     * tombstone. Clearing only that boolean preserves the verified local bytes
+     * and lets sync reconcile revision/content normally; it never deletes or
+     * overwrites drafts/outbox state.
+     */
+    internal suspend fun reconcileLiveCacheEntries(fileIds: Collection<String>) = withContext(Dispatchers.IO) {
+        val wanted = fileIds.toSet()
+        if (wanted.isEmpty()) return@withContext
+        db.withTransaction {
+            db.cacheDao().all()
+                .filter { it.fileId in wanted && it.hostDeleted }
+                .forEach { db.cacheDao().upsert(it.copy(hostDeleted = false)) }
+        }
+    }
+
     suspend fun tree(rootId: String, dir: String): Result<List<EntryDto>> = withContext(Dispatchers.IO) {
         guarded("GET /v1/tree") {
             val response = withRoute { client -> client.tree(rootId, dir) }
@@ -652,6 +668,7 @@ class Repository(
                 action = "Go back up a folder, or refresh the listing.",
                 canRetry = true,
             )
+            reconcileLiveCacheEntries(response.entries.filter { !it.missing }.mapNotNull { it.fileId })
             response.entries.sortedWith(compareByDescending<EntryDto> { it.isDir }.thenBy { it.name.lowercase() })
         }
     }
@@ -671,14 +688,18 @@ class Repository(
     suspend fun shareFiles(rootId: String, dir: String = ""): Result<AllFilesResponse> =
         withContext(Dispatchers.IO) {
             guarded("GET /v1/files") {
-                withRoute { client -> client.allFiles(rootId, dir) }
+                val response = withRoute { client -> client.allFiles(rootId, dir) }
+                reconcileLiveCacheEntries(response.files.filter { !it.missing }.mapNotNull { it.fileId })
+                response
             }
         }
 
     suspend fun searchShare(rootId: String, query: String): Result<com.docworkspace.app.net.SearchResponse> =
         withContext(Dispatchers.IO) {
             guarded("POST /v1/search") {
-                withRoute { client -> client.searchShare(rootId, query) }
+                val response = withRoute { client -> client.searchShare(rootId, query) }
+                reconcileLiveCacheEntries(response.results.mapNotNull { it.fileId })
+                response
             }
         }
 

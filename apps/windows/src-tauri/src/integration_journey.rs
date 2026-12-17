@@ -21,7 +21,7 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use crate::{db, index, identity, server, util};
+use crate::{db, index, identity, server, text_extract, util};
 
 /// The database is process-wide (`db::db()` is a `OnceLock`), so every test in
 /// this binary shares whichever directory was configured first. Resolve it once,
@@ -201,6 +201,16 @@ async fn tls_journey_pair_read_write_and_collide() {
     let original = b"# field notes\n\nline one\n";
     std::fs::write(root_dir.join("notes/notes.md"), original).unwrap();
     std::fs::write(root_dir.join("notes/plain.bin"), b"zebra hidden inside bytes\n").unwrap();
+    std::fs::write(
+        root_dir.join("notes/report.pdf"),
+        text_extract::simple_pdf_fixture("The pdfnebula phrase only exists inside the PDF"),
+    )
+    .unwrap();
+    text_extract::write_docx_fixture(
+        &root_dir.join("notes/minutes.docx"),
+        "The docxnebula phrase only exists inside Word",
+    );
+    std::fs::write(root_dir.join("notes/broken.docx"), b"not really a zip container").unwrap();
 
     let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
     index::scan_roots().unwrap();
@@ -331,6 +341,26 @@ async fn tls_journey_pair_read_write_and_collide() {
     assert_eq!(status, 200);
     assert_eq!(body["total"], 0, "binary files must not become text search: {body}");
 
+    // Real document containers are not treated as raw binary noise: their
+    // extracted text is indexed, while malformed containers are counted as
+    // unreadable instead of silently pretending to be searchable.
+    for (needle, wanted) in [("pdfnebula", "report.pdf"), ("docxnebula", "minutes.docx")] {
+        let (status, body, _) = client
+            .send(
+                "POST",
+                "/v1/search",
+                Some(&token),
+                Some(json!({"root_id": root.root_id, "query": needle})),
+            )
+            .await;
+        assert_eq!(status, 200, "document search failed for {needle}: {body}");
+        assert!(
+            body["results"].as_array().unwrap().iter().any(|hit| hit["name"] == wanted),
+            "{needle} should find {wanted}: {body}"
+        );
+        assert_eq!(body["unreadable_files"], 1, "broken DOCX must be counted honestly: {body}");
+    }
+
     // Writing: an edit made "on the phone" must land in the original file.
     let edited = b"# field notes\n\nline one\nline two from the phone\n";
     let (status, body, _) = client
@@ -373,13 +403,20 @@ async fn tls_journey_pair_read_write_and_collide() {
         "newly committed text should be searchable immediately: {body}"
     );
     // No stray files were created beside it by a clean apply.
-    let siblings: Vec<String> = std::fs::read_dir(root_dir.join("notes"))
+    let mut siblings: Vec<String> = std::fs::read_dir(root_dir.join("notes"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
         .collect();
+    siblings.sort();
     assert_eq!(
         siblings,
-        vec!["plain.bin".to_string(), "notes.md".to_string()],
+        vec![
+            "broken.docx".to_string(),
+            "minutes.docx".to_string(),
+            "notes.md".to_string(),
+            "plain.bin".to_string(),
+            "report.pdf".to_string()
+        ],
         "a clean apply must not create stray siblings"
     );
 

@@ -118,6 +118,7 @@ beforeEach(() => {
     truncated: false,
     eligible_files: 0,
     indexed_files: 0,
+    unreadable_files: 0,
     index_complete: true,
     results: [],
   });
@@ -250,6 +251,7 @@ describe('Files workspace', () => {
       truncated: false,
       eligible_files: 1,
       indexed_files: 1,
+      unreadable_files: 0,
       index_complete: true,
       results: [
         {
@@ -291,6 +293,7 @@ describe('Files workspace', () => {
       truncated: false,
       eligible_files: 2,
       indexed_files: 2,
+      unreadable_files: 0,
       index_complete: true,
       results: [
         {
