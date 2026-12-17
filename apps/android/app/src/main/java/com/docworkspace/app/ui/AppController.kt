@@ -64,6 +64,16 @@ data class EditTarget(
     val capability: String = "text",
 )
 
+data class ViewerTarget(
+    val fileId: String,
+    val name: String,
+    val rootId: String,
+    val relPath: String,
+    /** pdf or image. Other formats still belong to a suitable external app. */
+    val capability: String,
+    val mime: String = "",
+)
+
 data class Notice(val title: String, val body: String, val tone: Tone)
 
 /**
@@ -110,6 +120,8 @@ class AppController(
     var tab by mutableStateOf(Tab.HOME)
         private set
     var editing by mutableStateOf<EditTarget?>(null)
+        private set
+    var viewing by mutableStateOf<ViewerTarget?>(null)
         private set
 
     /** Last folder visited in Browse; survives rotation, resizes and tab changes. */
@@ -664,7 +676,17 @@ class AppController(
     }
 
     fun openEditor(target: EditTarget) {
+        viewing = null
         editing = target
+    }
+
+    fun openViewer(target: ViewerTarget) {
+        editing = null
+        viewing = target
+    }
+
+    fun closeViewer() {
+        viewing = null
     }
 
     /**

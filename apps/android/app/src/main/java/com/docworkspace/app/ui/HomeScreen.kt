@@ -127,6 +127,16 @@ fun HomeScreen(controller: AppController) {
                     capability = capability,
                 ),
             )
+        } else if ((capability == "pdf" || capability == "image") && java.io.File(entry.localPath).isFile) {
+            controller.openViewer(
+                ViewerTarget(
+                    fileId = entry.fileId,
+                    name = entry.name,
+                    rootId = entry.rootId,
+                    relPath = entry.relPath,
+                    capability = capability,
+                ),
+            )
         } else {
             controller.selectTab(Tab.BROWSE)
             controller.setNotice(

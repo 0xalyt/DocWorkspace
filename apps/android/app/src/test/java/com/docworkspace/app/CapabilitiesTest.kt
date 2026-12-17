@@ -35,9 +35,9 @@ class CapabilitiesTest {
     }
 
     @Test
-    fun pdfIsNeverEditableInApp() {
+    fun pdfIsViewableButNeverEditableInApp() {
         assertFalse(Capabilities.canEditInApp("pdf", 1000))
-        assertEquals("View in PDF app", Capabilities.actionLabel("pdf"))
+        assertEquals("View", Capabilities.actionLabel("pdf"))
     }
 
     @Test
