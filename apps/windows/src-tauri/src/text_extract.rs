@@ -16,7 +16,8 @@ use std::path::Path;
 /// turn one enormous document into a long blocking scan. Files above this cap
 /// remain name/path searchable, exactly like unsupported formats.
 pub(crate) const MAX_BINARY_EXTRACT_BYTES: i64 = 32 * 1024 * 1024;
-const MAX_DOCX_XML_BYTES: u64 = 64 * 1024 * 1024;
+/// One OOXML XML part is bounded independently of the 32 MiB container cap.
+const MAX_OOXML_XML_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ExtractStatus {
@@ -55,7 +56,7 @@ fn extension(rel_path: &str) -> String {
 /// is not a promise that every individual file is readable; encrypted,
 /// malformed or scanned documents can still produce `failed`/`empty` rows.
 pub(crate) fn is_extractable_binary(rel_path: &str, size: i64) -> bool {
-    matches!(extension(rel_path).as_str(), "pdf" | "docx")
+    matches!(extension(rel_path).as_str(), "pdf" | "docx" | "xlsx" | "pptx")
         && size >= 0
         && size <= MAX_BINARY_EXTRACT_BYTES
 }
@@ -165,10 +166,10 @@ fn extract_docx(path: &Path) -> Result<String> {
             let mut xml = String::new();
             entry
                 .by_ref()
-                .take(MAX_DOCX_XML_BYTES + 1)
+                .take(MAX_OOXML_XML_BYTES + 1)
                 .read_to_string(&mut xml)
                 .with_context(|| format!("decoding {name}"))?;
-            if xml.len() as u64 > MAX_DOCX_XML_BYTES {
+            if xml.len() as u64 > MAX_OOXML_XML_BYTES {
                 anyhow::bail!("{name} is too large to index");
             }
             append_xml_text(&xml, &mut output)?;
@@ -185,6 +186,247 @@ fn extract_docx(path: &Path) -> Result<String> {
     }
 }
 
+
+fn read_ooxml_part(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    name: &str,
+) -> Result<String> {
+    let mut entry = archive
+        .by_name(name)
+        .with_context(|| format!("reading {name}"))?;
+    let mut xml = String::new();
+    entry
+        .by_ref()
+        .take(MAX_OOXML_XML_BYTES + 1)
+        .read_to_string(&mut xml)
+        .with_context(|| format!("decoding {name}"))?;
+    if xml.len() as u64 > MAX_OOXML_XML_BYTES {
+        anyhow::bail!("{name} is too large to index");
+    }
+    Ok(xml)
+}
+
+fn open_ooxml(path: &Path, label: &str) -> Result<zip::ZipArchive<std::fs::File>> {
+    let file = std::fs::File::open(path).with_context(|| format!("opening {label}"))?;
+    zip::ZipArchive::new(file).with_context(|| format!("reading {label} container"))
+}
+
+fn zip_part_names(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    label: &str,
+    mut wanted: impl FnMut(&str) -> bool,
+) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for index in 0..archive.len() {
+        let name = archive
+            .by_index(index)
+            .with_context(|| format!("reading {label} entries"))?
+            .name()
+            .to_string();
+        if wanted(&name) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn append_character_reference(
+    event: &quick_xml::events::BytesRef<'_>,
+    output: &mut String,
+) -> Result<()> {
+    match event.as_ref() {
+        "lt" => output.push('<'),
+        "gt" => output.push('>'),
+        "amp" => output.push('&'),
+        "quot" => output.push('"'),
+        "apos" => output.push('\''),
+        reference => {
+            if let Some(ch) = event
+                .resolve_char_ref()
+                .context("decoding Office character reference")?
+            {
+                output.push(ch);
+            } else {
+                anyhow::bail!("unsupported Office XML entity: {reference}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Shared strings are user-visible cell text. Phonetic guide runs (`rPh`) are
+/// pronunciation metadata, not spreadsheet content, so they are not indexed as
+/// though they were visible cells.
+fn append_xlsx_shared_strings_xml(xml: &str, output: &mut String) -> Result<()> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut in_text = false;
+    let mut hidden_depth = 0usize;
+    loop {
+        match reader
+            .read_event()
+            .context("parsing spreadsheet shared strings XML")?
+        {
+            Event::Start(event) => {
+                let local = event.local_name();
+                if hidden_depth > 0 {
+                    hidden_depth += 1;
+                } else if local.as_ref() == "rPh" {
+                    hidden_depth = 1;
+                } else if local.as_ref() == "t" {
+                    in_text = true;
+                }
+            }
+            Event::End(event) => {
+                let local = event.local_name();
+                if hidden_depth > 0 {
+                    hidden_depth -= 1;
+                } else if local.as_ref() == "t" {
+                    in_text = false;
+                } else if local.as_ref() == "si" {
+                    output.push('\n');
+                }
+            }
+            Event::GeneralRef(event) if in_text && hidden_depth == 0 => {
+                append_character_reference(&event, output)?;
+            }
+            Event::Text(event) if in_text && hidden_depth == 0 => {
+                output.push_str(&event.xml10_content());
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Worksheet values are indexed without treating shared-string row numbers as
+/// content. A cell whose type is `s` only points into the shared-string table;
+/// indexing its numeric index would create false matches.
+fn append_xlsx_sheet_xml(xml: &str, output: &mut String) -> Result<()> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut in_text = false;
+    let mut in_value = false;
+    let mut cell_type: Option<String> = None;
+    loop {
+        match reader
+            .read_event()
+            .context("parsing spreadsheet worksheet XML")?
+        {
+            Event::Start(event) => {
+                let local = event.local_name();
+                match local.as_ref() {
+                    "c" => {
+                        cell_type = event
+                            .attributes()
+                            .with_checks(false)
+                            .flatten()
+                            .find(|attribute| attribute.key.as_ref() == "t")
+                            .map(|attribute| attribute.value.to_string());
+                    }
+                    "t" => in_text = true,
+                    "v" => in_value = true,
+                    _ => {}
+                }
+            }
+            Event::End(event) => {
+                let local = event.local_name();
+                match local.as_ref() {
+                    "t" => in_text = false,
+                    "v" => in_value = false,
+                    "c" => {
+                        output.push(' ');
+                        cell_type = None;
+                    }
+                    "row" => output.push('\n'),
+                    _ => {}
+                }
+            }
+            Event::GeneralRef(event) if in_text || (in_value && cell_type.as_deref() != Some("s")) => {
+                append_character_reference(&event, output)?;
+            }
+            Event::Text(event) if in_text || (in_value && cell_type.as_deref() != Some("s")) => {
+                output.push_str(&event.xml10_content());
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn extract_xlsx(path: &Path) -> Result<String> {
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String> {
+        let mut archive = open_ooxml(path, "Excel workbook")?;
+        let shared = zip_part_names(&mut archive, "Excel workbook", |name| {
+            name == "xl/sharedStrings.xml"
+        })?;
+        let sheets = zip_part_names(&mut archive, "Excel workbook", |name| {
+            name.starts_with("xl/worksheets/") && name.ends_with(".xml")
+        })?;
+        if shared.len() + sheets.len() > 256 {
+            anyhow::bail!("Excel workbook has too many text parts");
+        }
+        if sheets.is_empty() {
+            anyhow::bail!("Excel workbook contains no worksheets");
+        }
+        let mut output = String::new();
+        for name in shared {
+            let xml = read_ooxml_part(&mut archive, &name)?;
+            append_xlsx_shared_strings_xml(&xml, &mut output)?;
+            if output.len() > 16 * 1024 * 1024 {
+                anyhow::bail!("Excel workbook text is too large to index");
+            }
+        }
+        for name in sheets {
+            let xml = read_ooxml_part(&mut archive, &name)?;
+            append_xlsx_sheet_xml(&xml, &mut output)?;
+            if output.len() > 16 * 1024 * 1024 {
+                anyhow::bail!("Excel workbook text is too large to index");
+            }
+        }
+        Ok(output)
+    }));
+    match result {
+        Ok(value) => value,
+        Err(_) => anyhow::bail!("Excel text extraction failed while parsing the document"),
+    }
+}
+
+fn extract_pptx(path: &Path) -> Result<String> {
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String> {
+        let mut archive = open_ooxml(path, "PowerPoint presentation")?;
+        let parts = zip_part_names(&mut archive, "PowerPoint presentation", |name| {
+            name.ends_with(".xml")
+                && (name.starts_with("ppt/slides/slide")
+                    || name.starts_with("ppt/notesSlides/notesSlide")
+                    || name.starts_with("ppt/comments/comment"))
+        })?;
+        if parts.is_empty() {
+            anyhow::bail!("PowerPoint presentation contains no slide XML");
+        }
+        if parts.len() > 512 {
+            anyhow::bail!("PowerPoint presentation has too many text parts");
+        }
+        let mut output = String::new();
+        for name in parts {
+            let xml = read_ooxml_part(&mut archive, &name)?;
+            append_xml_text(&xml, &mut output)?;
+            if output.len() > 16 * 1024 * 1024 {
+                anyhow::bail!("PowerPoint text is too large to index");
+            }
+            output.push('\n');
+        }
+        Ok(output)
+    }));
+    match result {
+        Ok(value) => value,
+        Err(_) => anyhow::bail!("PowerPoint text extraction failed while parsing the document"),
+    }
+}
+
 /// Extract document text or explain, through status alone, why there is none.
 /// Errors are deliberately folded into `Failed` here: indexing must continue
 /// for the rest of the share, and the report can count unreadable documents
@@ -193,6 +435,8 @@ pub(crate) fn extract_binary_document(rel_path: &str, path: &Path) -> (ExtractSt
     let extracted = match extension(rel_path).as_str() {
         "pdf" => extract_pdf(path),
         "docx" => extract_docx(path),
+        "xlsx" => extract_xlsx(path),
+        "pptx" => extract_pptx(path),
         _ => return (ExtractStatus::Failed, String::new()),
     };
     match extracted {
@@ -250,10 +494,60 @@ pub(crate) fn write_docx_fixture(path: &Path, text: &str) {
 }
 
 #[cfg(test)]
+fn write_zip_fixture(path: &Path, entries: &[(&str, String)]) {
+    use std::io::Write;
+    let file = std::fs::File::create(path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    for (name, xml) in entries {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+#[cfg(test)]
+fn xml_fixture_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+pub(crate) fn write_xlsx_fixture(path: &Path, shared_text: &str) {
+    let shared = xml_fixture_escape(shared_text);
+    write_zip_fixture(
+        path,
+        &[
+            (
+                "xl/sharedStrings.xml",
+                format!(r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><rPh>hiddenphoneticnoise</rPh><t>{shared}</t></si></sst>"#),
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c><c r="C1" t="inlineStr"><is><t>inlinecellcomet</t></is></c></row></sheetData></worksheet>"#.to_string(),
+            ),
+        ],
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn write_pptx_fixture(path: &Path, text: &str) {
+    let text = xml_fixture_escape(text);
+    write_zip_fixture(
+        path,
+        &[(
+            "ppt/slides/slide1.xml",
+            format!(r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#),
+        )],
+    );
+}
+
+#[cfg(test)]
 mod tests {
     use super::{
         append_xml_text, extract_binary_document, simple_pdf_fixture, write_docx_fixture,
-        ExtractStatus,
+        write_pptx_fixture, write_xlsx_fixture, ExtractStatus,
     };
     use std::path::PathBuf;
 
@@ -316,6 +610,34 @@ mod tests {
             status,
             ExtractStatus::Failed | ExtractStatus::Empty
         ));
+        assert!(text.is_empty());
+    }
+
+    #[test]
+    fn xlsx_extracts_shared_inline_and_numeric_cells_without_phonetic_noise() {
+        let path = temp_file("budget.xlsx");
+        write_xlsx_fixture(&path, "Revenue moonlitbadger");
+        let (status, text) = extract_binary_document("budget.xlsx", &path);
+        assert_eq!(status, ExtractStatus::Ready);
+        assert!(text.contains("moonlitbadger"), "shared string missing: {text:?}");
+        assert!(text.contains("inlinecellcomet"), "inline cell missing: {text:?}");
+        assert!(text.contains("42"), "numeric cell missing: {text:?}");
+        assert!(!text.contains("hiddenphoneticnoise"), "phonetic metadata became content: {text:?}");
+        assert!(!text.contains(" 0 "), "shared-string row index became cell content: {text:?}");
+    }
+
+    #[test]
+    fn pptx_slide_text_is_searchable_and_bad_zip_is_failed() {
+        let path = temp_file("deck.pptx");
+        write_pptx_fixture(&path, "Launch prismaticecho");
+        let (status, text) = extract_binary_document("deck.pptx", &path);
+        assert_eq!(status, ExtractStatus::Ready);
+        assert!(text.contains("prismaticecho"), "slide text missing: {text:?}");
+
+        let bad = temp_file("broken.xlsx");
+        std::fs::write(&bad, b"not a zip").unwrap();
+        let (status, text) = extract_binary_document("broken.xlsx", &bad);
+        assert_eq!(status, ExtractStatus::Failed);
         assert!(text.is_empty());
     }
 }

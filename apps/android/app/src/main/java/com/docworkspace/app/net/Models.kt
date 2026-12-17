@@ -79,7 +79,7 @@ data class EntryDto(
     @SerializedName("content_hash") val contentHash: String? = null,
     @SerializedName("mtime") val mtime: Long = 0,
     @SerializedName("editable") val editable: Boolean = false,
-    /** text, markdown, json, xml, pdf, word, rtf, image, audio, video, binary */
+    /** text, markdown, json, xml, pdf, word, spreadsheet, presentation, rtf, image, audio, video, binary */
     @SerializedName("capability") val capability: String = "",
     @SerializedName("mime") val mime: String = "",
     /** Still known to the PC, but gone from disk there. */

@@ -57,7 +57,7 @@ export interface Entry {
   content_hash: string | null;
   mtime: number;
   editable: boolean;
-  /** text, markdown, json, xml, pdf, word, rtf, image, audio, video, folder, binary */
+  /** text, markdown, json, xml, pdf, word, spreadsheet, presentation, rtf, image, audio, video, folder, binary */
   capability: string;
   mime: string;
   /** Known to the workspace, but gone from disk. */

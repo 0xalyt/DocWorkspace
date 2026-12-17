@@ -994,3 +994,25 @@ Users reasonably expect document search to include PDFs and Word files. But pret
 - PDF extraction depends on embedded text and does not perform OCR. Scanned documents can therefore produce no content matches even though a human can read them visually.
 - Extraction is bounded at 32 MiB and can add indexing cost for large document collections. Correctness and honesty take precedence over pretending coverage is unlimited.
 - Word extraction covers the main document, footnotes, endnotes, comments, headers and footers in `.docx` containers; it is not a full layout or tracked-changes model.
+
+---
+
+## A-40 — Office Open XML Search Covers Word, Excel and PowerPoint Content Separately
+
+**Status:** IMPLEMENTED IN OFFICE-DOCUMENT-SEARCH WORK
+
+**Category:** Search extraction boundaries
+
+### Decision
+- Modern Excel (`.xlsx`) and PowerPoint (`.pptx`) files join `.docx` in the bounded Office extraction path. They use their real ZIP/XML containers; raw bytes are not treated as text.
+- Spreadsheet extraction indexes shared strings, inline strings and ordinary typed cell values. Shared-string table indexes are not indexed as if they were cell content, because that would create false numeric matches. Phonetic guide metadata is not treated as visible spreadsheet text.
+- Presentation extraction indexes slide, notes-slide and comment XML text. It does not claim layout, speaker-view rendering or embedded-object/OLE content extraction.
+- Legacy `.xls`/`.ppt`, encrypted or malformed containers, embedded objects, oversized files and unsupported XML structures remain outside content-search coverage and continue to match only by name/path.
+- Office capability labels distinguish `spreadsheet` and `presentation` on both platforms so these files are no longer presented as generic binaries merely because they are not editable in-app.
+
+### Rationale
+Excel and PowerPoint are normal working documents, not exotic formats. Search coverage should include them when their visible text can be extracted truthfully, while preserving the established boundary that unsupported or unreadable documents are never silently implied to have been searched.
+
+### Trade-offs
+- Spreadsheet dates and formatted numbers are indexed by stored cell values, not locale-specific display formatting. A search for exactly what Excel renders may therefore miss some formatted cells.
+- PowerPoint embedded charts, images, video captions and OLE objects are outside this extraction pass. Search is truthful about visible text in the OOXML text parts it reads, not every possible object inside the container.

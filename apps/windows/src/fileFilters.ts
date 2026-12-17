@@ -12,7 +12,7 @@ export const FILTERS: { id: FilterKey; label: string }[] = [
 ];
 
 const TEXT = new Set(['text', 'markdown', 'json', 'xml']);
-const DOCUMENTS = new Set(['pdf', 'word', 'rtf']);
+const DOCUMENTS = new Set(['pdf', 'word', 'spreadsheet', 'presentation', 'rtf']);
 const MEDIA = new Set(['image', 'audio', 'video']);
 
 /**

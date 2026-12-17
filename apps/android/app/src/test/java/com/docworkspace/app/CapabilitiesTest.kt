@@ -13,6 +13,8 @@ class CapabilitiesTest {
         assertEquals("markdown", Capabilities.forName("notes/readme.MD"))
         assertEquals("pdf", Capabilities.forName("report.pdf"))
         assertEquals("word", Capabilities.forName("letter.docx"))
+        assertEquals("spreadsheet", Capabilities.forName("budget.xlsx"))
+        assertEquals("presentation", Capabilities.forName("deck.pptx"))
         assertEquals("image", Capabilities.forName("shot.WEBP"))
         assertEquals("json", Capabilities.forName("data.json"))
         assertEquals("xml", Capabilities.forName("feed.xml"))

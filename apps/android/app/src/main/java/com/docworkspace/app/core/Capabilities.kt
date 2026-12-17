@@ -33,6 +33,8 @@ object Capabilities {
         "xml", "html", "htm", "xhtml" -> "xml"
         "pdf" -> "pdf"
         "doc", "docx" -> "word"
+        "xls", "xlsx" -> "spreadsheet"
+        "ppt", "pptx" -> "presentation"
         "rtf" -> "rtf"
         in IMAGE -> "image"
         in AUDIO -> "audio"
@@ -54,6 +56,8 @@ object Capabilities {
         "xml" -> "XML"
         "pdf" -> "PDF"
         "word" -> "Word document"
+        "spreadsheet" -> "Spreadsheet"
+        "presentation" -> "Presentation"
         "rtf" -> "Rich text"
         "image" -> "Image"
         "audio" -> "Audio"
@@ -69,7 +73,7 @@ object Capabilities {
         "text", "xml" -> "Edit"
         "pdf" -> "View"
         "image" -> "View"
-        "word", "rtf" -> "Open in another app"
+        "word", "spreadsheet", "presentation", "rtf" -> "Open in another app"
         "audio", "video" -> "Play"
         else -> "Open in another app"
     }
@@ -97,6 +101,10 @@ object Capabilities {
             "xml" -> "application/xml"
             "word" -> if (extension(name) == "doc") "application/msword" else
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "spreadsheet" -> if (extension(name) == "xls") "application/vnd.ms-excel" else
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "presentation" -> if (extension(name) == "ppt") "application/vnd.ms-powerpoint" else
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             "rtf" -> "application/rtf"
             "text" -> "text/plain"
             "image" -> when (extension(name)) {

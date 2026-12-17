@@ -17,6 +17,8 @@ describe('file type filters', () => {
     expect(matchesFilter(entry('file', 'markdown'), 'text')).toBe(true);
     expect(matchesFilter(entry('file', 'markdown'), 'docs')).toBe(false);
     expect(matchesFilter(entry('file', 'pdf'), 'docs')).toBe(true);
+    expect(matchesFilter(entry('file', 'spreadsheet'), 'docs')).toBe(true);
+    expect(matchesFilter(entry('file', 'presentation'), 'docs')).toBe(true);
     expect(matchesFilter(entry('file', 'pdf'), 'text')).toBe(false);
     expect(matchesFilter(entry('file', 'image'), 'media')).toBe(true);
     expect(matchesFilter(entry('file', 'video'), 'docs')).toBe(false);

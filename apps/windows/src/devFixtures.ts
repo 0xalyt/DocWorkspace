@@ -170,7 +170,7 @@ const entries: Record<string, Entry[]> = {
       content_hash: '5e4d3c2b1a0918273645f0e1d2c3b4a5',
       mtime: now - 2 * DAY,
       editable: false,
-      capability: 'binary',
+      capability: 'spreadsheet',
       mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       missing: false,
     },

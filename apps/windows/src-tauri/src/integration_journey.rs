@@ -210,6 +210,14 @@ async fn tls_journey_pair_read_write_and_collide() {
         &root_dir.join("notes/minutes.docx"),
         "The docxnebula phrase only exists inside Word",
     );
+    text_extract::write_xlsx_fixture(
+        &root_dir.join("notes/budget.xlsx"),
+        "The xlsxnebula phrase only exists inside Excel",
+    );
+    text_extract::write_pptx_fixture(
+        &root_dir.join("notes/deck.pptx"),
+        "The pptxnebula phrase only exists inside PowerPoint",
+    );
     std::fs::write(root_dir.join("notes/broken.docx"), b"not really a zip container").unwrap();
 
     let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
@@ -344,7 +352,12 @@ async fn tls_journey_pair_read_write_and_collide() {
     // Real document containers are not treated as raw binary noise: their
     // extracted text is indexed, while malformed containers are counted as
     // unreadable instead of silently pretending to be searchable.
-    for (needle, wanted) in [("pdfnebula", "report.pdf"), ("docxnebula", "minutes.docx")] {
+    for (needle, wanted) in [
+        ("pdfnebula", "report.pdf"),
+        ("docxnebula", "minutes.docx"),
+        ("xlsxnebula", "budget.xlsx"),
+        ("pptxnebula", "deck.pptx"),
+    ] {
         let (status, body, _) = client
             .send(
                 "POST",
@@ -412,6 +425,8 @@ async fn tls_journey_pair_read_write_and_collide() {
         siblings,
         vec![
             "broken.docx".to_string(),
+            "budget.xlsx".to_string(),
+            "deck.pptx".to_string(),
             "minutes.docx".to_string(),
             "notes.md".to_string(),
             "plain.bin".to_string(),
