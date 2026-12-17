@@ -41,6 +41,15 @@ class CapabilitiesTest {
     }
 
     @Test
+    fun readOnlyMediaAndDocumentsAreViewableInAppButNotEditable() {
+        listOf("pdf", "image", "audio", "video").forEach { capability ->
+            assertTrue(Capabilities.canViewInApp(capability))
+            assertFalse(Capabilities.canEditInApp(capability, 1000))
+        }
+        assertFalse(Capabilities.canViewInApp("word"))
+    }
+
+    @Test
     fun largeTextIsReadOnly() {
         assertTrue(Capabilities.canEditInApp("markdown", 100_000))
         assertFalse(Capabilities.canEditInApp("markdown", Capabilities.MAX_EDITABLE_BYTES + 1))

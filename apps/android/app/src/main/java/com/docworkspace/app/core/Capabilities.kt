@@ -70,12 +70,16 @@ object Capabilities {
         "pdf" -> "View"
         "image" -> "View"
         "word", "rtf" -> "Open in another app"
-        "audio", "video" -> "Open in media app"
+        "audio", "video" -> "Play"
         else -> "Open in another app"
     }
 
     fun canEditInApp(capability: String, size: Long): Boolean =
         isText(capability) && (size <= 0 || size <= MAX_EDITABLE_BYTES)
+
+    /** Read-only formats Android can render/play inside the workspace. */
+    fun canViewInApp(capability: String): Boolean =
+        capability in setOf("pdf", "image", "audio", "video")
 
     /** MIME for an external handoff; never used to reinterpret the bytes. */
     fun externalMime(capability: String, hostMime: String, name: String): String {
