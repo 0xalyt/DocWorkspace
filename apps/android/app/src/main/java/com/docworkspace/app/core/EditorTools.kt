@@ -236,6 +236,10 @@ object EditorTools {
     fun wordCount(text: String): Int =
         text.split(Regex("\\s+")).count { it.isNotEmpty() }
 
+
+    fun noun(count: Int, singular: String, plural: String): String =
+        if (count == 1) singular else plural
+
     /** User-perceived characters, not UTF-16 code units. */
     fun characterCount(text: String): Int =
         text.codePointCount(0, text.length)

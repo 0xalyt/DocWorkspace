@@ -32,9 +32,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -97,6 +100,9 @@ import com.docworkspace.app.core.LivePollTiming
 import com.docworkspace.app.core.TextEdit
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.Repository
+import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.VersionContentDto
+import com.docworkspace.app.net.VersionDto
 import com.docworkspace.app.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -105,6 +111,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 private const val LARGE_DOC_CHARS = 200_000
 private const val SAVEABLE_TEXT_CHARS = 200_000
@@ -150,7 +157,7 @@ private data class SaveVisual(val label: String, val tone: Tone)
  * machine owns the claim about Windows. Those three facts are deliberately
  * separate, so a background sync cannot rewrite what a person is typing.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(controller: AppController, target: EditTarget) {
     val repo = controller.repo
@@ -193,6 +200,17 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
     var cursorPosition by remember { mutableStateOf(1 to 1) }
     var viewportHeight by remember { mutableStateOf(0) }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var showVersions by remember(target.fileId) { mutableStateOf(false) }
+    var documentSize by remember(target.fileId) { mutableStateOf(0L) }
+    var versions by remember(target.fileId) { mutableStateOf<List<VersionDto>?>(null) }
+    var snapshotMaxBytes by remember(target.fileId) { mutableStateOf(0L) }
+    var versionsError by remember(target.fileId) { mutableStateOf<String?>(null) }
+    var versionPreview by remember(target.fileId) { mutableStateOf<VersionContentDto?>(null) }
+    var versionPreviewFor by remember(target.fileId) { mutableStateOf("") }
+    var versionMessage by remember(target.fileId) { mutableStateOf<String?>(null) }
+    var versionBusy by remember(target.fileId) { mutableStateOf("") }
+    var restoreVersionTarget by remember(target.fileId) { mutableStateOf<VersionDto?>(null) }
+    var restoreOpIds by remember(target.fileId) { mutableStateOf(emptyMap<String, String>()) }
 
     val history = remember(target.fileId) { EditorHistory(limit = HISTORY_LIMIT) }
     val focusRequester = remember { FocusRequester() }
@@ -229,6 +247,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             repo.openDocument(target.fileId, target.name, target.editable)
         }
         missing = snapshot.content == null
+        documentSize = withContext(Dispatchers.IO) { repo.cached(target.fileId)?.size ?: 0L }
         if (snapshot.content != null && (field.text.isEmpty() || field.text == baseline)) {
             val saved = controller.editorSelection(target.fileId)
             adopt(snapshot.content, saved)
@@ -615,6 +634,114 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         }
     }
 
+    fun openVersions() {
+        showVersions = true
+        // History is host state, not a constant. Every opening checks it again
+        // so a restore or another device's save cannot be hidden by stale rows.
+        versions = null
+        versionsError = null
+        versionMessage = null
+        versionPreview = null
+        versionPreviewFor = ""
+        scope.launch {
+            val historyResult = withContext(Dispatchers.IO) { repo.versions(target.fileId) }
+            historyResult.onSuccess {
+                versions = it.versions
+                snapshotMaxBytes = it.snapshotMaxBytes
+            }.onFailure {
+                versions = emptyList()
+                versionsError = HostFailure.from(it).detail
+            }
+        }
+    }
+
+    fun toggleVersionPreview(version: VersionDto) {
+        if (versionBusy.isNotEmpty()) return
+        if (versionPreviewFor == version.versionId && versionPreview != null) {
+            versionPreview = null
+            versionPreviewFor = ""
+            return
+        }
+        versionBusy = "preview:${version.versionId}"
+        versionMessage = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.versionContent(version.versionId) }
+            result.onSuccess {
+                versionPreview = it
+                versionPreviewFor = version.versionId
+                if (!it.matchesRecorded) {
+                    versionMessage = "This backup no longer matches the PC's record. Do not restore it."
+                }
+            }.onFailure {
+                versionPreview = null
+                versionPreviewFor = ""
+                versionMessage = HostFailure.from(it).detail
+            }
+            versionBusy = ""
+        }
+    }
+
+    fun beginVersionRestore(version: VersionDto) {
+        if (!restoreOpIds.containsKey(version.versionId)) {
+            restoreOpIds = restoreOpIds + (version.versionId to UUID.randomUUID().toString())
+        }
+        restoreVersionTarget = version
+    }
+
+    fun restoreVersion(version: VersionDto) {
+        if (versionBusy.isNotEmpty()) return
+        val opId = restoreOpIds[version.versionId] ?: UUID.randomUUID().toString().also {
+            restoreOpIds = restoreOpIds + (version.versionId to it)
+        }
+        versionBusy = "restore:${version.versionId}"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repo.restoreVersion(target.fileId, version.versionId, opId)
+            }
+            versionBusy = ""
+            result.onSuccess { outcome ->
+                when (outcome.status) {
+                    "APPLIED" -> {
+                        restoreOpIds = restoreOpIds - version.versionId
+                        showVersions = false
+                        refreshState()
+                        if (field.text == baseline && !DocumentStateResolver.mayNeedHostAction(state)) {
+                            // The live watcher may already have pulled the restored
+                            // revision before this answer returns. Reload a clean
+                            // editor whether or not this call was the one that
+                            // downloaded it; otherwise the screen can keep showing
+                            // the pre-restore bytes it just replaced on the PC.
+                            withContext(Dispatchers.IO) { repo.refreshDocument(target.fileId) }
+                            load()
+                            controller.showTransient(
+                                "${target.name} restored as revision ${outcome.newRev}",
+                                Tone.SUCCESS,
+                            )
+                        } else {
+                            controller.setNotice(
+                                "Version restored on Windows",
+                                "The text currently open on this phone was kept. If it no longer matches the restored PC revision, DocWorkspace will protect it as a conflict instead of overwriting it.",
+                                Tone.INFO,
+                            )
+                        }
+                    }
+                    "UNKNOWN" -> controller.setNotice(
+                        "Restore needs checking",
+                        outcome.detail ?: "The PC cannot prove whether the restore finished. Check the document before trying again.",
+                        Tone.WARNING,
+                    )
+                    else -> controller.setNotice(
+                        "Not restored",
+                        outcome.detail ?: outcome.error ?: "The PC refused the restore. Nothing was overwritten.",
+                        Tone.WARNING,
+                    )
+                }
+            }.onFailure {
+                controller.setNotice("Not restored", HostFailure.from(it).detail, Tone.DANGER)
+            }
+        }
+    }
+
     fun closeEditor() {
         if (editable && field.text != baseline) {
             controller.persistDraftInBackground(target.fileId, baseRev, field.text)
@@ -847,6 +974,13 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                         onClick = {
                             showMore = false
                             send()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Version history") },
+                        onClick = {
+                            showMore = false
+                            openVersions()
                         },
                     )
                     DropdownMenuItem(
@@ -1248,6 +1382,62 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         }
     }
 
+    if (showVersions) {
+        ModalBottomSheet(
+            onDismissRequest = { showVersions = false },
+            containerColor = DocColors.Elevated,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+            ) {
+                Text(target.name, style = MaterialTheme.typography.titleLarge, color = DocColors.Foreground)
+                Text(
+                    "Verified versions saved by Windows. Restoring creates a new revision; it does not erase history.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                )
+                VersionHistorySection(
+                    historyKey = target.fileId,
+                    versions = versions,
+                    snapshotMaxBytes = snapshotMaxBytes,
+                    currentSize = documentSize,
+                    loadError = versionsError,
+                    preview = versionPreview,
+                    previewFor = versionPreviewFor,
+                    message = versionMessage,
+                    busy = versionBusy,
+                    canWrite = permissionEditable,
+                    canPreview = Capabilities.isText(capability),
+                    onPreview = { toggleVersionPreview(it) },
+                    onRestore = { beginVersionRestore(it) },
+                )
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
+    val restoringVersion = restoreVersionTarget
+    if (restoringVersion != null) {
+        ConfirmDialog(
+            title = "Restore revision ${restoringVersion.rev}?",
+            body = buildString {
+                append(target.name)
+                append(" will return to the selected version on the PC. The PC first keeps the version it replaces in history, so this restore can be undone.")
+                if (field.text != baseline || DocumentStateResolver.mayNeedHostAction(state)) {
+                    append("\n\nThe text currently open on this phone is not deleted. If it no longer matches the restored PC revision, it will need a conflict decision.")
+                }
+            },
+            confirmLabel = "Restore",
+            onConfirm = { restoreVersion(restoringVersion) },
+            onDismiss = { restoreVersionTarget = null },
+        )
+    }
+
     if (confirmRevert) {
         ConfirmDialog(
             title = "Discard this draft?",
@@ -1376,7 +1566,9 @@ private fun SaveStatusFooter(
         )
         if (!compact) {
             Text(
-                "$words words · ${String.format(Locale.getDefault(), "%,d", characters)} chars",
+                "$words ${EditorTools.noun(words, "word", "words")} · " +
+                    "${String.format(Locale.getDefault(), "%,d", characters)} " +
+                    EditorTools.noun(characters, "char", "chars"),
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Faint,
             )

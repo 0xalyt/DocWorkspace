@@ -309,4 +309,11 @@ class EditorToolsTest {
         assertEquals("ab", history.undo("abc", 3, 3)!!.text)
         assertNull(history.undo("ab", 2, 2))
     }
+    @Test
+    fun editorCountNounsUseSingularOnlyForOne() {
+        assertEquals("word", EditorTools.noun(1, "word", "words"))
+        assertEquals("words", EditorTools.noun(0, "word", "words"))
+        assertEquals("chars", EditorTools.noun(2, "char", "chars"))
+    }
+
 }
