@@ -200,6 +200,7 @@ async fn tls_journey_pair_read_write_and_collide() {
     std::fs::create_dir_all(root_dir.join("notes")).unwrap();
     let original = b"# field notes\n\nline one\n";
     std::fs::write(root_dir.join("notes/notes.md"), original).unwrap();
+    std::fs::write(root_dir.join("notes/plain.bin"), b"zebra hidden inside bytes\n").unwrap();
 
     let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
     index::scan_roots().unwrap();
@@ -209,6 +210,24 @@ async fn tls_journey_pair_read_write_and_collide() {
         .find(|e| e.name == "notes.md")
         .expect("indexed file");
     let file_id = entry.file_id.clone().unwrap();
+
+    // Upgraded databases can have file rows with no FTS row while size/mtime
+    // are otherwise unchanged. The scanner must backfill that missing content
+    // index instead of skipping the file forever as unchanged.
+    db::db()
+        .conn()
+        .execute("DELETE FROM file_text WHERE file_id = ?1", [&file_id])
+        .unwrap();
+    index::scan_roots().unwrap();
+    let indexed: i64 = db::db()
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM file_text WHERE file_id = ?1",
+            [&file_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexed, 1, "metadata-unchanged files must still backfill FTS");
 
     let code = "731904";
     insert_pairing_code(code);
@@ -285,6 +304,33 @@ async fn tls_journey_pair_read_write_and_collide() {
     let on_disk = std::fs::read(root_dir.join("notes/notes.md")).unwrap();
     assert_eq!(bytes, on_disk);
 
+    // Content search sees UTF-8 text through the authenticated share API, but
+    // does not treat binary extensions as text merely because their bytes decode.
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/search",
+            Some(&token),
+            Some(json!({"root_id": root.root_id, "query": "line one"})),
+        )
+        .await;
+    assert_eq!(status, 200, "content search failed: {body}");
+    assert_eq!(body["index_complete"], true);
+    assert!(
+        body["results"].as_array().unwrap().iter().any(|hit| hit["file_id"] == file_id.as_str()),
+        "the text file should be found by its contents: {body}"
+    );
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/search",
+            Some(&token),
+            Some(json!({"root_id": root.root_id, "query": "zebra"})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["total"], 0, "binary files must not become text search: {body}");
+
     // Writing: an edit made "on the phone" must land in the original file.
     let edited = b"# field notes\n\nline one\nline two from the phone\n";
     let (status, body, _) = client
@@ -311,12 +357,31 @@ async fn tls_journey_pair_read_write_and_collide() {
         util::blake3_hex(edited),
         "content hash of the original after sync"
     );
+    // A committed write updates the search index synchronously; searching must
+    // not wait for the filesystem watcher to notice the host's own commit.
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/search",
+            Some(&token),
+            Some(json!({"root_id": root.root_id, "query": "line two"})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert!(
+        body["results"].as_array().unwrap().iter().any(|hit| hit["file_id"] == file_id.as_str()),
+        "newly committed text should be searchable immediately: {body}"
+    );
     // No stray files were created beside it by a clean apply.
     let siblings: Vec<String> = std::fs::read_dir(root_dir.join("notes"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
         .collect();
-    assert_eq!(siblings, vec!["notes.md".to_string()]);
+    assert_eq!(
+        siblings,
+        vec!["plain.bin".to_string(), "notes.md".to_string()],
+        "a clean apply must not create stray siblings"
+    );
 
     // A second phone edits from the same base while the first is ahead: the
     // stale write is refused as a conflict, the host copy survives untouched,
@@ -369,6 +434,21 @@ async fn tls_journey_pair_read_write_and_collide() {
         .send("GET", &format!("/v1/file/{file_id}/content"), Some(&token), None)
         .await;
     assert_eq!(status, 200);
+
+    // Deletion removes searchable text as well as the live row; recovery bytes
+    // must not keep leaking through search after the document is gone.
+    std::fs::remove_file(root_dir.join("notes/notes.md")).unwrap();
+    index::scan_roots().unwrap();
+    let (status, body, _) = client
+        .send(
+            "POST",
+            "/v1/search",
+            Some(&token),
+            Some(json!({"root_id": root.root_id, "query": "line two"})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["total"], 0, "deleted text must not stay searchable: {body}");
 }
 
 /// Limits and abuse: a file above the transfer ceiling is refused with a typed

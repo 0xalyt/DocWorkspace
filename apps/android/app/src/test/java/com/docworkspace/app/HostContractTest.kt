@@ -11,6 +11,7 @@ import com.docworkspace.app.net.IndexStateDto
 import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.PurgeRecoveryResponse
 import com.docworkspace.app.net.RootsResponse
+import com.docworkspace.app.net.SearchResponse
 import com.docworkspace.app.net.TreeResponse
 import com.docworkspace.app.net.VersionContentDto
 import com.docworkspace.app.net.VersionsResponse
@@ -414,4 +415,24 @@ class HostContractTest {
         assertTrue(json.contains("\"payload_sha256\":\"" + "a".repeat(64) + "\""))
     }
 
+    @Test
+    fun searchResponseParsesContentHitsAndKeepsSnippetsWithRows() {
+        val response = gson.fromJson(
+            """{"root_id":"root-1","query":"dashboard","total":1,"truncated":false,
+              "eligible_files":2,"indexed_files":2,"index_complete":true,
+              "results":[{"file_id":"file-1","rel_path":"notes/decisions.md","name":"decisions.md",
+              "size":42,"rev":3,"content_hash":"hash","mtime":99,"editable":true,"capability":"markdown",
+              "match_kind":"content","snippet":"a desk, not a dashboard"}]}""",
+            SearchResponse::class.java,
+        )
+
+        val hit = response.results.single()
+        val entry = hit.toEntry()
+        assertTrue(response.indexComplete)
+        assertEquals("content", hit.matchKind)
+        assertEquals("file-1", entry.fileId)
+        assertEquals("notes/decisions.md", entry.relPath)
+        assertEquals("markdown", entry.capability)
+        assertEquals("a desk, not a dashboard", entry.snippet)
+    }
 }

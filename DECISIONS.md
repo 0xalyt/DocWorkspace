@@ -947,3 +947,27 @@ The host operation ledger is idempotent by operation id. Reusing a rejected op i
 ### Trade-offs
 - The host may retain evidence of the original rejected operation. That is correct: the rejection really happened.
 - Partially confirmed uploads cannot use this recovery path because their resume session is bound to the original operation intent.
+
+---
+
+## A-38 — Full-Text Search Is an Index of Searchable Documents, Not a Guess at Binary Meaning
+
+**Status:** IMPLEMENTED IN WORKSPACE-CONTENT-SEARCH WORK
+
+**Category:** Search indexing and data boundaries
+
+### Decision
+- Share-wide search may combine three honest match kinds: file name, relative path and UTF-8 document text.
+- Only formats already classified as editable/searchable text are content-indexed, subject to the same 8 MiB ceiling. Binary extensions are not treated as text merely because some bytes happen to decode.
+- The host maintains a SQLite FTS5 `file_text` index beside the file index. It is rebuilt or backfilled during scans when missing, updated synchronously after committed DocWorkspace writes, removed when a file is deleted, and removed with its file rows when a share is removed.
+- Search responses are bounded, authenticated by the normal device/share rules, and report whether the searchable-file index is complete. Name/path inventory remains the Android fallback when an older or unavailable PC cannot answer content search.
+- Snippets are compact presentation previews, not document excerpts. Newlines may be collapsed and irrelevant leading fragments omitted so the matching context is actually visible in a result row.
+- The FTS index is plaintext at rest like the existing index, cache, version snapshots and verified workspace backups. It is a deliberate local search index, not a new encrypted store.
+
+### Rationale
+A connected workspace is not genuinely manageable if users can search only filenames. At the same time, pretending binary Office/PDF/media bytes are searchable text would be false. The index must be exact about what it covers and must not leak deleted or unshared text through the search surface.
+
+### Trade-offs
+- Text content is duplicated into the local SQLite index, increasing database and backup size for text-heavy workspaces.
+- Office formats, PDFs and other binary documents are still searchable only by name/path unless they are separately exported as text.
+- A crash in the narrow window between a committed write and its FTS update can leave the index briefly stale; filesystem watching and the next scan rebuild it. Search correctness after normal commits is synchronous and tested.

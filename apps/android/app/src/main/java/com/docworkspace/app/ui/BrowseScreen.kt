@@ -79,6 +79,7 @@ import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.RootDto
+import com.docworkspace.app.net.SearchResponse
 import com.docworkspace.app.net.VersionContentDto
 import com.docworkspace.app.net.VersionDto
 import kotlinx.coroutines.Dispatchers
@@ -165,6 +166,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var shareInventoryLoading by remember { mutableStateOf(false) }
     var shareInventoryError by remember { mutableStateOf<String?>(null) }
     var shareInventoryGeneration by remember { mutableStateOf(0) }
+    // Indexed name/path/content results from the PC. Null means unavailable or
+    // not yet answered; the local inventory remains the name-only fallback.
+    var shareContentSearch by remember { mutableStateOf<SearchResponse?>(null) }
+    var shareContentLoading by remember { mutableStateOf(false) }
+    var shareContentError by remember { mutableStateOf<String?>(null) }
+    var shareSearchRefresh by remember { mutableStateOf(0) }
     // Multi-selection is deliberately document-only in this pass: folders can
     // contain unseen descendants, while these batch actions need every affected
     // byte to be visible in the list.
@@ -379,8 +386,36 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         if (shareInventoryRoot != id) {
             shareInventory = null
             shareInventoryError = null
+            shareContentSearch = null
+            shareContentError = null
         }
         if (searchScope == "share" && query.isNotBlank() && id != null) loadShareInventory(id)
+    }
+
+    // Debounce typed searches into one bounded indexed request. Cancellation
+    // keeps an older answer from being presented as the answer to newer text.
+    LaunchedEffect(rootId, searchScope, query, shareSearchRefresh) {
+        val id = rootId
+        val text = query.trim()
+        if (searchScope != "share" || text.isEmpty() || id == null) {
+            shareContentSearch = null
+            shareContentError = null
+            shareContentLoading = false
+            return@LaunchedEffect
+        }
+        shareContentLoading = true
+        shareContentError = null
+        kotlinx.coroutines.delay(350)
+        val result = withContext(Dispatchers.IO) { repo.searchShare(id, text) }
+        shareContentLoading = false
+        result.onSuccess {
+            shareContentSearch = it
+            shareContentError = null
+            loadStates(it.results.map { hit -> hit.toEntry() })
+        }.onFailure {
+            shareContentSearch = null
+            shareContentError = HostFailure.from(it).detail
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -416,6 +451,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     loadDir(id, currentPath.value.joinToString("/"), showLoading = false)
                     if (currentSearchScope.value == "share" && currentQuery.value.isNotBlank()) {
                         loadShareInventory(id, force = true)
+                        shareSearchRefresh += 1
                     }
                     scope.launch {
                         val shares = withContext(Dispatchers.IO) { repo.roots() }
@@ -443,7 +479,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         if (controller.lastSyncedAt != null) {
             val id = rootId
             if (id != null) loadDir(id, path.joinToString("/"))
-            if (searchScope == "share" && id != null) loadShareInventory(id, force = true)
+            if (searchScope == "share" && id != null) {
+                loadShareInventory(id, force = true)
+                shareSearchRefresh += 1
+            }
             loadOffline()
             loadPendingCreates()
         }
@@ -1109,9 +1148,15 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         emptyList()
     }
     val shareSearchActive = searchScope == "share" && needle.isNotEmpty()
-    val shareSearch = remember(shareInventory, query, typeFilter, states, searchScope) {
+    val activeContentSearch = shareContentSearch?.takeIf {
+        shareSearchActive && it.rootId == rootId && it.query == query.trim() && shareContentError == null
+    }
+    val shareSearch = remember(shareInventory, activeContentSearch, query, typeFilter, states, searchScope) {
         if (!shareSearchActive) {
             null
+        } else if (activeContentSearch != null) {
+            val entries = activeContentSearch.results.map { it.toEntry() }.filter { matchesType(it) }
+            Triple(entries, entries.size, activeContentSearch.truncated)
         } else {
             val inventory = shareInventory
             if (inventory == null) {
@@ -1161,8 +1206,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // Missing rows are kept apart from the files that are here now.
     val missingEntries = remember(visibleEntries) { visibleEntries.filter { it.missing } }
     val presentEntries = remember(visibleEntries) { visibleEntries.filterNot { it.missing } }
-    val selectionSource = remember(entries, shareInventory) {
-        (entries + (shareInventory?.files ?: emptyList())).distinctBy { it.relPath }
+    val selectionSource = remember(entries, shareInventory, activeContentSearch) {
+        (entries + (shareInventory?.files ?: emptyList()) + (activeContentSearch?.results?.map { it.toEntry() } ?: emptyList()))
+            .distinctBy { it.relPath }
     }
     val selectedEntries = remember(selectionSource, selectedPaths) {
         selectionSource.filter { it.relPath in selectedPaths && !it.isDir && it.fileId != null }
@@ -1491,6 +1537,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         val id = rootId
                         val folderJob = id?.let { loadDir(it, path.joinToString("/"), showLoading = false) }
                         val inventoryJob = if (searchScope == "share" && id != null) {
+                            shareSearchRefresh += 1
                             loadShareInventory(id, force = true)
                         } else {
                             null
@@ -1549,13 +1596,21 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 if (shareSearchActive) {
                     item(key = "share-search-status") {
                         ShareSearchStatus(
-                            loading = shareInventoryLoading || (shareInventory == null && shareInventoryError == null),
-                            error = shareInventoryError,
-                            inventoryTruncated = shareInventory?.truncated == true,
+                            loading = shareContentLoading || (activeContentSearch == null && shareContentError == null && (shareInventoryLoading || (shareInventory == null && shareInventoryError == null))),
+                            error = if (activeContentSearch == null) shareInventoryError else null,
+                            contentError = shareContentError,
+                            contentSearch = activeContentSearch != null,
+                            contentIndexIncomplete = activeContentSearch?.indexComplete == false,
+                            indexedFiles = activeContentSearch?.indexedFiles ?: 0,
+                            eligibleFiles = activeContentSearch?.eligibleFiles ?: 0,
+                            inventoryTruncated = activeContentSearch == null && shareInventory?.truncated == true,
                             matches = shareSearch?.second ?: 0,
                             shown = presentEntries.size,
                             capped = shareSearch?.third == true,
-                            onRetry = { rootId?.let { loadShareInventory(it, force = true) } },
+                            onRetry = {
+                                shareSearchRefresh += 1
+                                rootId?.let { loadShareInventory(it, force = true) }
+                            },
                         )
                     }
                 }
@@ -2675,6 +2730,7 @@ internal fun browseRowDescription(
             parts += fileDate(entry.mtime)
         }
     }
+    if (!entry.snippet.isNullOrBlank()) parts += "matching text, ${entry.snippet}"
     if (fraction != null) parts += "${(fraction * 100).toInt()} percent complete"
     if (state != null && state != DocState.REMOTE && state != DocState.RECONCILED_WITH_HOST) {
         parts += DocumentStateResolver.label(state)
@@ -2761,6 +2817,16 @@ private fun BrowseRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!entry.snippet.isNullOrBlank()) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    entry.snippet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -3133,6 +3199,11 @@ private fun SelectionAction(
 private fun ShareSearchStatus(
     loading: Boolean,
     error: String?,
+    contentError: String?,
+    contentSearch: Boolean,
+    contentIndexIncomplete: Boolean,
+    indexedFiles: Int,
+    eligibleFiles: Int,
     inventoryTruncated: Boolean,
     matches: Int,
     shown: Int,
@@ -3163,10 +3234,30 @@ private fun ShareSearchStatus(
 
             else -> {
                 Text(
-                    "Whole-share search · $matches match${if (matches == 1) "" else "es"}",
+                    if (contentSearch) {
+                        "Names, paths and document text · $matches match${if (matches == 1) "" else "es"}"
+                    } else {
+                        "Whole-share name/path search · $matches match${if (matches == 1) "" else "es"}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
                 )
+                if (!contentSearch && contentError != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Document text could not be searched, so only names and paths are being matched. $contentError",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Warning,
+                    )
+                }
+                if (contentIndexIncomplete) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "The PC is still preparing text search ($indexedFiles of $eligibleFiles documents). Newly changed documents may be missing yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Warning,
+                    )
+                }
                 if (inventoryTruncated || capped) {
                     Spacer(Modifier.height(2.dp))
                     Text(

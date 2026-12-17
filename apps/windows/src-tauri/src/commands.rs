@@ -339,6 +339,11 @@ pub fn list_dir(root_id: String, dir: String) -> Result<Vec<index::Entry>, Strin
     index::list_dir(&root_id, &dir).map_err(|e| format!("{e:#}"))
 }
 
+#[tauri::command]
+pub fn search_share(root_id: String, query: String) -> Result<index::SearchReport, String> {
+    index::search_documents(&root_id, &query, 100).map_err(|e| format!("{e:#}"))
+}
+
 /// Create an empty text file or folder inside an editable approved share.
 /// This uses the same durable, collision-refusing creation operation as a
 /// phone; the local window is not a privileged path around those rules.

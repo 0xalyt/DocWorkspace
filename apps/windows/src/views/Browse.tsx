@@ -26,6 +26,7 @@ import type {
   EntryChange,
   HostInfo,
   Root,
+  ShareSearchReport,
   VersionInfo,
   WorkspaceStats,
 } from '../types';
@@ -114,6 +115,25 @@ function parentOf(relPath: string): string {
  * First run is a short, honest setup: choose what to share, then pair a phone.
  * Once a folder is shared the same route becomes the daily workspace.
  */
+function searchHitToEntry(hit: ShareSearchReport['results'][number]): Entry {
+  return {
+    kind: 'file',
+    file_id: hit.file_id,
+    rel_path: hit.rel_path,
+    name: hit.name,
+    size: hit.size,
+    rev: hit.rev,
+    content_hash: hit.content_hash,
+    mtime: hit.mtime,
+    editable: hit.editable,
+    capability: hit.capability,
+    mime: hit.mime,
+    missing: false,
+    search_snippet: hit.snippet,
+    match_kind: hit.match_kind,
+  };
+}
+
 export function Browse({
   onOpen,
   notify,
@@ -173,6 +193,16 @@ export function Browse({
   } | null>(null);
   const [shareInventoryLoading, setShareInventoryLoading] = useState(false);
   const [shareInventoryError, setShareInventoryError] = useState<string | null>(null);
+  const [shareContentSearch, setShareContentSearch] = useState<{
+    rootId: string;
+    query: string;
+    entries: Entry[];
+    truncated: boolean;
+    indexComplete: boolean;
+    indexedFiles: number;
+    eligibleFiles: number;
+  } | null>(null);
+  const [shareContentError, setShareContentError] = useState<string | null>(null);
   const [sort, setSort] = useState<SortKey>('name');
   const [filter, setFilter] = useState<FilterKey>('all');
   const [selected, setSelected] = useState<string[]>([]);
@@ -228,6 +258,7 @@ export function Browse({
           .join(' · ');
         setLastScan(detail);
         if (summary.errors.length) setError(summary.errors.join(' · '));
+        setReloadKey((value) => value + 1);
         if (!quiet) notify(`Index updated · ${detail}`, 'success');
       } catch (e) {
         setError(api.errorText(e));
@@ -321,6 +352,8 @@ export function Browse({
   useEffect(() => {
     setShareInventory(null);
     setShareInventoryError(null);
+    setShareContentSearch(null);
+    setShareContentError(null);
   }, [rootId, lastScan, reloadKey]);
 
   const shareSearching = searchScope === 'share' && query.trim().length > 0;
@@ -351,6 +384,46 @@ export function Browse({
       cancelled = true;
     };
   }, [rootId, shareInventory?.rootId, shareSearching]);
+
+  // Content search is deliberately debounced: one bounded indexed request after
+  // typing pauses, never one filesystem scan per keystroke. Results are keyed by
+  // the exact query/root so a slow earlier response cannot masquerade as a newer one.
+  useEffect(() => {
+    if (!shareSearching || !rootId) {
+      setShareContentSearch(null);
+      setShareContentError(null);
+      return;
+    }
+    const needle = query.trim();
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api
+        .searchShare(rootId, needle)
+        .then((report) => {
+          if (cancelled) return;
+          setShareContentSearch({
+            rootId,
+            query: needle,
+            entries: report.results.map(searchHitToEntry),
+            truncated: report.truncated,
+            indexComplete: report.index_complete,
+            indexedFiles: report.indexed_files,
+            eligibleFiles: report.eligible_files,
+          });
+          setShareContentError(null);
+        })
+        .catch((error) => {
+          if (!cancelled) {
+            setShareContentSearch(null);
+            setShareContentError(api.errorText(error));
+          }
+        })
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, rootId, shareSearching, reloadKey]);
 
   useEffect(() => {
     if (!rootId) {
@@ -717,25 +790,47 @@ export function Browse({
     rememberRowCount('files', entries.length);
   }, [entries.length]);
 
-  const searchEntries = shareSearching ? shareInventory?.files ?? [] : entries;
+  const activeContentSearch =
+    shareSearching &&
+    rootId &&
+    shareContentSearch?.rootId === rootId &&
+    shareContentSearch.query === query.trim()
+      ? shareContentSearch
+      : null;
+  const contentSearchActive = Boolean(activeContentSearch) && !shareContentError;
+  const searchEntries = shareSearching
+    ? contentSearchActive
+      ? activeContentSearch?.entries ?? []
+      : shareInventory?.files ?? []
+    : entries;
+  // Loading is derived from missing data, never from a boolean left behind by
+  // a cancelled debounce. A successful empty result is a result; it is not
+  // evidence that the search is still running.
+  const shareSearchLoading = Boolean(
+    shareSearching &&
+      !activeContentSearch &&
+      shareInventory?.rootId !== rootId &&
+      !shareInventoryError,
+  );
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return searchEntries
+    const filtered = searchEntries
       .filter(
         (entry) =>
+          contentSearchActive ||
           !needle ||
           entry.name.toLowerCase().includes(needle) ||
           (shareSearching && entry.rel_path.toLowerCase().includes(needle)),
       )
-      .filter((entry) => matchesFilter(entry, filter))
-      .slice()
-      .sort((a, b) => {
-        if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-        if (sort === 'newest') return b.mtime - a.mtime;
-        if (sort === 'size') return b.size - a.size;
-        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
-      });
-  }, [searchEntries, filter, query, shareSearching, sort]);
+      .filter((entry) => matchesFilter(entry, filter));
+    if (contentSearchActive) return filtered;
+    return filtered.slice().sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+      if (sort === 'newest') return b.mtime - a.mtime;
+      if (sort === 'size') return b.size - a.size;
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    });
+  }, [searchEntries, filter, query, shareSearching, sort, contentSearchActive]);
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedEntries = useMemo(
@@ -1378,7 +1473,22 @@ export function Browse({
           {shareSearching && shareInventoryError ? (
             <Banner tone="warning">The whole share could not be searched. {shareInventoryError}</Banner>
           ) : null}
-          {shareSearching && !shareInventoryLoading && shareInventory?.truncated ? (
+          {shareSearching && shareContentError ? (
+            <Banner tone="warning">
+              Document contents could not be searched, so only file names and paths are being matched. {shareContentError}
+            </Banner>
+          ) : null}
+          {shareSearching && activeContentSearch && !activeContentSearch.indexComplete ? (
+            <Banner tone="warning">
+              The PC is still preparing text search ({activeContentSearch.indexedFiles} of {activeContentSearch.eligibleFiles} documents). Newly changed documents may be missing yet.
+            </Banner>
+          ) : null}
+          {shareSearching && activeContentSearch?.truncated ? (
+            <Banner tone="warning">
+              Many documents match. Showing the first {activeContentSearch.entries.length}; make the search more specific.
+            </Banner>
+          ) : null}
+          {shareSearching && !contentSearchActive && !shareInventoryLoading && shareInventory?.truncated ? (
             <Banner tone="warning">
               This share is large, so search is limited to the first {plural(shareInventory.files.length, 'indexed file')}.
             </Banner>
@@ -1566,7 +1676,7 @@ export function Browse({
             </div>
           ) : loading ? (
             <SkeletonRows rows={5} countKey="files" />
-          ) : shareSearching && shareInventoryLoading ? (
+          ) : shareSearching && shareSearchLoading ? (
             <div className="share-search-loading" role="status">
               <Spinner />
               Searching every folder in this share…
@@ -1621,7 +1731,7 @@ export function Browse({
                     key={entry.rel_path}
                     role="row"
                     data-row-path={entry.rel_path}
-                    className={`doc-row ${isSelected ? 'is-selected' : ''}`}
+                    className={`doc-row ${isSelected ? 'is-selected' : ''} ${entry.search_snippet ? 'has-snippet' : ''}`}
                     onClick={(event) => selectRow(entry, index, event)}
                     onDoubleClick={() => void openEntry(entry)}
                     onContextMenu={(event) => {
@@ -1665,12 +1775,17 @@ export function Browse({
                         ) : entry.kind === 'file' && !entry.file_id ? (
                           <span className="item-sub">Indexing…</span>
                         ) : (
-                          <span className={`item-sub row-purpose ${shareSearching ? 'share-path' : ''}`}>
-                            {shareSearching && parentOf(entry.rel_path)
-                              ? `${parentOf(entry.rel_path)} · `
-                              : ''}
-                            {kindLabel(entry)} · {timeAgo(entry.mtime)}
-                          </span>
+                          <>
+                            <span className={`item-sub row-purpose ${shareSearching ? 'share-path' : ''}`}>
+                              {shareSearching && parentOf(entry.rel_path)
+                                ? `${parentOf(entry.rel_path)} · `
+                                : ''}
+                              {kindLabel(entry)} · {timeAgo(entry.mtime)}
+                            </span>
+                            {entry.search_snippet ? (
+                              <span className="item-sub search-snippet">{entry.search_snippet}</span>
+                            ) : null}
+                          </>
                         )}
                       </span>
                     </span>

@@ -84,6 +84,9 @@ data class EntryDto(
     @SerializedName("mime") val mime: String = "",
     /** Still known to the PC, but gone from disk there. */
     @SerializedName("missing") val missing: Boolean = false,
+    /** Populated only for rows returned by share-wide content search. */
+    @SerializedName("snippet") val snippet: String? = null,
+    @SerializedName("match_kind") val matchKind: String = "",
 ) {
     val isDir: Boolean get() = kind == "folder"
 
@@ -94,6 +97,51 @@ data class EntryDto(
     }
 }
 
+
+data class SearchHitDto(
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("rel_path") val relPath: String = "",
+    @SerializedName("name") val name: String = "",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("content_hash") val contentHash: String = "",
+    @SerializedName("mtime") val mtime: Long = 0,
+    @SerializedName("editable") val editable: Boolean = false,
+    @SerializedName("capability") val capability: String = "",
+    @SerializedName("mime") val mime: String = "",
+    @SerializedName("match_kind") val matchKind: String = "",
+    @SerializedName("snippet") val snippet: String? = null,
+) {
+    fun toEntry(): EntryDto = EntryDto(
+        fileId = fileId,
+        name = name,
+        relPath = relPath,
+        kind = "file",
+        size = size,
+        rev = rev,
+        contentHash = contentHash,
+        mtime = mtime,
+        editable = editable,
+        capability = capability,
+        mime = mime,
+        missing = false,
+        snippet = snippet,
+        matchKind = matchKind,
+    )
+}
+
+data class SearchResponse(
+    @SerializedName("root_id") val rootId: String = "",
+    @SerializedName("query") val query: String = "",
+    @SerializedName("total") val total: Int = 0,
+    @SerializedName("truncated") val truncated: Boolean = false,
+    @SerializedName("eligible_files") val eligibleFiles: Int = 0,
+    @SerializedName("indexed_files") val indexedFiles: Int = 0,
+    @SerializedName("index_complete") val indexComplete: Boolean = true,
+    @SerializedName("results") private val resultsRaw: List<SearchHitDto>? = null,
+) {
+    val results: List<SearchHitDto> get() = resultsRaw ?: emptyList()
+}
 
 /** Small aggregate freshness hint for one share; never a substitute for hash verification. */
 data class IndexStateDto(

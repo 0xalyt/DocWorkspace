@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,36 @@ fn unchanged_by_metadata(
         && size == indexed_size
         && mtime == indexed_mtime
         && (has_version || size > SNAPSHOT_MAX_BYTES)
+}
+
+/// Content indexing is part of knowing a file, but only for formats that are
+/// genuinely UTF-8 editable/searchable. Binary files are deliberately absent
+/// rather than full of lossy bytes.
+fn needs_text_index(rel_path: &str, size: i64) -> bool {
+    is_text_editable(rel_path, size)
+}
+
+pub(crate) fn update_text_index(conn: &Connection, file_id: &str, rel_path: &str, path: &Path, size: i64) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM file_text WHERE file_id = ?1", [file_id])?;
+    if !needs_text_index(rel_path, size) {
+        return Ok(());
+    }
+    // Even invalid UTF-8 gets an empty row after being examined. That row is
+    // the proof that a later unchanged scan does not have to keep rereading a
+    // binary-looking file merely because its extension says text.
+    let text = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default();
+    conn.execute(
+        "INSERT INTO file_text (file_id, content) VALUES (?1, ?2)",
+        params![file_id, text],
+    )?;
+    Ok(())
+}
+
+fn remove_text_index(conn: &Connection, file_id: &str) {
+    let _ = conn.execute("DELETE FROM file_text WHERE file_id = ?1", [file_id]);
 }
 
 /// Ordinary edit/scan snapshots are capped so version history cannot silently
@@ -605,6 +635,10 @@ pub fn remove_roots(root_ids: &[String]) -> Result<()> {
             "DELETE FROM ops WHERE file_id IN (SELECT id FROM files WHERE root_id = ?1)",
             [root_id],
         )?;
+        conn.execute(
+            "DELETE FROM file_text WHERE file_id IN (SELECT id FROM files WHERE root_id = ?1)",
+            [root_id],
+        )?;
         conn.execute("DELETE FROM files WHERE root_id = ?1", [root_id])?;
         conn.execute("DELETE FROM resource_devices WHERE root_id = ?1", [root_id])?;
         conn.execute("DELETE FROM roots WHERE id = ?1", [root_id])?;
@@ -726,6 +760,7 @@ fn remap_index_paths(
         };
     for (id, path) in gone {
         if path == new_rel || path.starts_with(&dest_prefix) {
+            remove_text_index(&conn, &id);
             let _ = conn.execute("DELETE FROM files WHERE id = ?1", [&id]);
         }
     }
@@ -763,7 +798,15 @@ fn remap_index_paths(
                 params![next, db::now_ms(), id],
             )
         };
+        let extension_changed = path == old_rel
+            && Path::new(&path).extension() != Path::new(&next).extension();
         result?;
+        // Renaming notes.txt to notes.bin changes whether those bytes are a
+        // searchable document at all. Drop the old index row; the next scan
+        // rebuilds it only when the new extension is genuinely searchable.
+        if extension_changed {
+            remove_text_index(&conn, &id);
+        }
     }
     Ok(())
 }
@@ -1015,6 +1058,7 @@ pub fn delete_entry(root_id: &str, rel_path: &str) -> Result<DeleteResult> {
             "UPDATE files SET deleted = 1, deleted_kind = 'api', updated_at = ?1 WHERE id = ?2",
             params![db::now_ms(), file.id],
         );
+        remove_text_index(&conn, &file.id);
     }
     util::flush_dir(parent);
     Ok(DeleteResult {
@@ -1165,6 +1209,7 @@ pub fn prove_entry_change(
                     "UPDATE files SET deleted = 1, deleted_kind = 'api', updated_at = ?1 WHERE id = ?2",
                     params![db::now_ms(), file.id],
                 );
+                remove_text_index(&conn, &file.id);
             }
             Ok(Some(serde_json::json!({
                 "rel_path": rel,
@@ -1214,6 +1259,256 @@ pub fn is_text_editable(rel_path: &str, size: i64) -> bool {
         "hpp", "go", "sh", "sql", "cfg", "conf", "tex", "rst",
     ];
     TEXT.contains(&ext.as_str()) && size <= 8 * 1024 * 1024
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct SearchHit {
+    pub file_id: String,
+    pub rel_path: String,
+    pub name: String,
+    pub size: i64,
+    pub rev: i64,
+    pub content_hash: String,
+    pub mtime: i64,
+    pub editable: bool,
+    pub capability: String,
+    pub mime: String,
+    /// name, content or both. Name matches are path-aware; content matches are UTF-8 text only.
+    pub match_kind: String,
+    pub snippet: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct SearchReport {
+    pub root_id: String,
+    pub query: String,
+    pub total: usize,
+    pub truncated: bool,
+    pub eligible_files: usize,
+    pub indexed_files: usize,
+    pub index_complete: bool,
+    pub results: Vec<SearchHit>,
+}
+
+pub(crate) fn fts_query(raw: &str) -> Option<String> {
+    let mut terms = Vec::new();
+    let mut current = String::new();
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            current.extend(ch.to_lowercase());
+        } else if !current.is_empty() {
+            terms.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        terms.push(current);
+    }
+    if terms.is_empty() {
+        return None;
+    }
+    Some(
+        terms
+            .into_iter()
+            .take(8)
+            .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn escape_like(raw: &str) -> String {
+    raw.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// Snippets are row previews, not document excerpts. Collapse Markdown/code
+/// newlines so the first blank line cannot consume the whole two-line row
+/// before the matching term becomes visible.
+fn compact_search_snippet(raw: Option<String>, query: &str) -> Option<String> {
+    let compact = raw
+        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|text| !text.is_empty())?;
+    // FTS may join the document's opening heading to the matching fragment
+    // with an ellipsis. On a two-line phone row that heading can consume every
+    // visible pixel. When the latter fragment contains the query, lead with it.
+    if let Some(at) = compact.find('…') {
+        let after = compact[at + '…'.len_utf8()..].trim_start();
+        let after_lower = after.to_lowercase();
+        let matches_after = query
+            .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+            .filter(|term| !term.is_empty())
+            .any(|term| after_lower.contains(&term.to_lowercase()));
+        if matches_after && !after.is_empty() {
+            return Some(format!("…{after}"));
+        }
+    }
+    Some(compact)
+}
+
+fn search_hit_from_parts(
+    file_id: String,
+    rel_path: String,
+    name: String,
+    size: i64,
+    rev: i64,
+    content_hash: String,
+    mtime: i64,
+    match_kind: &str,
+    snippet: Option<String>,
+) -> SearchHit {
+    SearchHit {
+        editable: is_editable_public(&rel_path, size),
+        capability: capability_for(&name).to_string(),
+        mime: mime_for(&name).to_string(),
+        file_id,
+        rel_path,
+        name,
+        size,
+        rev,
+        content_hash,
+        mtime,
+        match_kind: match_kind.to_string(),
+        snippet,
+    }
+}
+
+/// Combined share-wide name/path and UTF-8 content search. Rows come only
+/// from the already approved root; callers still enforce per-device access.
+pub fn search_documents(root_id: &str, raw_query: &str, limit: usize) -> Result<SearchReport> {
+    let query = raw_query.trim().to_string();
+    let conn = db::db().read()?;
+    let limit = limit.clamp(1, 200);
+    let mut results = HashMap::<String, SearchHit>::new();
+    let mut had_extra = false;
+
+    if !query.is_empty() {
+        let like = format!("%{}%", escape_like(&query.to_lowercase()));
+        let mut stmt = conn.prepare(
+            "SELECT id, rel_path, name, size, rev, content_hash, mtime
+             FROM files
+             WHERE root_id = ?1 AND deleted = 0
+               AND (LOWER(name) LIKE ?2 ESCAPE '\\' OR LOWER(rel_path) LIKE ?2 ESCAPE '\\')
+             ORDER BY LOWER(name) LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![root_id, like, limit + 1], |row| {
+            Ok(search_hit_from_parts(
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                "name",
+                None,
+            ))
+        })?;
+        let mut count = 0usize;
+        for hit in rows.flatten() {
+            count += 1;
+            if count <= limit {
+                results.insert(hit.file_id.clone(), hit);
+            }
+        }
+        had_extra = had_extra || count > limit;
+    }
+
+    if let Some(fts) = fts_query(&query) {
+        let mut stmt = conn.prepare(
+            "SELECT f.id, f.rel_path, f.name, f.size, f.rev, f.content_hash, f.mtime,
+                    snippet(file_text, 1, '', '', '…', 8), bm25(file_text)
+             FROM file_text
+             JOIN files f ON f.id = file_text.file_id
+             WHERE file_text MATCH ?1 AND f.root_id = ?2 AND f.deleted = 0
+             ORDER BY bm25(file_text)
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![fts, root_id, limit + 1], |row| {
+            let file_id: String = row.get(0)?;
+            let rel_path: String = row.get(1)?;
+            let name: String = row.get(2)?;
+            let size: i64 = row.get(3)?;
+            let rev: i64 = row.get(4)?;
+            let content_hash: String = row.get(5)?;
+            let mtime: i64 = row.get(6)?;
+            let snippet: Option<String> = compact_search_snippet(row.get(7)?, &query);
+            Ok((
+                file_id.clone(),
+                search_hit_from_parts(
+                    file_id,
+                    rel_path,
+                    name,
+                    size,
+                    rev,
+                    content_hash,
+                    mtime,
+                    "content",
+                    snippet,
+                ),
+            ))
+        })?;
+        let mut count = 0usize;
+        for row in rows.flatten() {
+            count += 1;
+            if count > limit {
+                continue;
+            }
+            let (file_id, hit) = row;
+            if let Some(existing) = results.get_mut(&file_id) {
+                existing.match_kind = "both".into();
+                existing.snippet = hit.snippet;
+            } else {
+                results.insert(file_id, hit);
+            }
+        }
+        had_extra = had_extra || count > limit;
+    }
+
+    let mut ordered: Vec<SearchHit> = results.into_values().collect();
+    ordered.sort_by(|a, b| {
+        fn priority(hit: &SearchHit) -> u8 {
+            match hit.match_kind.as_str() {
+                "both" => 0,
+                "name" => 1,
+                _ => 2,
+            }
+        }
+        priority(a)
+            .cmp(&priority(b))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.rel_path.cmp(&b.rel_path))
+    });
+    had_extra = had_extra || ordered.len() > limit;
+    ordered.truncate(limit);
+
+    let mut stmt = conn.prepare("SELECT id, rel_path, size FROM files WHERE root_id = ?1 AND deleted = 0")?;
+    let eligible_rows = stmt.query_map([root_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+    })?;
+    let mut eligible = 0usize;
+    let mut indexed = 0usize;
+    let mut index_probe = conn.prepare("SELECT 1 FROM file_text WHERE file_id = ?1")?;
+    for row in eligible_rows.flatten() {
+        let (file_id, rel_path, size) = row;
+        if needs_text_index(&rel_path, size) {
+            eligible += 1;
+            if index_probe.exists([&file_id])? {
+                indexed += 1;
+            }
+        }
+    }
+
+    Ok(SearchReport {
+        root_id: root_id.to_string(),
+        query,
+        total: ordered.len(),
+        truncated: had_extra,
+        eligible_files: eligible,
+        indexed_files: indexed,
+        index_complete: eligible == indexed,
+        results: ordered,
+    })
 }
 
 /// A scan hashes the whole approved tree. Manual scans queue behind each other;
@@ -1348,12 +1643,14 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
         size: i64,
         mtime: i64,
         has_version: bool,
+        has_text: bool,
     }
     let mut known: std::collections::HashMap<String, Known> = std::collections::HashMap::new();
     if let Ok(conn) = db::db().read() {
         if let Ok(mut stmt) = conn.prepare(
             "SELECT f.id, f.rel_path, f.size, f.mtime,
-                    EXISTS(SELECT 1 FROM versions v WHERE v.file_id = f.id)
+                    EXISTS(SELECT 1 FROM versions v WHERE v.file_id = f.id),
+                    EXISTS(SELECT 1 FROM file_text ft WHERE ft.file_id = f.id)
              FROM files f WHERE f.root_id = ?1 AND f.deleted = 0",
         ) {
             if let Ok(rows) = stmt.query_map([&root.root_id], |row| {
@@ -1363,9 +1660,10 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                     row.get::<_, i64>(2)?,
                     row.get::<_, i64>(3)?,
                     row.get::<_, i64>(4)? != 0,
+                    row.get::<_, i64>(5)? != 0,
                 ))
             }) {
-                for (id, rel, size, mtime, has_version) in rows.flatten() {
+                for (id, rel, size, mtime, has_version, has_text) in rows.flatten() {
                     known.insert(
                         rel,
                         Known {
@@ -1373,6 +1671,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                             size,
                             mtime,
                             has_version,
+                            has_text,
                         },
                     );
                 }
@@ -1408,13 +1707,14 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 .unwrap_or(0);
             let mut unchanged_id: Option<String> = None;
             if let Some(previous) = known.get(rel.as_str()) {
+                let text_ready = !needs_text_index(&rel, size) || previous.has_text;
                 if unchanged_by_metadata(
                     size,
                     mtime,
                     previous.size,
                     previous.mtime,
                     previous.has_version,
-                ) {
+                ) && text_ready {
                     unchanged_id = Some(previous.id.clone());
                 }
             }
@@ -1500,6 +1800,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 // Keep a restorable copy from the moment a file is first seen,
                 // so a file that vanishes later is never unrecoverable.
                 record_safety_snapshot(&tx, &id, 1, &hash, size, path);
+                update_text_index(&tx, &id, &rel, path, size)?;
                 seen.push((id, rel));
                 files += 1;
                 changed += 1;
@@ -1512,6 +1813,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                         params![name, size, rev + 1, hash, mtime, db::now_ms(), id],
                     )?;
                     record_safety_snapshot(&tx, &id, rev + 1, &hash, size, path);
+                    update_text_index(&tx, &id, &rel, path, size)?;
                     changed += 1;
                 } else {
                     // Same content: keep the revision, refresh metadata only.
@@ -1522,6 +1824,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                     // Covers a database upgraded from a build that never kept
                     // snapshots: the first scan gives every file one.
                     record_safety_snapshot(&tx, &id, rev, &current_hash, size, path);
+                    update_text_index(&tx, &id, &rel, path, size)?;
                 }
                 seen.push((id, rel));
                 files += 1;
@@ -1549,6 +1852,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 "UPDATE files SET deleted = 1, deleted_kind = 'vanished', updated_at = ?1 WHERE id = ?2",
                 params![db::now_ms(), id],
             )?;
+            remove_text_index(&tx, &id);
             removed += 1;
         }
     }
@@ -2130,7 +2434,7 @@ pub fn register_new_file(root_id: &str, rel_path: &str, size: i64, hash: &str) -
 
 #[cfg(test)]
 mod tests {
-    use super::{is_text_editable, unchanged_by_metadata, SNAPSHOT_MAX_BYTES};
+    use super::{compact_search_snippet, escape_like, fts_query, is_text_editable, unchanged_by_metadata, SNAPSHOT_MAX_BYTES};
 
     /// Guards the reconciliation fast path. Losing this check silently returns
     /// to reading every byte of every approved folder on every pass, which is
@@ -2177,6 +2481,37 @@ mod tests {
             super::mime_for("letter.docx").contains("wordprocessingml"),
             true
         );
+    }
+
+    #[test]
+    fn fts_queries_are_sanitized_prefix_terms() {
+        assert_eq!(fts_query("meeting notes"), Some("\"meeting\"* \"notes\"*".to_string()));
+        assert_eq!(fts_query("alpha-beta_gamma"), Some("\"alpha\"* \"beta_gamma\"*".to_string()));
+        assert_eq!(fts_query("***"), None);
+        assert_eq!(fts_query("  "), None);
+        // More than eight terms are discarded rather than turning a paste into
+        // an unbounded FTS expression.
+        assert_eq!(
+            fts_query("one two three four five six seven eight nine"),
+            Some("\"one\"* \"two\"* \"three\"* \"four\"* \"five\"* \"six\"* \"seven\"* \"eight\"*".to_string())
+        );
+    }
+
+    #[test]
+    fn like_patterns_escape_wildcards() {
+        assert_eq!(escape_like("100%"), "100\\%");
+        assert_eq!(escape_like("a_b"), "a\\_b");
+        assert_eq!(escape_like("c\\d"), "c\\\\d");
+    }
+
+    #[test]
+    fn search_snippets_are_single_line_previews() {
+        assert_eq!(
+            compact_search_snippet(Some("# Title\n\n…needle in context\n".into()), "needle").as_deref(),
+            Some("…needle in context")
+        );
+        assert_eq!(compact_search_snippet(Some("   \n\t  ".into()), "needle"), None);
+        assert_eq!(compact_search_snippet(None, "needle"), None);
     }
 
     #[test]
