@@ -97,6 +97,7 @@ import com.docworkspace.app.core.LivePollTiming
 import com.docworkspace.app.core.TextEdit
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.Repository
+import com.docworkspace.app.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -332,6 +333,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 baseline = pending
                 savedAt = System.currentTimeMillis()
                 state = withContext(Dispatchers.IO) { repo.stateFor(target.fileId) }
+                controller.scheduleDraftAutosync(target.fileId)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -526,30 +528,43 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         }
     }
 
+    /**
+     * Push one exact snapshot. The draft journal stays authoritative while the
+     * network round trip is in flight; newer typing is rebased after the host's
+     * answer rather than editing the frozen operation.
+     */
+    suspend fun performSend(snapshot: String): SyncEngine.Report {
+        val report = withContext(Dispatchers.IO) {
+            repo.saveDraftAndQueue(target.fileId, baseRev, snapshot)
+        }
+        baseline = snapshot
+        val cached = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+        if (cached != null) baseRev = cached.rev
+        // If typing continued while the operation was in flight, the newer
+        // text must be based on the revision Windows just committed.
+        if (field.text != snapshot) {
+            withContext(Dispatchers.IO) { repo.saveDraft(target.fileId, baseRev, field.text) }
+        }
+        if (report.applied > 0) {
+            // This timestamp is user-facing proof of the Windows commit.
+            // Reusing the earlier local-autosave time would backdate the
+            // moment the original file was actually saved.
+            savedAt = System.currentTimeMillis()
+        }
+        refreshState()
+        return report
+    }
+
     fun send() {
         if (busy || !editable) return
         val snapshot = field.text
         busy = true
         scope.launch {
-            val report = withContext(Dispatchers.IO) {
-                repo.saveDraftAndQueue(target.fileId, baseRev, snapshot)
+            val report = try {
+                performSend(snapshot)
+            } finally {
+                busy = false
             }
-            baseline = snapshot
-            val cached = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
-            if (cached != null) baseRev = cached.rev
-            // If typing continued while the operation was in flight, the newer
-            // text must be based on the revision Windows just committed.
-            if (field.text != snapshot) {
-                withContext(Dispatchers.IO) { repo.saveDraft(target.fileId, baseRev, field.text) }
-            }
-            if (report.applied > 0) {
-                // This timestamp is user-facing proof of the Windows commit.
-                // Reusing the earlier local-autosave time would backdate the
-                // moment the original file was actually saved.
-                savedAt = System.currentTimeMillis()
-            }
-            refreshState()
-            busy = false
             if (report.conflicts > 0) {
                 haptic(HapticFeedbackType.LongPress)
                 controller.setNotice(
@@ -1019,13 +1034,6 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (savedAt != null && !dirty && editable) {
-                    Text(
-                        clock(savedAt!!),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DocColors.Faint,
-                    )
-                }
             }
         }
 

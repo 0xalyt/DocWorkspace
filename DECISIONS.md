@@ -1199,3 +1199,20 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 **Why.** Empty attribution meant “we do not know,” but new scan snapshots are not unknown: the host observed and preserved them. Calling them unknown trains people to distrust ordinary PC-side editing and makes real unattributed history less meaningful.
 
 **Boundary.** “This PC” describes the observer/preserver, not proof of which human or program typed the bytes. It must not be presented as forensic authorship.
+
+---
+
+## A-51 — Foreground text drafts autosend after an idle debounce
+
+**Decision.** Once editor text has been durably written to the draft journal and typing has been quiet for `AutoSyncPolicy.IDLE_MS`, the phone queues and pushes that draft automatically while it is connected. The debounce belongs to `AppController`, not the editor composable, so leaving the editor does not cancel the send. Manual **Send to Windows** remains available as an explicit immediate action.
+
+**Safety rules.**
+
+- Automatic send is only for ordinary push states. Conflicts, unknown outcomes, host rejection, deletion, in-flight operations and a user sync pause keep their existing explicit surfaces.
+- A newer keystroke invalidates only a debounce that has not started; it never cancels an in-flight push, whose operation id and outcome recovery remain the safety boundary.
+- Automatic pushes respect the ordinary retry backoff; reconnection and explicit user sends may force a fresh attempt, but offline typing must not burn the bounded automatic retry budget.
+- Automatic success is quiet; conflicts and failures become persistent state/banners rather than modal interruptions.
+- A new draft normally keeps the editor caller's base revision. It may advance to the cache revision only when process-local evidence proves that exact cache revision came from this phone's own reconciled commit; a cache advanced by the PC or a background pull never silently rebases text the person has not seen. An existing draft never changes its divergence base merely because later autosync or PC activity advanced the cache.
+- This is foreground/editor autosend, not a collaborative merge protocol and not a guarantee for edits made after process death; the journal/outbox recovery path remains the durability boundary.
+
+**Why.** Saving locally but waiting for a manual send made the phone feel like a transfer tool rather than a live workspace. The debounce is short enough to feel automatic while still batching ordinary typing pauses and avoiding one host revision per keystroke.

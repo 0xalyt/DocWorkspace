@@ -1135,16 +1135,29 @@ class Repository(
                 return false
             }
         }
+        // The caller's remembered revision can be older than the cache after a
+        // quiet autosync commits in the background. Use the newer cache revision
+        // only when this phone's own reconciled commit proves that the open
+        // editor really was based on it. If the cache advanced any other way,
+        // the caller's older base is essential divergence evidence and must
+        // produce a conflict rather than silently rebase text the person never
+        // saw. Once a draft exists its base is already that evidence.
+        val existingDraft = db.draftDao().find(fileId)
+        val effectiveBaseRev = when {
+            existingDraft != null -> existingDraft.baseRev
+            confirmed != null && LocalCommitTracker.current(fileId) == confirmed.rev -> confirmed.rev
+            else -> baseRev
+        }
         val meta = files.journalMetaFile(fileId)
         val recordedBaseRev = runCatching { meta.readText().trim().toLongOrNull() }.getOrNull()
-        if (recordedBaseRev != baseRev) {
-            files.writeAtomicSynced(meta, baseRev.toString())
+        if (recordedBaseRev != effectiveBaseRev) {
+            files.writeAtomicSynced(meta, effectiveBaseRev.toString())
         }
         files.writeAtomicSynced(files.journalFile(fileId), contentBytes)
         db.draftDao().upsert(
             DraftEntity(
                 fileId = fileId,
-                baseRev = baseRev,
+                baseRev = effectiveBaseRev,
                 content = content,
                 updatedAt = System.currentTimeMillis(),
             ),
@@ -1212,11 +1225,15 @@ class Repository(
         appContext.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
             .getBoolean("sync_paused", false)
 
-    /** Queues a snapshot of the current draft and syncs. */
+    /**
+     * Queues the current durable draft and syncs it as automatic work. Manual
+     * sends use [saveDraftAndQueue] with force; this path must respect retry
+     * backoff so offline typing cannot burn the bounded attempt budget.
+     */
     suspend fun queueAndSync(fileId: String): SyncEngine.Report = withContext(Dispatchers.IO) {
         val queued = draftLock.withLock { enqueueDraftLocked(fileId) }
         if (!queued) SyncEngine.Report(0, 0, 0, 0, "Nothing to sync")
-        else engine.syncPending(force = true)
+        else engine.syncPending()
     }
 
     /**

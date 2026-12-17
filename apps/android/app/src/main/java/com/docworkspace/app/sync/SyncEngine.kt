@@ -11,6 +11,7 @@ import com.docworkspace.app.data.ConflictEntity
 import com.docworkspace.app.data.DraftEntity
 import com.docworkspace.app.data.DraftJournalLock
 import com.docworkspace.app.data.FileStore
+import com.docworkspace.app.data.LocalCommitTracker
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.data.OutboxPayload
@@ -725,6 +726,11 @@ class SyncEngine(
             pinned = false,
             pinReason = null,
         )
+        // Publish the local-commit proof before the cache revision becomes
+        // visible. A journal writer in the narrow gap must either see both
+        // facts or neither; seeing the new revision without the proof would
+        // recreate the false conflict this tracker prevents.
+        LocalCommitTracker.record(op.fileId, newRev)
         db.cacheDao().upsert(
             base.copy(
                 rev = newRev,
