@@ -105,16 +105,14 @@ class SyncEngine(
         val pushed = syncPendingLocked(force)
         if (client == null) return pushed
         val pulled = pullChanges(client)
-        val message = when {
-            pushed.applied > 0 && pulled.updated > 0 ->
-                "${pushed.applied} sent to PC · ${pulled.updated} updated from PC"
-            pushed.applied > 0 -> pushed.message
-            pulled.updated > 0 -> "${pulled.updated} updated from PC"
-            pulled.deleted > 0 -> "${pulled.deleted} removed on the PC"
-            pushed.message != null -> pushed.message
-            pulled.failed > 0 -> "Could not check every file — retry when the PC is reachable"
-            else -> null
-        }
+        val message = SyncOutcome.combinedMessage(
+            pushMessage = pushed.message,
+            applied = pushed.applied,
+            pulledUpdated = pulled.updated,
+            pulledDeleted = pulled.deleted,
+            pullFailed = pulled.failed,
+            pushAttention = pushed.conflicts > 0 || pushed.unknown > 0 || pushed.failed > 0 || pushed.waiting > 0,
+        )
         return pushed.copy(
             failed = pushed.failed + pulled.failed,
             message = message,
@@ -424,8 +422,10 @@ class SyncEngine(
 
     private suspend fun markHostDeleted(entry: CacheEntry): Refresh {
         // The PC no longer has this file. Keep local bytes, but stop claiming
-        // they are current.
-        if (!entry.hostDeleted) db.cacheDao().upsert(entry.copy(hostDeleted = true))
+        // they are current. Only the transition is news; repeating the same
+        // alarm on every sync would teach people to ignore a real deletion.
+        if (entry.hostDeleted) return Refresh.UNCHANGED
+        db.cacheDao().upsert(entry.copy(hostDeleted = true))
         return Refresh.DELETED
     }
 
