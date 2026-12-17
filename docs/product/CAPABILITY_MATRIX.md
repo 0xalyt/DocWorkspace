@@ -65,7 +65,7 @@ Verified 2026-12-08 on: Windows release binary `app.exe` (Tauri, embedded assets
 | Durable outbox with states | **Works** | `outbox(state, attempts, lastError)`; `SyncOutcome` tests |
 | Idempotent operations | **Works** | `op_id` reuse returns the same file |
 | Hash verification on push/pull | **Works** | blake3 + sha256 headers |
-| Resumable transfers | **Works** | Imports above 40 MiB resume from host-confirmed bytes; downloads above 64 MiB use ranged chunks, fsynced progress and end-to-end SHA-256 |
+| Resumable transfers | **Works** | Binary imports and replacements above 40 MiB resume from host-confirmed bytes; downloads above 64 MiB use ranged chunks, fsynced progress and end-to-end SHA-256 |
 | Whole-share mirror (download all) | **Works** | `MirrorEngine`, `mirrors` table |
 | Windows → phone change detection | **Partial** | On demand, plus periodic sync; no push channel |
 | Version history | **Works on Windows** (20 revisions/file, blake3, restore) | `versions`, `prune_versions`, `restore_version` |

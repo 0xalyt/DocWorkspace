@@ -5,6 +5,7 @@ import com.docworkspace.app.core.DownloadProgressCodec
 import com.docworkspace.app.core.PartialDownloadName
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 /**
  * All local bytes live under one directory with a fixed layout, so storage
@@ -161,6 +162,42 @@ class FileStore(context: Context) {
         }
         promote(temp, target)
         syncDirectory(target.parentFile)
+    }
+
+    /**
+     * Copy bytes into place only after the complete temporary copy matches the
+     * expected SHA-256. A corrupt or mutated source never replaces the previous
+     * verified target. Returns the copied hash for cache metadata.
+     */
+    fun copyAtomicVerifiedSynced(source: File, target: File, expectedSha256: String): String {
+        target.parentFile?.mkdirs()
+        val temp = tempFor(target)
+        try {
+            copySynced(source, temp)
+            val actual = sha256Hex(temp)
+            if (expectedSha256.length == 64 && !actual.equals(expectedSha256, ignoreCase = true)) {
+                throw java.io.IOException("the copied bytes did not match their integrity hash")
+            }
+            promote(temp, target)
+            syncDirectory(target.parentFile)
+            return actual
+        } catch (error: Exception) {
+            temp.delete()
+            throw error
+        }
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Durable write: fsync before returning, so a crash cannot lose the draft. */

@@ -190,12 +190,12 @@ class HostApi(
         FileMetaBatchResponse::class.java,
     )
 
-    fun versions(fileId: String): List<VersionDto> = ApiJson.decode(
+    fun versions(fileId: String): VersionsResponse = ApiJson.decode(
         "/v1/file/$fileId/versions",
         get("/v1/file/$fileId/versions"),
         gson,
         VersionsResponse::class.java,
-    ).versions
+    )
 
     fun versionContent(versionId: String): VersionContentDto = ApiJson.decode(
         "/v1/version/$versionId",
@@ -564,12 +564,15 @@ class HostApi(
     fun pushBinaryCreateOp(op: OpPushRequest, payload: File): OpResult = pushBinaryOp(op, payload)
 
     /** Starts or resumes one immutable binary create upload. */
-    fun initiateUpload(request: UploadInitiateRequest): UploadStateDto = ApiJson.decode(
-        "/v1/uploads",
-        post("/v1/uploads", gson.toJson(request)),
-        gson,
-        UploadStateDto::class.java,
-    )
+    fun initiateUpload(request: UploadInitiateRequest): UploadStateDto {
+        val path = if (request.kind == "replace_content") "/v1/replacement-uploads" else "/v1/uploads"
+        return ApiJson.decode(
+            path,
+            post(path, gson.toJson(request)),
+            gson,
+            UploadStateDto::class.java,
+        )
+    }
 
     /**
      * Streams exactly [length] payload bytes starting at [offset]. Unlike the

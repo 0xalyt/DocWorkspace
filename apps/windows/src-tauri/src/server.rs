@@ -173,6 +173,10 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/version/:version_id", get(version_content))
         .route("/v1/version/:version_id/restore", post(restore_version))
         .route("/v1/uploads", post(initiate_upload))
+        // Replacement initiation is deliberately a different route. An older
+        // create-only host must answer 404 instead of silently treating a
+        // replacement as a same-name create after ignoring unknown JSON fields.
+        .route("/v1/replacement-uploads", post(initiate_upload))
         .route("/v1/uploads/:op_id", delete(cancel_upload))
         .route("/v1/uploads/:op_id/chunk", put(upload_chunk))
         .route("/v1/uploads/:op_id/complete", post(complete_upload))
@@ -1055,6 +1059,7 @@ async fn file_versions(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) 
     Json(json!({
         "file_id": file_id,
         "versions": versions::list(&file.id),
+        "snapshot_max_bytes": index::SNAPSHOT_MAX_BYTES,
     }))
     .into_response()
 }
@@ -1165,7 +1170,10 @@ fn upload_lock() -> &'static Mutex<()> {
 #[derive(Clone)]
 struct UploadRow {
     device_id: String,
+    kind: String,
     root_id: String,
+    file_id: String,
+    base_rev: i64,
     dir_path: String,
     name: String,
     size: i64,
@@ -1179,21 +1187,24 @@ struct UploadRow {
 fn upload_row(conn: &rusqlite::Connection, op_id: &str) -> rusqlite::Result<Option<UploadRow>> {
     use rusqlite::OptionalExtension;
     conn.query_row(
-        "SELECT device_id, root_id, dir_path, name, size, sha256, blake3, received, path, state
+        "SELECT device_id, kind, root_id, file_id, base_rev, dir_path, name, size, sha256, blake3, received, path, state
          FROM uploads WHERE op_id = ?1",
         [op_id],
         |row| {
             Ok(UploadRow {
                 device_id: row.get(0)?,
-                root_id: row.get(1)?,
-                dir_path: row.get(2)?,
-                name: row.get(3)?,
-                size: row.get(4)?,
-                sha256: row.get(5)?,
-                blake3: row.get(6)?,
-                received: row.get(7)?,
-                path: row.get(8)?,
-                state: row.get(9)?,
+                kind: row.get(1)?,
+                root_id: row.get(2)?,
+                file_id: row.get(3)?,
+                base_rev: row.get(4)?,
+                dir_path: row.get(5)?,
+                name: row.get(6)?,
+                size: row.get(7)?,
+                sha256: row.get(8)?,
+                blake3: row.get(9)?,
+                received: row.get(10)?,
+                path: row.get(11)?,
+                state: row.get(12)?,
             })
         },
     )
@@ -1253,12 +1264,61 @@ fn upload_write_access_rejection(root_id: &str, device_id: &str, op_id: &str) ->
     None
 }
 
+/// Replacement uploads target an indexed file, including the one file exposed
+/// by a single-file share. Folder-creation restrictions do not apply; the
+/// current root grant and edit mode do.
+fn upload_replace_file(
+    file_id: &str,
+    device_id: &str,
+    op_id: &str,
+) -> Result<index::FileRow, Response> {
+    let Some(file) = index::file_row(file_id) else {
+        return Err(Json(json!({
+            "status": "REJECTED", "op_id": op_id,
+            "error": "UNKNOWN_FILE",
+            "detail": "file is not in the index; rescan the roots",
+        }))
+        .into_response());
+    };
+    if !index::device_can_access(&file.root_id, device_id) {
+        return Err(Json(json!({
+            "status": "REJECTED", "op_id": op_id,
+            "error": "RESOURCE_UNAVAILABLE",
+            "detail": "this resource is paused or not granted to this device",
+        }))
+        .into_response());
+    }
+    if !index::root_edit_allowed(&file.root_id) {
+        return Err(Json(json!({
+            "status": "REJECTED", "op_id": op_id,
+            "error": "READ_ONLY", "detail": "this resource is shared as View only",
+        }))
+        .into_response());
+    }
+    Ok(file)
+}
+
+fn upload_access_rejection(row: &UploadRow, device_id: &str, op_id: &str) -> Option<Response> {
+    if row.kind == "replace_content" {
+        return upload_replace_file(&row.file_id, device_id, op_id).err();
+    }
+    upload_write_access_rejection(&row.root_id, device_id, op_id)
+}
+
 #[derive(Deserialize)]
 struct UploadInitBody {
     op_id: String,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
     root_id: String,
     #[serde(default)]
+    file_id: String,
+    #[serde(default)]
+    base_rev: i64,
+    #[serde(default)]
     dir_path: String,
+    #[serde(default)]
     name: String,
     size: i64,
     sha256: String,
@@ -1281,33 +1341,68 @@ async fn initiate_upload(headers: HeaderMap, Json(body): Json<UploadInitBody>) -
         }))
         .into_response();
     }
-    if let Some(response) = upload_write_access_rejection(&body.root_id, &device_id, &body.op_id) {
-        return response;
-    }
-    if let Some(detail) = ops::validate_new_name(&body.name) {
+    let kind = body.kind.as_deref().unwrap_or("create_file");
+    if kind != "create_file" && kind != "replace_content" {
         return Json(json!({
             "status": "REJECTED", "op_id": body.op_id,
-            "error": "INVALID_NAME", "detail": detail,
+            "error": "INVALID_PAYLOAD",
+            "detail": "upload kind must be create_file or replace_content",
         }))
         .into_response();
     }
-    let dir_path = normalize_upload_dir(&body.dir_path);
-    if crate::paths::validate_rel(&dir_path).is_err() {
-        return Json(json!({
-            "status": "REJECTED", "op_id": body.op_id,
-            "error": "PATH_NOT_ALLOWED",
-            "detail": "the destination folder must be inside the approved share",
-        }))
-        .into_response();
+    let mut root_id = body.root_id.clone();
+    let mut dir_path = normalize_upload_dir(&body.dir_path);
+    let mut name = body.name.clone();
+    if kind == "create_file" {
+        if let Some(response) = upload_write_access_rejection(&root_id, &device_id, &body.op_id) {
+            return response;
+        }
+        if let Some(detail) = ops::validate_new_name(&name) {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "INVALID_NAME", "detail": detail,
+            }))
+            .into_response();
+        }
+        if crate::paths::validate_rel(&dir_path).is_err() {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "PATH_NOT_ALLOWED",
+                "detail": "the destination folder must be inside the approved share",
+            }))
+            .into_response();
+        }
+    } else {
+        if body.file_id.is_empty() || body.base_rev < 0 {
+            return Json(json!({
+                "status": "REJECTED", "op_id": body.op_id,
+                "error": "INVALID_PAYLOAD",
+                "detail": "replacement uploads need file_id and base_rev",
+            }))
+            .into_response();
+        }
+        let file = match upload_replace_file(&body.file_id, &device_id, &body.op_id) {
+            Ok(file) => file,
+            Err(response) => return response,
+        };
+        root_id = file.root_id.clone();
+        name = file.name.clone();
+        dir_path = std::path::Path::new(&file.rel_path)
+            .parent()
+            .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
     }
 
     let _guard = upload_lock().lock().unwrap_or_else(|p| p.into_inner());
     let conn = db::db().conn();
     if let Ok(Some(existing)) = upload_row(&conn, &body.op_id) {
         let same = existing.device_id == device_id
-            && existing.root_id == body.root_id
+            && existing.kind == kind
+            && existing.root_id == root_id
+            && existing.file_id == body.file_id
+            && existing.base_rev == body.base_rev
             && existing.dir_path == dir_path
-            && existing.name == body.name
+            && existing.name == name
             && existing.size == body.size
             && existing.sha256.eq_ignore_ascii_case(&body.sha256);
         if !same {
@@ -1345,15 +1440,18 @@ async fn initiate_upload(headers: HeaderMap, Json(body): Json<UploadInitBody>) -
     }
     let now = db::now_ms();
     let inserted = conn.execute(
-        "INSERT INTO uploads (op_id, device_id, root_id, dir_path, name, size, sha256, blake3,
-                              received, path, state, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', 0, ?8, 'ACTIVE', ?9, ?9)",
+        "INSERT INTO uploads (op_id, device_id, kind, root_id, file_id, base_rev, dir_path, name,
+                              size, sha256, blake3, received, path, state, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '', 0, ?11, 'ACTIVE', ?12, ?12)",
         rusqlite::params![
             body.op_id,
             device_id,
-            body.root_id,
+            kind,
+            root_id,
+            if kind == "replace_content" { body.file_id.as_str() } else { "" },
+            if kind == "replace_content" { body.base_rev } else { 0 },
             dir_path,
-            body.name,
+            name,
             body.size,
             body.sha256.to_lowercase(),
             path.to_string_lossy(),
@@ -1430,7 +1528,7 @@ async fn upload_chunk(
     if row.state != "ACTIVE" {
         return Json(upload_state_json(&op_id, &row)).into_response();
     }
-    if let Some(response) = upload_write_access_rejection(&row.root_id, &device_id, &op_id) {
+    if let Some(response) = upload_access_rejection(&row, &device_id, &op_id) {
         return response;
     }
     let end = offset.saturating_add(body.len() as i64);
@@ -1491,8 +1589,16 @@ async fn upload_chunk(
             file.sync_data()
         });
     if let Err(error) = write_result {
-        return ApiError::internal(format!("the PC could not save an upload chunk: {error}"))
-            .into_response();
+        let (code, detail) = ops::classify_write_error(&anyhow::Error::new(error));
+        return Json(json!({
+            "status": "REJECTED",
+            "op_id": op_id,
+            "error": code,
+            "detail": detail,
+            "received": row.received,
+            "size": row.size,
+        }))
+        .into_response();
     }
     if let Err(error) = conn.execute(
         "UPDATE uploads SET received = ?1, updated_at = ?2 WHERE op_id = ?3",
@@ -1576,7 +1682,7 @@ async fn complete_upload(
         }))
         .into_response();
     }
-    if let Some(response) = upload_write_access_rejection(&row.root_id, &device_id, &op_id) {
+    if let Some(response) = upload_access_rejection(&row, &device_id, &op_id) {
         return response;
     }
     if row.state != "ACTIVE" && row.state != "COMPLETING" && row.state != "COMPLETED" {
@@ -1658,30 +1764,54 @@ async fn complete_upload(
             .into_response();
     }
 
-    // `ops::create` owns its own database locking. Holding this guard across
-    // the call would turn completion into a self-deadlock.
+    // `ops` owns its own database locking. Holding this guard across the call
+    // would turn completion into a self-deadlock.
     drop(conn);
-    let created = match ops::create(ops::CreateOp {
-        op_id: op_id.clone(),
-        device_id: device_id.clone(),
-        kind: "create_file".into(),
-        root_id: row.root_id.clone(),
-        dir_path: row.dir_path.clone(),
-        name: row.name.clone(),
-        content: Vec::new(),
-        content_hash: blake,
-        content_file: Some(path.clone()),
-    }) {
-        Ok(value) => value,
-        Err(error) => {
-            crate::diag_eprintln!("[server] completing upload failed: {error:#}");
-            return ApiError::internal("the PC could not create the uploaded file").into_response();
+    let completed = if row.kind == "replace_content" {
+        match ops::apply(ops::ApplyOp {
+            op_id: op_id.clone(),
+            device_id: device_id.clone(),
+            file_id: row.file_id.clone(),
+            base_rev: row.base_rev,
+            content: Vec::new(),
+            content_hash: blake,
+            content_file: Some(path.clone()),
+        }) {
+            Ok(outcome) => match serde_json::to_value(outcome) {
+                Ok(value) => value,
+                Err(error) => {
+                    crate::diag_eprintln!("[server] upload replace outcome could not serialize: {error:#}");
+                    return ApiError::internal("the PC could not report the completed replacement").into_response();
+                }
+            },
+            Err(error) => {
+                crate::diag_eprintln!("[server] completing replacement upload failed: {error:#}");
+                return ApiError::internal("the PC could not replace the uploaded file").into_response();
+            }
+        }
+    } else {
+        match ops::create(ops::CreateOp {
+            op_id: op_id.clone(),
+            device_id: device_id.clone(),
+            kind: "create_file".into(),
+            root_id: row.root_id.clone(),
+            dir_path: row.dir_path.clone(),
+            name: row.name.clone(),
+            content: Vec::new(),
+            content_hash: blake,
+            content_file: Some(path.clone()),
+        }) {
+            Ok(value) => value,
+            Err(error) => {
+                crate::diag_eprintln!("[server] completing upload failed: {error:#}");
+                return ApiError::internal("the PC could not create the uploaded file").into_response();
+            }
         }
     };
     let conn = db::db().conn();
-    let status = created
+    let status = completed
         .get("status")
-        .or_else(|| created.get("result"))
+        .or_else(|| completed.get("result"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if status == "APPLIED" {
@@ -1697,7 +1827,7 @@ async fn complete_upload(
         );
         let _ = std::fs::remove_file(&path);
     }
-    Json(created).into_response()
+    Json(completed).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1970,6 +2100,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
         base_rev: body.base_rev,
         content,
         content_hash: computed_hash,
+        content_file: None,
     }) {
         Ok(outcome) => Json(outcome).into_response(),
         Err(e) => {

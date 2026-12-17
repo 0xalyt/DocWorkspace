@@ -8,12 +8,12 @@ import org.junit.Test
 
 class ExternalEditPolicyTest {
     @Test
-    fun opaqueDocumentsWithinSingleRequestLimitCanWriteBack() {
+    fun opaqueDocumentsCanWriteBackWithoutAnArbitrarySizeCeiling() {
         assertTrue(ExternalEditPolicy.canWriteBack("word", 1024))
         assertTrue(ExternalEditPolicy.canWriteBack("spreadsheet", 1024))
-        assertTrue(ExternalEditPolicy.canWriteBack("binary", ExternalEditPolicy.MAX_WRITE_BACK_BYTES))
+        assertTrue(ExternalEditPolicy.canWriteBack("binary", 512L * 1024L * 1024L))
         assertFalse(ExternalEditPolicy.canWriteBack("markdown", 1024))
-        assertFalse(ExternalEditPolicy.canWriteBack("word", ExternalEditPolicy.MAX_WRITE_BACK_BYTES + 1))
+        assertFalse(ExternalEditPolicy.canWriteBack("word", -1))
     }
 
     @Test

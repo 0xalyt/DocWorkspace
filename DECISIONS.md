@@ -1094,3 +1094,22 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Tailscale still requires installation and sign-in on both devices. That friction cannot truthfully be removed without either user-managed VPN infrastructure or a DocWorkspace-operated relay/control service.
 - Android cannot always tell whether the active VPN is the correct one, so guidance remains evidence-based rather than a guarantee.
 - The host cannot prove the phone-side half of setup by inspecting only itself; “route present” means the PC has a private address, not that remote use has already succeeded.
+
+
+---
+
+## A-44 — Resumable binary transport covers replacement without weakening revision safety
+
+**Decision.** Binary create and replacement uploads share the host-side resumable staging machinery, but replacement initiation is a distinct `/v1/replacement-uploads` route and records `kind`, `file_id` and `base_rev` before any bytes arrive. Completion verifies the frozen SHA-256, streams the verified staging file through the normal `ops::apply` optimistic-lock path in bounded memory, and still turns a stale `base_rev` into a preserved conflict. Replacement has no arbitrary 40 MiB product ceiling; the remaining limits are real storage, network and filesystem failures, which must be visible.
+
+**Why.** Office documents, media and other opaque binaries are legitimate user files, not second-class formats. A single base64 JSON request made large write-back fragile, memory-heavy and artificially capped. The separate replacement-initiation route prevents an older create-only host from ignoring new JSON fields and treating a replacement as a same-name create.
+
+**Rules.**
+
+- Upload progress is authoritative only after the chunk file is fsynced and the upload row is updated; unrecorded extra bytes are truncated before resume.
+- Retried or overlapping chunks must never append twice. Re-initiation is the resume query.
+- The phone's frozen payload, outbox row and SHA-256 are immutable for one op id. A different file, base revision, destination or byte stream with the same id is `OP_ID_REUSED`.
+- Resumable transport is not a merge mechanism. Opaque replacement still requires exact `base_rev`; a host-side change is a conflict, never a silent overwrite.
+- Completion is proved by the normal durable operation ledger. A lost completion response is settled by op query/replay, not by guessing from the staging file.
+- Large payload bytes must stream through host apply/conflict paths; they must not be materialised as one memory buffer merely because they arrived in chunks.
+- Android may show confirmed-upload percentages, but “Saved to Windows” still means only the reconciled host revision.

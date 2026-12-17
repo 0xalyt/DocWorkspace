@@ -246,6 +246,7 @@ data class VersionDto(
 
 data class VersionsResponse(
     @SerializedName("versions") private val versionsRaw: List<VersionDto>? = null,
+    @SerializedName("snapshot_max_bytes") val snapshotMaxBytes: Long = 0,
 ) {
     val versions: List<VersionDto> get() = versionsRaw ?: emptyList()
 }
@@ -303,6 +304,9 @@ data class UploadInitiateRequest(
     @SerializedName("name") val name: String,
     @SerializedName("size") val size: Long,
     @SerializedName("sha256") val sha256: String,
+    @SerializedName("kind") val kind: String = "create_file",
+    @SerializedName("file_id") val fileId: String? = null,
+    @SerializedName("base_rev") val baseRev: Long = 0,
 )
 
 /** Resume state or rejection for a host-side chunked upload. */
