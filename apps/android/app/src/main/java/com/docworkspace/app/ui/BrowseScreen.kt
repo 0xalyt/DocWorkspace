@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -2764,19 +2767,40 @@ private fun BrowseRow(
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val format = Capabilities.resolve(entry.capability, entry.name)
-                Text(
-                    when {
-                        entry.missing -> if (restoring) "Restoring the last saved version…" else "Missing · tap to restore"
-                        entry.isDir -> "Folder"
-                        else ->
-                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · ${fileDate(entry.mtime)}"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (entry.missing) DocColors.Danger else DocColors.Faint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                val largeText = LocalConfiguration.current.fontScale >= 1.15f
+                val dateText = fileDate(entry.mtime).replace(' ', '\u00a0')
+                if (largeText && !entry.missing && !entry.isDir) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Faint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            dateText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Faint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Text(
+                        when {
+                            entry.missing -> if (restoring) "Restoring the last saved version…" else "Missing · tap to restore"
+                            entry.isDir -> "Folder"
+                            else ->
+                                "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · $dateText"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (entry.missing) DocColors.Danger else DocColors.Faint,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 if (state != null &&
                     state != DocState.REMOTE &&
                     state != DocState.OFFLINE_PREPARED &&
@@ -3163,6 +3187,7 @@ private fun ShareSearchStatus(
 }
 
 /** Search, format filter and sort, always visible above the listing. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowseToolbar(
     query: String,
@@ -3210,12 +3235,12 @@ private fun BrowseToolbar(
             }
         }
 
-        // Filters get their own scrollable row, sorting a quiet second row.
-        // Putting both in one row clipped the later chips at this width and
-        // hid the active sort behind the filter pill.
-        LazyRow(
+        // Filters wrap at enlarged text sizes instead of clipping the last chip
+        // behind a hidden horizontal scroll position.
+        FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val filters = listOf(
                 "all" to "All",
@@ -3225,7 +3250,7 @@ private fun BrowseToolbar(
                 "word" to "Word",
                 "offline" to "Offline",
             )
-            items(filters, key = { it.first }) { (id, label) ->
+            filters.forEach { (id, label) ->
                 Chip(text = label, active = filter == id, onClick = { onFilter(id) })
             }
         }

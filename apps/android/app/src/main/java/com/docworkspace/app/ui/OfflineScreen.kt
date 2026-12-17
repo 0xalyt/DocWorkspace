@@ -426,7 +426,7 @@ private fun OfflineRow(
                     shownDetail,
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -434,8 +434,14 @@ private fun OfflineRow(
                 Spacer(Modifier.width(6.dp))
                 StatusPill(state!!)
             }
-            Spacer(Modifier.width(4.dp))
-            val damaged = integrity != OfflineIntegrity.READY
+        }
+        val damaged = integrity != OfflineIntegrity.READY
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 58.dp, end = 5.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
             Text(
                 if (damaged) "Download again" else if (entry.pinned) "Remove protection" else "Keep offline",
                 style = MaterialTheme.typography.labelMedium,
@@ -454,7 +460,7 @@ private fun OfflineRow(
                         },
                         onClick = if (damaged) onDownloadAgain else onTogglePin,
                     )
-                    .padding(horizontal = 9.dp, vertical = 14.dp),
+                    .padding(horizontal = 9.dp, vertical = 11.dp),
             )
         }
     }
