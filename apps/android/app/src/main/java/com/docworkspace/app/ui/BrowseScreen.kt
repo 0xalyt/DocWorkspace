@@ -509,6 +509,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     LaunchedEffect(controller.lastSyncedAt) {
         if (controller.lastSyncedAt != null) {
             val id = rootId
+            // Sync refreshes share permissions in Room even when the file-index
+            // fingerprint does not change; permission-only changes must reach
+            // the create/edit affordances too.
+            roots = withContext(Dispatchers.IO) { repo.cachedShares() }
             if (id != null) loadDir(id, path.joinToString("/"))
             if (searchScope == "share" && id != null) {
                 loadShareInventory(id, force = true)
@@ -1460,15 +1464,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             }
                         },
                     )
-                    IconAction(
-                        icon = DocIconKind.Plus,
-                        label = "Create or import on the PC",
-                        // A share can be a single file. The PC refuses every create
-                        // there and the phone used to queue the op anyway, so the
-                        // sheet promised something the host would always reject.
-                        enabled = currentRoot?.canEdit == true && currentRoot.isFile != true,
-                        onClick = { showCreate = true },
-                    )
+                    if (currentRoot?.canEdit == true && currentRoot.isFile != true) {
+                        IconAction(
+                            icon = DocIconKind.Plus,
+                            label = "Create or import on the PC",
+                            onClick = { showCreate = true },
+                        )
+                    }
                     IconAction(
                         icon = DocIconKind.Sync,
                         label = "Sync now",
@@ -2128,6 +2130,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         CreateSheet(
             rootName = owner?.name ?: "your PC",
             folderPath = path.joinToString(" / "),
+            existingNames = (entries.map { it.name } + pendingCreates.map { it.fileName }).toSet(),
             onDismiss = { showCreate = false },
             onCreate = { isFolder, fullName, content ->
                 val ownerId = rootId
@@ -3184,9 +3187,10 @@ private fun BrowseRow(
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val format = Capabilities.resolve(entry.capability, entry.name)
-                val largeText = LocalConfiguration.current.fontScale >= 1.15f
+                val narrowWidth = LocalConfiguration.current.screenWidthDp < 320
+                val compactMetadata = LocalConfiguration.current.fontScale >= 1.15f || narrowWidth
                 val dateText = fileDate(entry.mtime).replace(' ', '\u00a0')
-                if (largeText && !entry.missing && !entry.isDir) {
+                if (compactMetadata && !entry.missing && !entry.isDir) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)}",
@@ -3221,7 +3225,8 @@ private fun BrowseRow(
                 if (state != null &&
                     state != DocState.REMOTE &&
                     state != DocState.OFFLINE_PREPARED &&
-                    state != DocState.RECONCILED_WITH_HOST
+                    state != DocState.RECONCILED_WITH_HOST &&
+                    (!narrowWidth || state != DocState.CACHED)
                 ) {
                     Spacer(Modifier.width(8.dp))
                     StatusPill(state)
@@ -3246,21 +3251,40 @@ private fun BrowseRow(
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
 
-            prepared -> Row(
-                Modifier.padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DocIcon(DocIconKind.Cloud, DocColors.Success, size = 15.dp)
-                Spacer(Modifier.width(4.dp))
-                Text("Offline", style = MaterialTheme.typography.labelSmall, color = DocColors.Success)
+            prepared -> {
+                val narrow = LocalConfiguration.current.screenWidthDp < 320
+                if (narrow) {
+                    DocIcon(
+                        DocIconKind.Cloud,
+                        DocColors.Success,
+                        size = 17.dp,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                    )
+                } else {
+                    Row(
+                        Modifier.padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DocIcon(DocIconKind.Cloud, DocColors.Success, size = 15.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Offline", style = MaterialTheme.typography.labelSmall, color = DocColors.Success)
+                    }
+                }
             }
 
-            else -> IconAction(
-                icon = DocIconKind.Cloud,
-                label = "Keep ${entry.name} for offline use",
-                tint = DocColors.Faint,
-                onClick = onKeep,
-            )
+            else -> {
+                // At very narrow widths the direct pin action would consume the
+                // whole metadata line. It remains available in Details, so the
+                // row stays readable instead of collapsing to one letter.
+                if (LocalConfiguration.current.screenWidthDp >= 320) {
+                    IconAction(
+                        icon = DocIconKind.Cloud,
+                        label = "Keep ${entry.name} for offline use",
+                        tint = DocColors.Faint,
+                        onClick = onKeep,
+                    )
+                }
+            }
         }
         if (!entry.isDir) {
             IconAction(

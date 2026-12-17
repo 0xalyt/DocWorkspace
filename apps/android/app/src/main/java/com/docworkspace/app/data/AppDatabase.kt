@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         IncomingShareEntity::class,
         ExternalEditEntity::class,
     ],
-    version = 15,
+    version = 16,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -224,6 +224,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Host refusals need stable machine meaning so recovery offers
+                // Rename only when renaming can actually solve the failure.
+                db.execSQL("ALTER TABLE outbox ADD COLUMN lastErrorCode TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         internal val MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -239,6 +247,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
+            MIGRATION_15_16,
         )
 
         @Volatile

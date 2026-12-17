@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -165,27 +166,57 @@ fun ScreenHeader(
                 bottom = DocSpacing.lg,
             ),
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
-                if (eyebrow != null) {
-                    Text(
-                        text = eyebrow.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
-                        color = DocColors.Faint,
-                        maxLines = 1,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                }
+        val narrow = LocalConfiguration.current.screenWidthDp < 380
+        if (narrow && trailing != null) {
+            if (eyebrow != null) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = DocColors.Foreground,
+                    text = eyebrow.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                    color = DocColors.Faint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() },
                 )
+                Spacer(Modifier.height(3.dp))
             }
-            trailing?.invoke()
+            Text(
+                text = title,
+                style = MaterialTheme.typography.displaySmall,
+                color = DocColors.Foreground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                trailing.invoke()
+            }
+        } else {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    if (eyebrow != null) {
+                        Text(
+                            text = eyebrow.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                            color = DocColors.Faint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = DocColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
+                trailing?.invoke()
+            }
         }
         if (subtitle != null) {
             // Actions belong beside the title, but the state sentence belongs to

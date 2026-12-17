@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,8 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.docworkspace.app.core.DocumentTemplates
 import com.docworkspace.app.core.NewItemName
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.data.OutboxEntity
@@ -120,11 +121,30 @@ fun PendingCreateRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val recoveryHint = when (op.lastErrorCode) {
+                    "READ_ONLY" -> "Ask Windows to allow editing on this share; renaming will not fix it."
+                    "RESOURCE_UNAVAILABLE" -> "Restore or unpause the share on Windows, then check again."
+                    "NOT_A_FOLDER" -> "Share a folder from Windows instead; renaming will not fix this."
+                    "DIRECTORY_NOT_FOUND" -> "Restore the destination folder on Windows, then check again."
+                    "NAME_TAKEN" -> "Rename this queued item, or change the existing item on the PC first."
+                    else -> null
+                }
+                if (recoveryHint != null) {
+                    Text(
+                        recoveryHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (op.state == "FAILED") {
+                val renameUseful = op.lastErrorCode in setOf("NAME_TAKEN", "INVALID_NAME") ||
+                    (op.lastErrorCode.isBlank() && op.lastError.orEmpty().contains("name", ignoreCase = true))
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    QuietButton("Rename", onClick = onRename)
-                    QuietButton("Retry", onClick = onRetry)
+                    if (renameUseful) QuietButton("Rename", onClick = onRename)
+                    QuietButton(if (op.lastErrorCode == "READ_ONLY") "Check again" else "Retry", onClick = onRetry)
                 }
             }
         }
@@ -213,11 +233,12 @@ fun RenameCreateDialog(
  * so the user can see where it lands. Imports are copied byte-for-byte before
  * they are queued; nothing points back at another app's document.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreateSheet(
     rootName: String,
     folderPath: String,
+    existingNames: Set<String>,
     onDismiss: () -> Unit,
     onCreate: (isFolder: Boolean, fullName: String, content: String) -> Unit,
     onImport: () -> Unit,
@@ -228,15 +249,18 @@ fun CreateSheet(
     var customExtension by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
 
-    val presets = listOf("", ".txt", ".md", ".pdf", ".json", ".csv")
+    val presets = listOf("", ".txt", ".md", ".docx", ".xlsx", ".pptx", ".pdf", ".json", ".csv")
     val normalizedExtension = NewItemName.extension(extension, customExtension)
     val fullName = NewItemName.compose(baseName, extension, customExtension)
     val folder = mode == "folder"
     val importing = mode == "import"
-    val nameProblem = if (baseName.isBlank() || importing) null else NewItemName.problem(fullName, folder)
-    val canCreate = importing || (baseName.isNotBlank() && nameProblem == null)
+    val candidateName = if (folder) baseName.trim() else fullName
+    val nameProblem = if (baseName.isBlank() || importing) null else NewItemName.problem(candidateName, folder)
+    val duplicateName = !importing && candidateName.isNotBlank() && existingNames.any { it.equals(candidateName, ignoreCase = true) }
+    val canCreate = importing || (baseName.isNotBlank() && nameProblem == null && !duplicateName)
     val textLike = normalizedExtension.lowercase() in
         setOf("", ".txt", ".md", ".markdown", ".json", ".xml", ".csv", ".log")
+    val templateLabel = if (!folder) DocumentTemplates.labelForName(fullName) else null
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -247,11 +271,16 @@ fun CreateSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp)
                 .padding(bottom = 28.dp),
         ) {
-            Text(
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
                 "New on your PC",
                 style = MaterialTheme.typography.headlineSmall,
                 color = DocColors.Foreground,
@@ -265,7 +294,11 @@ fun CreateSheet(
             )
             Spacer(Modifier.height(16.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Chip(
                     text = "File",
                     active = mode == "file",
@@ -299,24 +332,23 @@ fun CreateSheet(
             if (!importing && !folder) {
                 Spacer(Modifier.height(12.dp))
                 SectionLabel("Extension")
-                LazyRow(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    items(presets) { preset ->
+                    presets.forEach { preset ->
                         Chip(
                             text = if (preset.isEmpty()) "None" else preset,
                             active = extension == preset,
                             onClick = { extension = preset },
                         )
                     }
-                    item {
-                        Chip(
-                            text = "Custom",
-                            active = extension == "custom",
-                            onClick = { extension = "custom" },
-                        )
-                    }
+                    Chip(
+                        text = "Custom",
+                        active = extension == "custom",
+                        onClick = { extension = "custom" },
+                    )
                 }
                 if (extension == "custom") {
                     Spacer(Modifier.height(8.dp))
@@ -348,12 +380,25 @@ fun CreateSheet(
             } else {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    if (folder) "Folder: $baseName" else "Will be created as \"$fullName\"",
+                    when {
+                        folder && baseName.isBlank() -> "Name the folder to create it"
+                        folder -> "Folder: $baseName"
+                        baseName.isBlank() -> "Name the file to create it"
+                        else -> "Will be created as \"$fullName\""
+                    },
                     style = MaterialTheme.typography.labelLarge,
-                    color = DocColors.Foreground,
+                    color = if (baseName.isBlank()) DocColors.Muted else DocColors.Foreground,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (duplicateName) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Something with this name is already in this folder. Choose another name instead of waiting for the PC to refuse it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Warning,
+                    )
+                }
                 if (nameProblem != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -362,6 +407,19 @@ fun CreateSheet(
                         color = DocColors.Danger,
                     )
                 }
+            }
+
+            if (!importing && !folder && !textLike) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (templateLabel != null) {
+                        "Creates a valid blank $templateLabel. After it reaches the PC, open it from Files to edit it in an app that understands the format."
+                    } else {
+                        "Creates an empty file with this extension. Some apps may refuse it until it contains data in the format they expect."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                )
             }
 
             if (!importing && !folder && textLike) {
@@ -376,6 +434,7 @@ fun CreateSheet(
                 )
             }
 
+            }
             Spacer(Modifier.height(20.dp))
             Row(
                 Modifier.fillMaxWidth(),

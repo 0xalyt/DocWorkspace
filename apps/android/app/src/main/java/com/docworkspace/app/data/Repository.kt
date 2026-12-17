@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.docworkspace.app.core.DocSignals
+import com.docworkspace.app.core.DocumentTemplates
 import com.docworkspace.app.core.ExternalEditPolicy
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ImportPlan
@@ -1399,6 +1400,9 @@ class Repository(
         }
     }
 
+    private fun sha256Bytes(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
     private fun sha256File(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -1803,6 +1807,11 @@ class Repository(
         name: String,
         content: String,
     ): String = withContext(Dispatchers.IO) {
+        val asset = DocumentTemplates.assetForName(name)
+        if (asset != null) {
+            val bytes = appContext.assets.open(asset).use { it.readBytes() }
+            return@withContext queueCreateBinaryPayload(rootId, dirPath, name, bytes)
+        }
         val opId = UUID.randomUUID().toString()
         db.outboxDao().upsert(
             OutboxEntity(
@@ -1822,6 +1831,50 @@ class Repository(
             ),
         )
         opId
+    }
+
+    /**
+     * Blank Office/PDF documents are real container files, not empty files with
+     * impressive extensions. Bytes live in ordinary payload storage before the
+     * outbox row so a crash can only leave a cleanup-safe orphan.
+     */
+    private suspend fun queueCreateBinaryPayload(
+        rootId: String,
+        dirPath: String,
+        name: String,
+        bytes: ByteArray,
+    ): String {
+        val opId = UUID.randomUUID().toString()
+        val payload = files.payloadFile(opId)
+        files.writeAtomicSynced(payload, bytes)
+        val writtenHash = sha256File(payload)
+        val expectedHash = sha256Bytes(bytes)
+        if (!writtenHash.equals(expectedHash, ignoreCase = true) || payload.length() != bytes.size.toLong()) {
+            files.delete(payload)
+            throw IllegalStateException("the blank document template could not be copied byte-for-byte")
+        }
+        db.outboxDao().upsert(
+            OutboxEntity(
+                opId = opId,
+                fileId = UUID.randomUUID().toString(),
+                baseRev = 0,
+                content = "",
+                hostHash = null,
+                state = "QUEUED",
+                attempts = 0,
+                lastError = null,
+                createdAt = System.currentTimeMillis(),
+                kind = "create_file",
+                rootId = rootId,
+                dirPath = dirPath.trim('/'),
+                fileName = name,
+                payloadPath = payload.absolutePath,
+                payloadBytes = bytes.size.toLong(),
+                payloadSha256 = expectedHash,
+                payloadSentBytes = 0,
+            ),
+        )
+        return opId
     }
 
     suspend fun queueCreateFolder(rootId: String, dirPath: String, name: String): String =
