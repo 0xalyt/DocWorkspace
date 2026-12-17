@@ -1134,9 +1134,9 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 
 ## A-46 — An open document is near-live, but never at the expense of local work
 
-**Decision.** While the Android editor is foreground and the pinned PC is connected, it polls that document's small metadata every 2.5 seconds. This liveness request uses only the route currently believed to work with short timeouts; rediscovery and fallback-route touring remain the connection probe's job, so a stopped PC cannot turn an idle open editor into a route-scanning battery drain. If the PC revision changed and the document has no draft or queued operation, the verified cached bytes are refreshed and adopted in place with a quiet “Updated from your PC” confirmation. If the PC deleted the file, the existing persistent removed/read-only warning appears instead. A draft, queued edit or in-flight send is never overwritten by this liveness path; divergence still becomes a conflict through the normal `base_rev` rules.
+**Decision.** While the Android editor is foreground and the pinned PC is connected, it keeps that document fresh on a short foreground cadence (A-47 defines the current long-poll transport). This liveness path uses only the route currently believed to work with short timeouts; rediscovery and fallback-route touring remain the connection probe's job, so a stopped PC cannot turn an idle open editor into a route-scanning battery drain. If the PC revision changed and the document has no draft or queued operation, the verified cached bytes are refreshed and adopted in place with a quiet “Updated from your PC” confirmation. If the PC deleted the file, the existing persistent removed/read-only warning appears instead. A draft, queued edit or in-flight send is never overwritten by this liveness path; divergence still becomes a conflict through the normal `base_rev` rules.
 
-**Why.** The product promise is managing the Windows file from the phone, not opening a stale snapshot and discovering divergence only after a manual refresh. A small foreground metadata poll is a pragmatic step toward realtime behavior without pretending that full collaborative editing or a push channel exists.
+**Why.** The product promise is managing the Windows file from the phone, not opening a stale snapshot and discovering divergence only after a manual refresh. A small foreground freshness check is a pragmatic step toward realtime behavior without pretending that full collaborative editing or a push channel exists.
 
 **Rules.**
 
@@ -1144,3 +1144,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - The PC remains authoritative, but local unsent work is never overwritten merely because it has not reached the PC yet.
 - A visible persistent state is preferred for removal/read-only consequences; transient confirmation is only for clean content replacement that might otherwise happen silently.
 - This does not claim multi-user collaborative merging, presence, or instant push delivery.
+
+---
+
+## A-47 — Foreground freshness uses a bounded long-poll, never a hidden always-on channel
+
+**Decision.** `/v1/index-state` accepts optional `since` and `wait_ms` parameters. When the fingerprint is unchanged, an authorized host holds the small response open for at most 10 seconds and returns as soon as the index fingerprint moves; authorization is rechecked during the wait so pause/revocation cannot outlive its grant. Android Browse and the open editor use one foreground long-poll on the currently trusted route. Older hosts ignore the unknown parameters and answer immediately, so the client keeps the prior fixed-cadence fallback pacing rather than spinning. Document bytes and metadata are still pulled only after the root fingerprint changes.
+
+**Why.** Fixed polling either feels stale or wastes radio/battery. A bounded long-poll is a pragmatic realtime step: it lowers foreground latency without pretending there is a persistent push service, a relay, or background delivery. Keeping it inside the existing authenticated HTTPS API also preserves pinned-certificate identity and compatibility with already-paired older hosts.
+
+**Rules.**
+
+- `wait_ms` is a hint bounded by the host; clients must tolerate immediate, shortened, failed or unsupported waits.
+- Long-poll freshness is foreground-only and must use short timeouts plus bounded backoff. It must not tour stale routes by itself.
+- The aggregate fingerprint remains only a freshness hint; byte integrity still comes from content hashes and verified downloads.
+- This does not claim push messaging, collaborative presence, background realtime sync, or merge semantics.

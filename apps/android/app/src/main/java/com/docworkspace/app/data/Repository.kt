@@ -690,6 +690,29 @@ class Repository(
     }
 
     /**
+     * Foreground long-poll on the currently trusted route. The wait is bounded
+     * by the host, while the client timeout leaves room for TLS/network latency.
+     * Null means the route could not answer; fallback rediscovery belongs to the
+     * authenticated connection probe rather than a tour of stale addresses.
+     */
+    suspend fun liveIndexState(rootId: String, since: String, waitMs: Long): IndexStateDto? = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: return@withContext null
+        val token = secrets.token(host.id) ?: return@withContext null
+        val route = workingRoute ?: host.baseUrl
+        try {
+            HostApi(
+                route,
+                host.fingerprint,
+                token,
+                connectTimeoutMs = 1_500,
+                readTimeoutMs = waitMs + 4_000,
+            ).indexState(rootId, since = since, waitMs = waitMs)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * Flat inventory used only when the person explicitly searches a whole
      * share. The server may cap it; callers must surface `truncated` rather
      * than implying the search covered every document.
