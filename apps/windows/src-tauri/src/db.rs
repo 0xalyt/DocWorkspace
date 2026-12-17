@@ -486,7 +486,27 @@ pub fn try_db() -> Option<&'static Db> {
     DB.get()
 }
 
-pub fn data_dir() -> PathBuf {
+#[cfg(test)]
+fn data_dir_impl() -> PathBuf {
+    // Unit tests share one process-wide database by design, but they must never
+    // share the developer's real data directory or a mutable environment variable
+    // that another parallel test can change underneath them. One fresh directory
+    // per test process is the isolation boundary; test modules may still create
+    // their own document roots beneath the OS temp directory.
+    static TEST_DIR: OnceLock<PathBuf> = OnceLock::new();
+    let dir = TEST_DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!(
+            "docworkspace-test-process-{}",
+            uuid::Uuid::now_v7()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    });
+    dir.clone()
+}
+
+#[cfg(not(test))]
+fn data_dir_impl() -> PathBuf {
     if let Ok(custom) = std::env::var("DOCWORKSPACE_DATA_DIR") {
         let dir = PathBuf::from(custom);
         let _ = std::fs::create_dir_all(&dir);
@@ -496,6 +516,10 @@ pub fn data_dir() -> PathBuf {
     let dir = base.join("DocWorkspace");
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+pub fn data_dir() -> PathBuf {
+    data_dir_impl()
 }
 
 pub fn db_path() -> PathBuf {

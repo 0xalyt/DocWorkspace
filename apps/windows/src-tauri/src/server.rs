@@ -457,7 +457,7 @@ async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
     if !index::device_can_access(&q.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -532,7 +532,7 @@ async fn index_state(headers: HeaderMap, Query(q): Query<IndexStateQuery>) -> Re
     if !index::device_can_access(&q.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -549,7 +549,7 @@ async fn index_state(headers: HeaderMap, Query(q): Query<IndexStateQuery>) -> Re
         if !index::device_can_access(&q.root_id, &device) {
             return ApiError::unavailable(
                 "RESOURCE_UNAVAILABLE",
-                "this resource is paused or not granted to this device",
+                "Windows paused sharing, or this phone no longer has access",
             )
             .into_response();
         }
@@ -603,7 +603,7 @@ async fn all_files(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response 
     if !index::device_can_access(&q.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -664,7 +664,7 @@ async fn search_share(headers: HeaderMap, Json(body): Json<SearchRequest>) -> Re
     if !index::device_can_access(&body.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -687,7 +687,7 @@ async fn deleted_recovery(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Re
     if !index::device_can_access(&q.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -719,7 +719,7 @@ async fn purge_deleted_recovery(
     if !index::device_can_access(&file.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -825,7 +825,7 @@ async fn file_meta(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> R
             if !index::device_can_access(&file.root_id, &device) {
                 return ApiError::unavailable(
                     "RESOURCE_UNAVAILABLE",
-                    "this resource is paused or not granted to this device",
+                    "Windows paused sharing, or this phone no longer has access",
                 )
                 .into_response();
             }
@@ -894,7 +894,7 @@ async fn download_info(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) 
     if !index::device_can_access(&file.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -959,7 +959,7 @@ async fn file_content(
     if !index::device_can_access(&file.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -1121,7 +1121,7 @@ async fn file_versions(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) 
     if !index::device_can_access(&file.root_id, &device) {
         return ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response();
     }
@@ -1157,7 +1157,7 @@ fn version_access(
     if !index::device_can_access(&file.root_id, &device) {
         return Err(ApiError::unavailable(
             "RESOURCE_UNAVAILABLE",
-            "this resource is paused or not granted to this device",
+            "Windows paused sharing, or this phone no longer has access",
         )
         .into_response());
     }
@@ -1309,7 +1309,7 @@ fn upload_write_access_rejection(root_id: &str, device_id: &str, op_id: &str) ->
             Json(json!({
                 "status": "REJECTED", "op_id": op_id,
                 "error": "RESOURCE_UNAVAILABLE",
-                "detail": "this resource is paused or not granted to this device",
+                "detail": "Windows paused sharing, or this phone no longer has access",
             }))
             .into_response(),
         );
@@ -1355,7 +1355,7 @@ fn upload_replace_file(
         return Err(Json(json!({
             "status": "REJECTED", "op_id": op_id,
             "error": "RESOURCE_UNAVAILABLE",
-            "detail": "this resource is paused or not granted to this device",
+            "detail": "Windows paused sharing, or this phone no longer has access",
         }))
         .into_response());
     }
@@ -1959,7 +1959,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
             return Json(json!({
                 "status": "REJECTED", "op_id": body.op_id,
                 "error": "RESOURCE_UNAVAILABLE",
-                "detail": "this resource is paused or not granted to this device",
+                "detail": "Windows paused sharing, or this phone no longer has access",
             }))
             .into_response();
         }
@@ -2007,7 +2007,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
             return Json(json!({
                 "status": "REJECTED", "op_id": body.op_id,
                 "error": "RESOURCE_UNAVAILABLE",
-                "detail": "this resource is paused or not granted to this device",
+                "detail": "Windows paused sharing, or this phone no longer has access",
             }))
             .into_response();
         }
@@ -2090,7 +2090,7 @@ async fn push_op(headers: HeaderMap, Json(body): Json<OpPushBody>) -> Response {
                     "status": "REJECTED",
                     "op_id": body.op_id,
                     "error": "RESOURCE_UNAVAILABLE",
-                    "detail": "this resource is paused or not granted to this device",
+                    "detail": "Windows paused sharing, or this phone no longer has access",
                 }))
                 .into_response();
             }

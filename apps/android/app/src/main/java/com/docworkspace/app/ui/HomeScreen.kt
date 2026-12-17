@@ -37,6 +37,7 @@ import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.HomeAction
+import com.docworkspace.app.core.HomeAttentionPolicy
 import com.docworkspace.app.core.HomeRootResolver
 import com.docworkspace.app.core.HomeRootsState
 import com.docworkspace.app.core.HomeSignals
@@ -151,7 +152,9 @@ fun HomeScreen(controller: AppController) {
         }
     }
 
-    val failedIssues = controller.syncIssues.filter { it.state == "FAILED" || it.state == "UNKNOWN" }
+    val failedIssues = controller.syncIssues.filter {
+        HomeAttentionPolicy.isIndependentFailure(it.state, it.detail)
+    }
     val lastLabel = controller.lastSyncedAt?.let {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
     }
@@ -202,9 +205,10 @@ fun HomeScreen(controller: AppController) {
                 onNavigate = { controller.selectTab(it) },
             )
 
-            // Three zeroes are noise: the strip only earns its space when at
-            // least one figure is real.
-            val hasWork = pinnedCount > 0 || controller.pendingCount > 0 || controller.conflictCount > 0
+            // The strip is for facts the headline did not already say. When
+            // conflicts are the only nonzero figure, repeating that same count
+            // in a second row is noise rather than reassurance.
+            val hasWork = pinnedCount > 0 || controller.pendingCount > 0
             if (!loading && hasWork) {
                 GlanceStrip(
                     items = listOf(
@@ -217,7 +221,7 @@ fun HomeScreen(controller: AppController) {
                         ),
                         GlanceItem(
                             value = "${controller.pendingCount}",
-                            label = "Syncing",
+                            label = "To sync",
                             icon = DocIconKind.Sync,
                             tint = if (controller.pendingCount > 0) DocColors.Warning else DocColors.Faint,
                             onClick = { controller.selectTab(Tab.OFFLINE) },
@@ -247,33 +251,24 @@ fun HomeScreen(controller: AppController) {
                 )
             }
 
-            if (controller.conflictCount > 0 || failedIssues.isNotEmpty()) {
+            // The status line already owns the one conflict decision and its
+            // Review action. Repeating that aggregate—and then repeating each
+            // conflict marker again as a failure—made one fact look like three
+            // separate problems. This section is only for independent sync
+            // failures the headline does not already represent.
+            if (failedIssues.isNotEmpty()) {
                 SectionLabel("Needs you")
                 CardSurface(padding = 0) {
                     Column {
-                        if (controller.conflictCount > 0) {
-                            AttentionRow(
-                                icon = DocIconKind.Alert,
-                                title = if (controller.conflictCount == 1) {
-                                    "One document has two versions"
-                                } else {
-                                    "${controller.conflictCount} documents have two versions"
-                                },
-                                body = "Choose which version to keep. Both are safe until you decide.",
-                                tone = Tone.WARNING,
-                                action = "Review",
-                                onClick = { controller.selectTab(Tab.CONFLICTS) },
-                            )
-                        }
                         failedIssues.take(2).forEachIndexed { index, issue ->
-                            if (controller.conflictCount > 0 || index > 0) DividerLine(insetStart = 16)
+                            if (index > 0) DividerLine(insetStart = 16)
                             AttentionRow(
                                 icon = DocIconKind.Cloud,
                                 title = issue.name,
-                                body = issue.detail?.takeIf { it.isNotBlank() }
+                                body = issue.detail?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }
                                     ?: "This change is saved here but the PC has not confirmed it yet.",
                                 tone = Tone.DANGER,
-                                action = "Details",
+                                action = "Sync details",
                                 onClick = { controller.selectTab(Tab.SETTINGS) },
                             )
                         }
