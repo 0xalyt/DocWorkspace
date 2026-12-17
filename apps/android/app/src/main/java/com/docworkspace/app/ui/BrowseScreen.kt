@@ -1602,6 +1602,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             contentSearch = activeContentSearch != null,
                             contentIndexIncomplete = activeContentSearch?.indexComplete == false,
                             indexedFiles = activeContentSearch?.indexedFiles ?: 0,
+                            unreadableFiles = activeContentSearch?.unreadableFiles ?: 0,
                             eligibleFiles = activeContentSearch?.eligibleFiles ?: 0,
                             inventoryTruncated = activeContentSearch == null && shareInventory?.truncated == true,
                             matches = shareSearch?.second ?: 0,
@@ -3203,6 +3204,7 @@ private fun ShareSearchStatus(
     contentSearch: Boolean,
     contentIndexIncomplete: Boolean,
     indexedFiles: Int,
+    unreadableFiles: Int,
     eligibleFiles: Int,
     inventoryTruncated: Boolean,
     matches: Int,
@@ -3235,7 +3237,7 @@ private fun ShareSearchStatus(
             else -> {
                 Text(
                     if (contentSearch) {
-                        "Names, paths and document text · $matches match${if (matches == 1) "" else "es"}"
+                        "Names, paths and readable document text · $matches match${if (matches == 1) "" else "es"}"
                     } else {
                         "Whole-share name/path search · $matches match${if (matches == 1) "" else "es"}"
                     },
@@ -3254,6 +3256,14 @@ private fun ShareSearchStatus(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         "The PC is still preparing text search ($indexedFiles of $eligibleFiles documents). Newly changed documents may be missing yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Warning,
+                    )
+                }
+                if (unreadableFiles > 0) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "$unreadableFiles document${if (unreadableFiles == 1) "" else "s"} could not be text-read. ${if (unreadableFiles == 1) "It is" else "They are"} still matched by name and path.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DocColors.Warning,
                     )

@@ -137,6 +137,7 @@ data class SearchResponse(
     @SerializedName("truncated") val truncated: Boolean = false,
     @SerializedName("eligible_files") val eligibleFiles: Int = 0,
     @SerializedName("indexed_files") val indexedFiles: Int = 0,
+    @SerializedName("unreadable_files") val unreadableFiles: Int = 0,
     @SerializedName("index_complete") val indexComplete: Boolean = true,
     @SerializedName("results") private val resultsRaw: List<SearchHitDto>? = null,
 ) {

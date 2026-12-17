@@ -200,6 +200,7 @@ export function Browse({
     truncated: boolean;
     indexComplete: boolean;
     indexedFiles: number;
+    unreadableFiles: number;
     eligibleFiles: number;
   } | null>(null);
   const [shareContentError, setShareContentError] = useState<string | null>(null);
@@ -408,6 +409,7 @@ export function Browse({
             truncated: report.truncated,
             indexComplete: report.index_complete,
             indexedFiles: report.indexed_files,
+            unreadableFiles: report.unreadable_files,
             eligibleFiles: report.eligible_files,
           });
           setShareContentError(null);
@@ -1481,6 +1483,11 @@ export function Browse({
           {shareSearching && activeContentSearch && !activeContentSearch.indexComplete ? (
             <Banner tone="warning">
               The PC is still preparing text search ({activeContentSearch.indexedFiles} of {activeContentSearch.eligibleFiles} documents). Newly changed documents may be missing yet.
+            </Banner>
+          ) : null}
+          {shareSearching && activeContentSearch && activeContentSearch.unreadableFiles > 0 ? (
+            <Banner tone="warning">
+              {plural(activeContentSearch.unreadableFiles, 'document')} could not be text-read. {activeContentSearch.unreadableFiles === 1 ? 'It is' : 'They are'} still matched by name and path.
             </Banner>
           ) : null}
           {shareSearching && activeContentSearch?.truncated ? (

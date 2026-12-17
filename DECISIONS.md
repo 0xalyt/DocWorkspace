@@ -971,3 +971,26 @@ A connected workspace is not genuinely manageable if users can search only filen
 - Text content is duplicated into the local SQLite index, increasing database and backup size for text-heavy workspaces.
 - Office formats, PDFs and other binary documents are still searchable only by name/path unless they are separately exported as text.
 - A crash in the narrow window between a committed write and its FTS update can leave the index briefly stale; filesystem watching and the next scan rebuild it. Search correctness after normal commits is synchronous and tested.
+
+---
+
+## A-39 — Binary Document Search Requires Real Extraction and an Honest Unreadable Count
+
+**Status:** IMPLEMENTED IN BINARY-DOCUMENT-SEARCH WORK
+
+**Category:** Search extraction boundaries
+
+### Decision
+- PDF (`.pdf`) and modern Word (`.docx`) files up to 32 MiB are content-indexed through real document extraction, not by lossy decoding of binary bytes.
+- Legacy `.doc`, Office formats other than `.docx`, encrypted/malformed documents, oversized documents and image-only/scanned pages are not represented as fully searchable. They remain searchable by name and path.
+- Parser errors or panics are contained inside extraction. They must not crash indexing, corrupt the file index, or expose parser internals/paths to the phone.
+- Every examined supported document records an extraction status. Scan-time binary parsing is queued as `pending`, performed outside the SQLite write transaction, and completed only if the file hash still matches; search responses count `unreadable_files` so the interface can say when some documents are still only name/path searchable.
+- Image-only PDFs that parse successfully but contain no text are “empty,” not extraction failures; no OCR is performed or implied.
+
+### Rationale
+Users reasonably expect document search to include PDFs and Word files. But pretending raw binary bytes are text would create false matches and false confidence. Extraction status preserves the difference between “searched” and “could not be read.”
+
+### Trade-offs
+- PDF extraction depends on embedded text and does not perform OCR. Scanned documents can therefore produce no content matches even though a human can read them visually.
+- Extraction is bounded at 32 MiB and can add indexing cost for large document collections. Correctness and honesty take precedence over pretending coverage is unlimited.
+- Word extraction covers the main document, footnotes, endnotes, comments, headers and footers in `.docx` containers; it is not a full layout or tracked-changes model.

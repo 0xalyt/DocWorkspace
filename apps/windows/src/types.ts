@@ -74,6 +74,7 @@ export interface ShareSearchReport {
   truncated: boolean;
   eligible_files: number;
   indexed_files: number;
+  unreadable_files: number;
   index_complete: boolean;
   results: Array<{
     file_id: string;

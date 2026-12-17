@@ -108,6 +108,20 @@ class RepositoryStatesTest {
     }
 
     @Test
+    fun liveHostRowsClearStaleRemovedStateWithoutTouchingBytes() = runBlocking {
+        val cached = entry("returned")
+        db.cacheDao().upsert(cached.copy(hostDeleted = true))
+        db.cacheDao().upsert(entry("still-gone").copy(hostDeleted = true))
+
+        repo.reconcileLiveCacheEntries(listOf(cached.fileId))
+
+        assertFalse(db.cacheDao().find(cached.fileId)!!.hostDeleted)
+        assertTrue(db.cacheDao().find("still-gone")!!.hostDeleted)
+        assertTrue("cached bytes are evidence and must remain", File(cached.localPath).isFile)
+        assertTrue(repo.stateFor(cached.fileId) != DocState.DELETED)
+    }
+
+    @Test
     fun pinnedQueriesExcludeUnpinnedAndCountCorrectly() = runBlocking {
         (1..5).forEach { db.cacheDao().upsert(entry("pin-$it", pinned = it <= 2)) }
         assertEquals(2, repo.pinnedCount())

@@ -31,10 +31,11 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_files_path ON files(root_id, rel_path);
 CREATE INDEX IF NOT EXISTS idx_files_root ON files(root_id);
 
--- Searchable UTF-8 document text. `file_id` is a join key rather than indexed
--- content; `content` is the only full-text column. Rows are deleted with the
--- file's live state so a deleted document's text is not searchable.
-CREATE VIRTUAL TABLE IF NOT EXISTS file_text USING fts5(file_id UNINDEXED, content);
+-- Searchable document text. `file_id` and `extract_status` are join/truth
+-- keys rather than indexed content; `content` is the only full-text column.
+-- Rows are deleted with the file's live state so a deleted document's text is
+-- not searchable.
+CREATE VIRTUAL TABLE IF NOT EXISTS file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED);
 
 CREATE TABLE IF NOT EXISTS versions (
     id            TEXT PRIMARY KEY,
@@ -243,6 +244,22 @@ fn migrate(conn: &Connection) -> Result<()> {
         "UPDATE files SET deleted_kind = 'api'\n         WHERE deleted = 1 AND deleted_kind = ''\n           AND EXISTS (\n             SELECT 1 FROM ops o\n             WHERE o.kind = 'delete' AND o.state = 'COMMITTED'\n               AND (o.base_hash = files.rel_path OR files.rel_path LIKE o.base_hash || '/%')\n           )",
         [],
     )?;
+
+    // The first FTS build had only file_id/content. Extraction status is part
+    // of search truth for binary documents, and FTS tables cannot be altered,
+    // so rebuild the derived index table when upgrading. The next scan
+    // backfills rows; no user document or revision metadata is dropped.
+    let text_cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(file_text)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        names.flatten().collect()
+    };
+    if !text_cols.iter().any(|c| c == "extract_status") {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS file_text;
+             CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED);",
+        )?;
+    }
     Ok(())
 }
 
@@ -733,6 +750,33 @@ mod migration_tests {
             .unwrap();
         assert_eq!(kind, "folder");
         assert_eq!(access, "EDIT");
+    }
+
+    #[test]
+    fn the_first_file_text_shape_is_rebuilt_with_extraction_status() {
+        let conn = Connection::open_in_memory().unwrap();
+        legacy_schema(&conn);
+        conn.execute(
+            "CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO file_text (file_id, content) VALUES ('f1', 'derived text')",
+            [],
+        )
+        .unwrap();
+
+        migrate(&conn).expect("FTS shape migration");
+
+        assert!(
+            columns(&conn, "file_text").iter().any(|c| c == "extract_status"),
+            "extract_status was added"
+        );
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM file_text", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "derived rows are rebuilt by the next scan, not migrated as unlabeled truth");
     }
 
     /// Opening an already-migrated database must change nothing. Without this,

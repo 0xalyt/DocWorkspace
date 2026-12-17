@@ -19,6 +19,7 @@ mod protocol_tests;
 mod recovery;
 mod secure_store;
 mod server;
+mod text_extract;
 mod util;
 mod versions;
 mod watch;
