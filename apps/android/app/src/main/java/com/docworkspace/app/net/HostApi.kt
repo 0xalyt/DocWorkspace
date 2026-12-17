@@ -163,6 +163,14 @@ class HostApi(
         AllFilesResponse::class.java,
     )
 
+    /** Combined name/path and UTF-8 content search inside one approved share. */
+    fun searchShare(rootId: String, query: String): SearchResponse = ApiJson.decode(
+        "/v1/search",
+        post("/v1/search", gson.toJson(mapOf("root_id" to rootId, "query" to query))),
+        gson,
+        SearchResponse::class.java,
+    )
+
     fun deletedRecovery(rootId: String): DeletedRecoveryResponse = ApiJson.decode(
         "/v1/recovery/deleted",
         get("/v1/recovery/deleted?root_id=${encode(rootId)}"),

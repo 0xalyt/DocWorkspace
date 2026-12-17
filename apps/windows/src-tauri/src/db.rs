@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use rusqlite::{backup::Backup, Connection, OpenFlags};
+use rusqlite::{backup::Backup, Connection};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS files (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_files_path ON files(root_id, rel_path);
 CREATE INDEX IF NOT EXISTS idx_files_root ON files(root_id);
+
+-- Searchable UTF-8 document text. `file_id` is a join key rather than indexed
+-- content; `content` is the only full-text column. Rows are deleted with the
+-- file's live state so a deleted document's text is not searchable.
+CREATE VIRTUAL TABLE IF NOT EXISTS file_text USING fts5(file_id UNINDEXED, content);
 
 CREATE TABLE IF NOT EXISTS versions (
     id            TEXT PRIMARY KEY,
@@ -446,17 +451,33 @@ pub fn staged_restore_path() -> PathBuf {
 }
 
 fn validate_index_file(path: &std::path::Path) -> Result<()> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .with_context(|| format!("opening index backup {}", path.display()))?;
-    let integrity: String = conn
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .context("checking index backup integrity")?;
-    if integrity != "ok" {
-        anyhow::bail!("index backup integrity check failed: {integrity}");
+    // FTS5 integrity validation needs a writable database even though it is
+    // logically a check. Never give it the user's chosen backup file: validate
+    // a disposable copy so the backup cannot gain journal/WAL side effects or
+    // verifier writes while being inspected.
+    let scratch = std::env::temp_dir().join(format!(
+        "docworkspace-validate-index-{}.db",
+        uuid::Uuid::now_v7()
+    ));
+    std::fs::copy(path, &scratch)
+        .with_context(|| format!("copying index backup {} for validation", path.display()))?;
+    let result = (|| -> Result<()> {
+        let conn = Connection::open(&scratch)
+            .with_context(|| format!("opening index backup {}", path.display()))?;
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .context("checking index backup integrity")?;
+        if integrity != "ok" {
+            anyhow::bail!("index backup integrity check failed: {integrity}");
+        }
+        conn.query_row("SELECT COUNT(*) FROM roots", [], |_| Ok(()))
+            .context("index backup does not contain the workspace schema")?;
+        Ok(())
+    })();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(PathBuf::from(format!("{}{suffix}", scratch.display())));
     }
-    conn.query_row("SELECT COUNT(*) FROM roots", [], |_| Ok(()))
-        .context("index backup does not contain the workspace schema")?;
-    Ok(())
+    result
 }
 
 /// A restore staged by the interface is applied before the live database is
@@ -548,7 +569,13 @@ mod tests {
         let db = Db::open(&valid).unwrap();
         drop(db);
         std::fs::write(&invalid, b"not an index backup").unwrap();
-        assert!(validate_index_file(&valid).is_ok());
+        let before = std::fs::read(&valid).unwrap();
+        if let Err(error) = validate_index_file(&valid) {
+            panic!("valid index backup was rejected: {error:#}");
+        }
+        assert_eq!(std::fs::read(&valid).unwrap(), before, "validation must not mutate the backup");
+        assert!(!PathBuf::from(format!("{}-wal", valid.display())).exists());
+        assert!(!PathBuf::from(format!("{}-shm", valid.display())).exists());
         assert!(validate_index_file(&invalid).is_err());
     }
 

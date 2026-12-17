@@ -22,6 +22,7 @@ import type {
   SaveResult,
   ScanSummary,
   ServerStatus,
+  ShareSearchReport,
   VersionInfo,
   WorkspaceBackupExport,
   WorkspaceBackupSummary,
@@ -90,6 +91,8 @@ export const shareFiles = (rootId: string) =>
     'share_files',
     { rootId },
   );
+export const searchShare = (rootId: string, query: string) =>
+  invoke<ShareSearchReport>('search_share', { rootId, query });
 
 /** File management on the PC. Each call is checked for share containment. */
 export const renameEntry = (rootId: string, relPath: string, newName: string) =>

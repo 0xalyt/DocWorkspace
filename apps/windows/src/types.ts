@@ -62,6 +62,33 @@ export interface Entry {
   mime: string;
   /** Known to the workspace, but gone from disk. */
   missing: boolean;
+  /** Present only on share-search result rows. */
+  search_snippet?: string | null;
+  match_kind?: 'name' | 'content' | 'both' | '';
+}
+
+export interface ShareSearchReport {
+  root_id: string;
+  query: string;
+  total: number;
+  truncated: boolean;
+  eligible_files: number;
+  indexed_files: number;
+  index_complete: boolean;
+  results: Array<{
+    file_id: string;
+    rel_path: string;
+    name: string;
+    size: number;
+    rev: number;
+    content_hash: string;
+    mtime: number;
+    editable: boolean;
+    capability: string;
+    mime: string;
+    match_kind: 'name' | 'content' | 'both' | '';
+    snippet: string | null;
+  }>;
 }
 
 export interface DocumentView {

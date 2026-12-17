@@ -163,6 +163,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/index-state", get(index_state))
         .route("/v1/files", get(all_files))
         .route("/v1/files/meta", post(file_meta_batch))
+        .route("/v1/search", post(search_share))
         .route("/v1/recovery/deleted", get(deleted_recovery))
         .route("/v1/recovery/deleted/:file_id", delete(purge_deleted_recovery))
         .route("/v1/file/:file_id", get(file_meta))
@@ -564,6 +565,37 @@ async fn all_files(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response 
             .into_response()
         }
         Err(_) => ApiError::not_allowed("that folder is unavailable or outside the approved share")
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchRequest {
+    root_id: String,
+    query: String,
+}
+
+const MAX_SEARCH_RESULTS: usize = 100;
+
+/// Share-wide name/path plus UTF-8 content search. It is intentionally a POST:
+/// a query is user input rather than a cacheable document, and the response is
+/// bounded and explicitly marked when either indexing or result collection is
+/// incomplete.
+async fn search_share(headers: HeaderMap, Json(body): Json<SearchRequest>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !index::device_can_access(&body.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "this resource is paused or not granted to this device",
+        )
+        .into_response();
+    }
+    match index::search_documents(&body.root_id, &body.query, MAX_SEARCH_RESULTS) {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => ApiError::internal(format!("the PC could not search this share: {error}"))
             .into_response(),
     }
 }

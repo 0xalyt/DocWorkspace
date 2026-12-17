@@ -4005,6 +4005,16 @@ main {
 .row-purpose.share-path {
   display: block;
 }
+.search-snippet {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-2);
+  font-style: italic;
+}
+.doc-row.has-snippet {
+  height: 70px;
+  contain-intrinsic-size: auto 70px;
+}
 
 .share-search-loading {
   display: flex;

@@ -587,6 +587,55 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         revision_sum: 137,
         mtime_sum: 123456789,
       };
+    case 'search_share': {
+      const prefix = `${String(args.rootId)}::`;
+      const files = Object.entries(entries)
+        .filter(([key]) => key.startsWith(prefix))
+        .flatMap(([, value]) => value)
+        .filter((entry) => entry.kind === 'file');
+      const query = String(args.query ?? '').trim().toLowerCase();
+      const contentById = new Map<string, string>([['file-notes', documentContent]]);
+      for (const [fileId, content] of createdDocuments) contentById.set(fileId, content);
+      const hits = new Map<string, Entry & { score: number; snippet: string | null }>();
+      for (const entry of files) {
+        if (!entry.file_id) continue;
+        const nameMatch = entry.name.toLowerCase().includes(query) || entry.rel_path.toLowerCase().includes(query);
+        const content = contentById.get(entry.file_id) ?? '';
+        const contentAt = query ? content.toLowerCase().indexOf(query) : -1;
+        if (!nameMatch && contentAt < 0) continue;
+        const snippet = contentAt < 0
+          ? null
+          : content.slice(Math.max(0, contentAt - 42), Math.min(content.length, contentAt + query.length + 64)).replace(/\s+/g, ' ').trim();
+        hits.set(entry.file_id, {
+          ...entry,
+          score: nameMatch && contentAt >= 0 ? 0 : nameMatch ? 1 : 2,
+          snippet,
+        });
+      }
+      const ordered = [...hits.values()].sort((a, b) => a.score - b.score || a.name.localeCompare(b.name));
+      return {
+        root_id: String(args.rootId),
+        query: String(args.query ?? ''),
+        total: ordered.length,
+        truncated: false,
+        eligible_files: contentById.size,
+        indexed_files: contentById.size,
+        index_complete: true,
+        results: ordered.map((entry) => ({
+          file_id: entry.file_id,
+          rel_path: entry.rel_path,
+          name: entry.name,
+          size: entry.size,
+          rev: entry.rev,
+          content_hash: entry.content_hash ?? '',
+          mtime: entry.mtime,
+          editable: entry.editable,
+          capability: entry.capability,
+          match_kind: entry.score === 0 ? 'both' : entry.score === 1 ? 'name' : 'content',
+          snippet: entry.snippet,
+        })),
+      };
+    }
     case 'share_files': {
       const prefix = `${String(args.rootId)}::`;
       const files = Object.entries(entries)

@@ -675,6 +675,13 @@ class Repository(
             }
         }
 
+    suspend fun searchShare(rootId: String, query: String): Result<com.docworkspace.app.net.SearchResponse> =
+        withContext(Dispatchers.IO) {
+            guarded("POST /v1/search") {
+                withRoute { client -> client.searchShare(rootId, query) }
+            }
+        }
+
     /**
      * Runs one call to the PC and turns every failure into a [HostFailure] so
      * the UI can explain what really happened instead of showing a parser or

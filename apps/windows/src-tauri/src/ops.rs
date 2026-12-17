@@ -426,6 +426,7 @@ pub fn apply(op: ApplyOp) -> Result<Outcome> {
             "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, deleted_kind = '', updated_at = ?5 WHERE id = ?6",
             params![size, new_rev, op.content_hash, db::now_ms(), db::now_ms(), file.id],
         )?;
+        index::update_text_index(&conn, &file.id, &file.rel_path, &target, size)?;
         // No copy means the policy declined (too large, empty, or already
         // stored), not that the save is unprotected: the previous bytes are
         // either unrepresentable as a snapshot or already restorable.
@@ -1018,6 +1019,7 @@ pub fn restore_content(
         "UPDATE files SET size = ?1, rev = ?2, content_hash = ?3, mtime = ?4, deleted = 0, deleted_kind = '', updated_at = ?5 WHERE id = ?6",
         params![size, new_rev, content_hash, db::now_ms(), db::now_ms(), file.id],
     )?;
+    index::update_text_index(&conn, &file.id, &file.rel_path, &target, size)?;
     if let Some(path) = backup_path {
         conn.execute(
             "INSERT INTO versions (id, file_id, rev, content_hash, size, path, created_at, device)
@@ -1570,6 +1572,7 @@ fn commit_file(
         .map(|m| m.len() as i64)
         .unwrap_or(op.payload_len());
     let file_id = index::register_new_file(&op.root_id, rel_path, size, &op.content_hash)?;
+    index::update_text_index(&conn, &file_id, rel_path, target, size)?;
     let rev: i64 = conn
         .query_row("SELECT rev FROM files WHERE id = ?1", [&file_id], |r| {
             r.get(0)

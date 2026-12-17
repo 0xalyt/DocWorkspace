@@ -203,6 +203,7 @@ pub fn run() {
             commands::move_entry,
             commands::delete_entry,
             commands::list_dir,
+            commands::search_share,
             commands::create_entry,
             commands::index_state,
             commands::share_files,

@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   listDir: vi.fn(),
   indexState: vi.fn(),
   shareFiles: vi.fn(),
+  searchShare: vi.fn(),
   indexRoots: vi.fn(),
   pickFiles: vi.fn(),
   pickFolder: vi.fn(),
@@ -110,6 +111,16 @@ beforeEach(() => {
   api.listDir.mockResolvedValue([folder, report]);
   api.indexState.mockResolvedValue({ root_id: 'root-1', files: 2, updated_at: 1, bytes: 24, revision_sum: 4, mtime_sum: 8 });
   api.shareFiles.mockResolvedValue({ root_id: 'root-1', total: 1, total_bytes: 12, truncated: false, files: [] });
+  api.searchShare.mockResolvedValue({
+    root_id: 'root-1',
+    query: '',
+    total: 0,
+    truncated: false,
+    eligible_files: 0,
+    indexed_files: 0,
+    index_complete: true,
+    results: [],
+  });
   api.indexRoots.mockResolvedValue({ roots: 1, files: 2, changed: 0, removed: 0, errors: [] });
   api.listDeletedRecovery.mockResolvedValue([]);
 });
@@ -232,6 +243,30 @@ describe('Files workspace', () => {
       truncated: false,
       files: [deep],
     });
+    api.searchShare.mockResolvedValue({
+      root_id: 'root-1',
+      query: 'atlas',
+      total: 1,
+      truncated: false,
+      eligible_files: 1,
+      indexed_files: 1,
+      index_complete: true,
+      results: [
+        {
+          file_id: deep.file_id,
+          rel_path: deep.rel_path,
+          name: deep.name,
+          size: deep.size,
+          rev: deep.rev,
+          content_hash: deep.content_hash ?? '',
+          mtime: deep.mtime,
+          editable: deep.editable,
+          capability: deep.capability,
+          match_kind: 'name',
+          snippet: null,
+        },
+      ],
+    });
     renderBrowse();
     await screen.findByRole('row', { name: /report\.txt/ }, FIND);
 
@@ -246,6 +281,42 @@ describe('Files workspace', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Show in folder' }, FIND));
     await waitFor(() => expect(api.listDir).toHaveBeenCalledWith('root-1', 'Projects/Atlas'));
     expect(screen.getByRole('button', { name: 'Folder' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('finds text inside documents and shows the matching snippet', async () => {
+    api.searchShare.mockResolvedValue({
+      root_id: 'root-1',
+      query: 'dashboard',
+      total: 1,
+      truncated: false,
+      eligible_files: 2,
+      indexed_files: 2,
+      index_complete: true,
+      results: [
+        {
+          file_id: 'file-content-hit',
+          rel_path: 'Projects/Atlas/Decisions.md',
+          name: 'Decisions.md',
+          size: 128,
+          rev: 4,
+          content_hash: 'hash-hit',
+          mtime: Date.now() - 60_000,
+          editable: true,
+          capability: 'markdown',
+          match_kind: 'content',
+          snippet: 'A quiet workspace should feel like a desk, not a dashboard.',
+        },
+      ],
+    });
+    renderBrowse();
+    await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Entire share' }));
+    fireEvent.change(screen.getByLabelText('Search this share'), { target: { value: 'dashboard' } });
+
+    const row = await screen.findByRole('row', { name: /Decisions\.md/ }, FIND);
+    expect(row.textContent).toContain('A quiet workspace should feel like a desk, not a dashboard.');
+    await waitFor(() => expect(api.searchShare).toHaveBeenCalledWith('root-1', 'dashboard'));
   });
 
   it('shows a recoverable deleted file and previews its saved copy before restore', async () => {
