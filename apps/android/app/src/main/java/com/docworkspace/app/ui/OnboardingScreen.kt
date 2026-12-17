@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -541,6 +542,7 @@ private fun PairPage(
         }
 
         if (showManual) {
+            val manualAddressFocus = rememberTypingFocus()
             CardSurface {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -555,7 +557,7 @@ private fun PairPage(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
                             imeAction = ImeAction.Next,
                         ),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().focusRequester(manualAddressFocus),
                         colors = fieldColors(),
                     )
                     OutlinedTextField(

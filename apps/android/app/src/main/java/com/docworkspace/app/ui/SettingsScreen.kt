@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -772,7 +773,18 @@ fun SettingsScreen(controller: AppController) {
                                 onValueChange = { addressDraft = it },
                                 singleLine = true,
                                 label = { Text("https://address:port") },
-                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                                ),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                    onDone = {
+                                        if (addressDraft.isNotBlank()) {
+                                            showAddress = false
+                                            controller.addHostRoute(addressDraft)
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier.fillMaxWidth().focusRequester(rememberTypingFocus()),
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
@@ -795,10 +807,13 @@ fun SettingsScreen(controller: AppController) {
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = {
-                            showAddress = false
-                            controller.addHostRoute(addressDraft)
-                        }) { Text("Save") }
+                        TextButton(
+                            enabled = addressDraft.isNotBlank(),
+                            onClick = {
+                                showAddress = false
+                                controller.addHostRoute(addressDraft)
+                            },
+                        ) { Text("Save") }
                     },
                     dismissButton = {
                         TextButton(onClick = { showAddress = false }) { Text("Cancel") }

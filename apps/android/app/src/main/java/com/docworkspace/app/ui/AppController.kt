@@ -31,6 +31,7 @@ import com.docworkspace.app.sync.SyncEngine
 import com.docworkspace.app.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -81,6 +82,9 @@ data class ViewerTarget(
 )
 
 data class Notice(val title: String, val body: String, val tone: Tone)
+
+/** Short-lived non-blocking confirmation; warnings and decisions still use [Notice]. */
+data class TransientNotice(val text: String, val tone: Tone, val id: Long)
 
 /**
  * Application-level state: who the host is, which tab is open, which document
@@ -155,6 +159,8 @@ class AppController(
     var lastSyncSummary by mutableStateOf<String?>(null)
         private set
     var notice by mutableStateOf<Notice?>(null)
+    var transientNotice by mutableStateOf<TransientNotice?>(null)
+        private set
 
     /** Incremented after external-edit staging bytes are rehashed on return to the app. */
     var externalEditScanVersion by mutableStateOf(0)
@@ -913,6 +919,16 @@ class AppController(
 
     fun dismissNotice() {
         notice = null
+    }
+
+    /** Polite, short-lived confirmation that does not cover the workspace. */
+    fun showTransient(text: String, tone: Tone = Tone.SUCCESS) {
+        val id = System.nanoTime()
+        transientNotice = TransientNotice(text, tone, id)
+        scope.launch {
+            delay(3_200)
+            if (transientNotice?.id == id) transientNotice = null
+        }
     }
 
     fun setNotice(title: String, body: String, tone: Tone = Tone.INFO) {

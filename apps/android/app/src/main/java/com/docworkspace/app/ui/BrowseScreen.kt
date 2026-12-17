@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
@@ -58,6 +59,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -341,11 +344,21 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     append(failureText)
                 }
             }
-            controller.setNotice(
-                title,
-                body,
-                if (report.failed.isNotEmpty()) Tone.WARNING else Tone.INFO,
-            )
+            if (report.queued > 0 && report.failed.isEmpty()) {
+                controller.showTransient(
+                    if (report.queued == 1) "1 file saved on this phone" else "${report.queued} files saved on this phone",
+                )
+            }
+            // Successful imports are already visible as durable pending-create
+            // rows. Reserve the blocking dialog for a failure or for the case
+            // where nothing entered the queue at all.
+            if (report.failed.isNotEmpty() || report.queued == 0) {
+                controller.setNotice(
+                    title,
+                    body,
+                    if (report.failed.isNotEmpty()) Tone.WARNING else Tone.INFO,
+                )
+            }
             if (report.queued > 0) controller.syncNow(announce = false)
         }
     }
@@ -1109,10 +1122,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             loadExternalEdits()
             controller.refreshWorkspaceCounts()
             result.onSuccess {
-                // Success is visible in the document row itself: queued bytes,
-                // confirmed-upload progress, then the reconciled PC revision.
-                // A blocking dialog here would hide the very transfer state the
-                // person needs while a large write-back is moving.
+                controller.showTransient("Edit saved on this phone")
                 controller.syncNow(announce = false)
             }.onFailure { error ->
                 controller.setNotice(
@@ -2162,13 +2172,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             }
                         }
                         loadPendingCreates()
-                        controller.setNotice(
-                            if (isFolder) "Folder saved on this phone" else "File saved on this phone",
-                            "\"$fullName\" is queued for ${owner?.name ?: "your PC"}" +
-                                (if (dir.isBlank()) "" else " / ${path.joinToString(" / ")}") +
-                                ". Nothing is claimed as created until the PC confirms; retries keep the same operation.",
-                            Tone.INFO,
-                        )
+                        controller.showTransient(if (isFolder) "Folder saved on this phone" else "File saved on this phone")
                         controller.syncNow(announce = false)
                     }
                 }
@@ -2504,6 +2508,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             initial = renameTarget.name,
             helper = "The file keeps its place in ${currentRoot?.name ?: "this share"}.",
             confirmLabel = "Rename",
+            selectInitial = true,
             onDismiss = { renaming = null },
             onConfirm = { value ->
                 renaming = null
@@ -2514,13 +2519,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     val result = withContext(Dispatchers.IO) {
                         repo.renameEntry(root, renameTarget.relPath.ifBlank { renameTarget.name }, value)
                     }
-                    result.onSuccess { newPath ->
+                    result.onSuccess {
                         // Reload the folder on screen; the PC's answer names
                         // the item, not the folder to show.
                         val reload = loadDir(root, sourceDir)
                         reload.invokeOnCompletion { changeBusy = "" }
                         if (searchScope == "share") loadShareInventory(root, force = true)
-                        controller.setNotice("Renamed on the PC", "Now saved as $newPath", Tone.INFO)
+                        controller.showTransient("Renamed on the PC")
                     }.onFailure { error ->
                         changeBusy = ""
                         controller.setNotice(
@@ -2542,6 +2547,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             initial = "",
             helper = "Type a folder path, for example Projects/2026. Leave it empty to move the item to the share root.",
             confirmLabel = "Move",
+            allowBlank = true,
             onDismiss = { moving = null },
             onConfirm = { value ->
                 moving = null
@@ -2642,6 +2648,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             initial = copyNameFor(copyTarget.name),
             helper = "The PC makes the copy in the same folder. A copy never replaces the original.",
             confirmLabel = "Copy",
+            selectInitial = true,
             onDismiss = { copying = null },
             onConfirm = { value ->
                 copying = null
@@ -2656,13 +2663,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             path.joinToString("/"),
                         )
                     }
-                    result.onSuccess { copyPath ->
+                    result.onSuccess {
                         // The copy lands in this folder; reload it so the new
                         // row appears without a manual sync.
                         val reload = loadDir(root, EntryRefresh.reloadAfterCopy(path.joinToString("/")))
                         reload.invokeOnCompletion { changeBusy = "" }
                         if (searchScope == "share") loadShareInventory(root, force = true)
-                        controller.setNotice("Copied on the PC", "Now saved as $copyPath", Tone.INFO)
+                        controller.showTransient("Copied on the PC")
                     }.onFailure { error ->
                         changeBusy = ""
                         controller.setNotice(
@@ -3879,10 +3886,20 @@ private fun TextEntryDialog(
     initial: String,
     helper: String,
     confirmLabel: String,
+    selectInitial: Boolean = false,
+    allowBlank: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var value by remember { mutableStateOf(initial) }
+    var value by remember {
+        mutableStateOf(
+            TextFieldValue(
+                initial,
+                selection = if (selectInitial) TextRange(0, renameSelectionEnd(initial)) else TextRange(initial.length),
+            ),
+        )
+    }
+    val canConfirm = allowBlank || value.text.isNotBlank()
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = DocColors.Elevated,
@@ -3895,7 +3912,13 @@ private fun TextEntryDialog(
                     onValueChange = { value = it },
                     label = { Text(label) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onDone = { if (canConfirm) onConfirm(value.text.trim()) },
+                    ),
+                    modifier = Modifier.fillMaxWidth().focusRequester(rememberTypingFocus()),
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -3909,11 +3932,11 @@ private fun TextEntryDialog(
             Text(
                 confirmLabel,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (value.isNotBlank()) DocColors.Accent else DocColors.Faint,
+                color = if (canConfirm) DocColors.Accent else DocColors.Faint,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .pressable(enabled = value.isNotBlank(), label = confirmLabel) {
-                        onConfirm(value.trim())
+                    .pressable(enabled = canConfirm, label = confirmLabel) {
+                        onConfirm(value.text.trim())
                     }
                     .padding(horizontal = 10.dp, vertical = 10.dp),
             )

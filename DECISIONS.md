@@ -1113,3 +1113,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Completion is proved by the normal durable operation ledger. A lost completion response is settled by op query/replay, not by guessing from the staging file.
 - Large payload bytes must stream through host apply/conflict paths; they must not be materialised as one memory buffer merely because they arrived in chunks.
 - Android may show confirmed-upload percentages, but “Saved to Windows” still means only the reconciled host revision.
+
+---
+
+## A-45 — Routine success is quiet; warnings and decisions interrupt
+
+**Decision.** Android uses a short-lived, non-blocking confirmation pill for routine successful actions whose result is already visible in the workspace (creation queued, import staged, external edit saved, rename or copy completed). The pill is inverse ink with a semantic status dot, auto-dismisses, and is a polite accessibility live region. Blocking dialogs remain for failures, destructive consequences, conflicts, recovery choices, explanations that are not visible in the workspace, and cases where nothing entered durable storage.
+
+**Why.** Successful file management should feel continuous: the row changing in place is the primary confirmation, and forcing an OK tap after every routine action hides the workspace and trains people to dismiss important dialogs. Accessibility cannot depend on visual row changes alone, so quiet success still needs a live-region announcement.
+
+**Rules.**
+
+- Transient confirmation must state only what is already true. It never replaces durable pending rows, progress, conflicts or error details.
+- The pill must not take focus, must respect reduced motion, and must disappear without user action.
+- Text-entry sheets and dialogs that exist primarily for typing open with the relevant field focused and the software keyboard visible. Rename/copy preselect only the base name so the extension is preserved by default.
+- Keyboard Done follows the same validation as the visible primary action. It must not submit an invalid or empty required value.
