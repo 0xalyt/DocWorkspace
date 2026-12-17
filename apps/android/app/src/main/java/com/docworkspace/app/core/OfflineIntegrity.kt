@@ -4,12 +4,14 @@ package com.docworkspace.app.core
 enum class OfflineIntegrity {
     READY,
     MISSING,
-    INCOMPLETE;
+    INCOMPLETE,
+    SIZE_MISMATCH;
 
     companion object {
         fun inspect(filePresent: Boolean, actualBytes: Long, recordedBytes: Long): OfflineIntegrity = when {
             !filePresent -> MISSING
-            recordedBytes >= 0 && actualBytes != recordedBytes -> INCOMPLETE
+            recordedBytes >= 0 && actualBytes < recordedBytes -> INCOMPLETE
+            recordedBytes >= 0 && actualBytes != recordedBytes -> SIZE_MISMATCH
             else -> READY
         }
     }

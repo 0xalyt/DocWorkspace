@@ -20,9 +20,10 @@ class FileStore(context: Context) {
     val copiesDir: File = File(root, "local-copies")
     val payloadDir: File = File(root, "payloads")
     val externalEditDir: File = File(root, "external-edits")
+    val conflictDir: File = File(root, "conflicts")
 
     init {
-        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir, externalEditDir).forEach { it.mkdirs() }
+        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir, externalEditDir, conflictDir).forEach { it.mkdirs() }
     }
 
     fun fileName(fileId: String, displayName: String): String =
@@ -44,6 +45,13 @@ class FileStore(context: Context) {
     fun deleteJournal(fileId: String) {
         delete(journalFile(fileId))
         delete(journalMetaFile(fileId))
+    }
+
+    /** Extra durable copy of the phone side of a text conflict, never the canonical cache path. */
+    fun conflictFile(fileId: String): File = File(conflictDir, "$fileId.local")
+
+    fun deleteConflict(fileId: String) {
+        delete(conflictFile(fileId))
     }
 
     /** Durable bytes for a queued binary import, named by op id rather than file name. */
@@ -256,7 +264,7 @@ class FileStore(context: Context) {
     fun freeBytes(): Long = root.usableSpace
 
     fun usedBytes(): Long =
-        sizeOf(cacheDir) + sizeOf(offlineDir) + sizeOf(copiesDir) + sizeOf(journalDir) + sizeOf(payloadDir) + sizeOf(externalEditDir)
+        sizeOf(cacheDir) + sizeOf(offlineDir) + sizeOf(copiesDir) + sizeOf(journalDir) + sizeOf(payloadDir) + sizeOf(externalEditDir) + sizeOf(conflictDir)
 
     fun delete(target: File) {
         target.delete()
@@ -292,7 +300,7 @@ class FileStore(context: Context) {
     /** Unpair removes every document copy, including "keep both" copies. */
     fun clearAll() {
         root.deleteRecursively()
-        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir, externalEditDir).forEach { it.mkdirs() }
+        listOf(root, cacheDir, offlineDir, journalDir, copiesDir, payloadDir, externalEditDir, conflictDir).forEach { it.mkdirs() }
     }
 
     fun localCopies(): List<File> =

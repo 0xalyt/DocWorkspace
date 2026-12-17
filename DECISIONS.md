@@ -1174,3 +1174,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Clients must treat any fingerprint mismatch only as a reason to refresh truth; bytes still require hashes and revision checks.
 - A restored or rebuilt index may restart the epoch. Clients must tolerate that as a mismatch and refresh rather than assuming regression means corruption.
 - Trigger over-notification is acceptable; mutating code must never need to remember a separate event call for correctness.
+
+---
+
+## A-49 — A conflict never overwrites the verified cached PC copy
+
+**Decision.** When a text edit conflicts, the phone-side bytes are preserved by the durable draft journal, frozen outbox payload, conflict row, and a separate best-effort conflict backup file. They are never written over the canonical cached copy that cache metadata describes. The canonical copy may be older than the PC's newest revision while the conflict is open, but its recorded size/hash must still describe its actual bytes. Explicit resolution decides which version replaces it.
+
+**Why.** A cache row is an integrity contract: if the backing file length differs from the recorded copy, Offline must treat it as damaged. Writing the phone conflict version into that path made deliberate divergence indistinguishable from corruption and produced impossible states such as “21 B of 16 B”. The user edit needs redundancy, but that redundancy must not destroy the verified reference copy or misrepresent what it contains.
+
+**Rules.**
+
+- Conflict backup bytes are redundant recovery, not the primary ledger; failing to write that extra file must not turn a proven conflict into an ambiguous transport outcome.
+- Binary conflict payloads already have immutable staged payload paths and must not be copied into the canonical cache either.
+- Resolution may remove the redundant backup only after the chosen representation is durable.
+- Existing cache rows damaged before this rule are not rewritten silently; the user-visible recovery remains a fresh verified download.

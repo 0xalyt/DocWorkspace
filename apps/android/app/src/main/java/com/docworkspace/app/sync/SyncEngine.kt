@@ -850,7 +850,7 @@ class SyncEngine(
     private suspend fun displayNameFor(fileId: String): String =
         db.cacheDao().find(fileId)?.name ?: "document-$fileId"
 
-    private suspend fun recordConflict(op: OutboxEntity, result: OpResult) {
+    internal suspend fun recordConflict(op: OutboxEntity, result: OpResult) {
         val existing = db.conflictDao().openFor(op.fileId)
         val entry = db.cacheDao().find(op.fileId)
         val name = entry?.name ?: result.conflictName ?: "document"
@@ -875,12 +875,15 @@ class SyncEngine(
             ),
         )
         if (!binaryPayload) {
-            // Preserve local bytes on disk as well, independent of the database.
-            // Binary payloads already live in their own immutable staging file;
-            // writing an empty UTF-8 placeholder here would corrupt the verified
-            // cached copy they came from.
-            val conflictFile = files.cacheFile(op.fileId, name)
-            files.writeSynced(conflictFile, op.content)
+            // Preserve the phone-side bytes independently without overwriting the
+            // verified cached PC copy. The draft journal and conflict row already
+            // carry the text; this separate file is belt-and-braces recovery, not
+            // the document representation used for integrity accounting.
+            // This is a redundant backup, not the primary record: the conflict row,
+            // draft journal and frozen outbox payload must still be enough when the
+            // disk is full. Never let the extra copy turn a proven conflict into an
+            // ambiguous sync transport failure.
+            runCatching { files.writeAtomicSynced(files.conflictFile(op.fileId), op.content) }
         }
         db.outboxDao().update(
             op.copy(state = "FAILED", lastError = "conflict awaiting resolution", hostHash = result.contentHash),
@@ -967,6 +970,7 @@ class SyncEngine(
         if (db.outboxDao().find(op.opId) == null) {
             retireResolvedConflictOps(conflict.fileId)
             db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
+            files.deleteConflict(conflict.fileId)
         }
         return report
     }
@@ -1024,6 +1028,7 @@ class SyncEngine(
         }
         retireResolvedConflictOps(conflict.fileId)
         db.conflictDao().resolve(conflict.id, System.currentTimeMillis())
+        files.deleteConflict(conflict.fileId)
         if (conflict.localPayloadPath.isNotBlank()) {
             // The user explicitly ruled this version out; remove the separate
             // binary staging bytes after the resolution is durable.
