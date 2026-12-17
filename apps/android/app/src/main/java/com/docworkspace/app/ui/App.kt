@@ -145,6 +145,7 @@ fun DocWorkspaceApp(controller: AppController) {
                 val editing = controller.editing
                 val viewing = controller.viewing
                 when {
+                    !controller.hostLoaded -> WorkspaceOpening()
                     controller.host == null -> OnboardingScreen(controller)
                     viewing != null -> ViewerScreen(controller, viewing)
                     editing != null -> EditorScreen(controller, editing)
@@ -213,6 +214,37 @@ fun DocWorkspaceApp(controller: AppController) {
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun WorkspaceOpening() {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_brand_mark),
+            contentDescription = null,
+            modifier = Modifier.size(54.dp),
+        )
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "Opening your workspace…",
+            style = MaterialTheme.typography.titleMedium,
+            color = DocColors.Foreground,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Checking whether this phone is already paired.",
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Muted,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

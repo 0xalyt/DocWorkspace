@@ -91,6 +91,9 @@ class AppController(
 
     var host by mutableStateOf<HostEntity?>(null)
         private set
+    /** False only until the first durable pairing lookup has finished; a null host before then is unknown, not proof of a new phone. */
+    var hostLoaded by mutableStateOf(false)
+        private set
     var connection by mutableStateOf(Connection.CHECKING)
         private set
     /** The address that answered the latest probe, when one did. */
@@ -240,6 +243,7 @@ class AppController(
     fun refreshHost() {
         scope.launch {
             host = repo.host()
+            hostLoaded = true
             remoteAccessProof = withContext(Dispatchers.IO) { repo.remoteAccessProof() }
             refreshCounts()
             if (host != null) checkConnection()
