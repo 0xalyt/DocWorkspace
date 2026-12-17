@@ -378,7 +378,7 @@ fun HomeScreen(controller: AppController) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "Your PC is the original. This phone keeps copies and edits until the PC confirms them. " +
-                        "No account and no cloud.",
+                        "No DocWorkspace account or cloud copy.",
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
                 )

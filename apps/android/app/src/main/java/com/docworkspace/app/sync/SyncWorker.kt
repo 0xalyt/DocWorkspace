@@ -16,6 +16,7 @@ import com.docworkspace.app.data.Diagnostics
 import com.docworkspace.app.data.FileStore
 import com.docworkspace.app.data.HostRouteStore
 import com.docworkspace.app.core.HostAddress
+import com.docworkspace.app.core.RemotePhoneAccess
 import com.docworkspace.app.data.SecureStore
 import com.docworkspace.app.net.HostApi
 import java.util.concurrent.TimeUnit
@@ -34,7 +35,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val files = FileStore(applicationContext)
         val host = db.hostDao().first() ?: return Result.success()
         val token = secrets.token(host.id) ?: return Result.success()
-        val routes = HostAddress.routes(host.baseUrl, host.routes)
+        val routes = HostAddress.prioritizeRoutes(
+            HostAddress.routes(host.baseUrl, host.routes),
+            HostAddress.decodeRouteMeta(host.routeMeta),
+            vpnActive = runCatching { RemotePhoneAccess.isVpnActive(applicationContext) }.getOrDefault(false),
+        )
         // Bulk passes still use one client for the whole pass, but that client
         // must be chosen by probing the saved routes first. Using only the old
         // primary made background sync dark after the PC moved networks even

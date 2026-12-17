@@ -783,6 +783,16 @@ pub fn server_status() -> serde_json::Value {
     })
 }
 
+
+/// Fresh private-overlay setup evidence for the Devices screen. This is a
+/// local host inspection command; it is not sent to phones and does not prove
+/// any future network path.
+#[tauri::command]
+pub async fn remote_access_status() -> serde_json::Value {
+    let port = SERVER_PORT.get().copied().unwrap_or(0);
+    crate::remote_access::status_json(port).await
+}
+
 /// "Run at sign-in": whether Windows will start the workspace for the user.
 #[tauri::command]
 pub fn autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {

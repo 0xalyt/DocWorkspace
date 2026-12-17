@@ -1123,8 +1123,8 @@ export function Browse({
                   <Icon name="check" size={11} strokeWidth={2.4} />
                 </span>
                 <span>
-                  <strong>No account, no cloud.</strong> The phone talks to this PC directly over your
-                  own network with a pinned certificate.
+                  <strong>No DocWorkspace account or cloud copy.</strong> The phone talks to this PC directly
+                  with a pinned certificate; optional remote access uses your own private network.
                 </span>
               </div>
             </div>

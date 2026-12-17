@@ -8,6 +8,7 @@ import com.docworkspace.app.core.DocumentTemplates
 import com.docworkspace.app.core.ExternalEditPolicy
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ImportPlan
+import com.docworkspace.app.core.RemotePhoneAccess
 import com.docworkspace.app.core.NewItemName
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
@@ -149,9 +150,12 @@ class Repository(
     val mirror = MirrorEngine(db, files, { api() }, { secrets.storageQuotaBytes })
 
     private fun orderedRoutes(host: HostEntity): List<String> {
-        val all = HostAddress.routes(host.baseUrl, host.routes)
-        val lead = workingRoute
-        return if (lead != null && lead in all) listOf(lead) + all.filter { it != lead } else all
+        return HostAddress.orderRoutesForNetwork(
+            HostAddress.routes(host.baseUrl, host.routes),
+            HostAddress.decodeRouteMeta(host.routeMeta),
+            vpnActive = runCatching { RemotePhoneAccess.isVpnActive(appContext) }.getOrDefault(false),
+            lastWorkingRoute = workingRoute,
+        )
     }
 
     /**

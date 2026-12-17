@@ -17,6 +17,7 @@ mod perf_tests;
 #[cfg(test)]
 mod protocol_tests;
 mod recovery;
+mod remote_access;
 mod secure_store;
 mod server;
 mod text_extract;
@@ -172,6 +173,7 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // The tray is the difference between a document viewer and a
             // workspace: it keeps the host serving when the window is closed.
@@ -185,6 +187,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::host_info,
             commands::server_status,
+            commands::remote_access_status,
             commands::create_pairing_session,
             commands::list_devices,
             commands::revoke_device,

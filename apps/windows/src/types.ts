@@ -29,6 +29,20 @@ export interface Root {
   verified_at: number | null;
 }
 
+
+export interface RemoteAccessStatus {
+  /** ready, sign_in, start_tailscale, install_tailscale or unknown. */
+  state: 'ready' | 'sign_in' | 'start_tailscale' | 'install_tailscale' | 'unknown';
+  /** Tri-state because an OS overlay interface can exist even when the Tailscale CLI cannot be inspected. */
+  tailscale_installed: boolean | null;
+  tailscale_backend: string | null;
+  tailscale_ips: string[];
+  overlay_routes: Array<{ url: string; interface: string }>;
+  recommended_route: string | null;
+  tailscale_download_url: string;
+  checked_at: number;
+}
+
 export interface SkippedGrant {
   path: string;
   reason: string;

@@ -94,7 +94,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
   by a test that inspects the *negotiated* group.
 - Paths: `paths::validate_rel` + canonicalisation; symlink escapes rejected in `protocol_tests`.
 - Diagnostics: both apps keep bounded local diagnostic events and export only user-reviewed redacted reports; nothing is telemetry or automatic upload.
-- Remote-access truth: Android treats routes as fallbacks, checks them on demand, and calls private-network reachability proven only after an authenticated pinned-certificate probe; saved routes alone are not proof.
+- Remote-access truth: Tailscale/WireGuard is transport evidence only, never identity. Windows exposes truthful Tailscale install/sign-in/start/private-route states; Android guides install → connect → add/scan route → pinned check from phone evidence. VPN-active route ordering is an optimization that never drops fallback routes, and private-network reachability is proven only by an authenticated pinned-certificate connection.
 - Export truth: Android Save a copy uses the newest local draft snapshot or a SHA-256-proven cached copy, preflights corruption before destination creation, and requires the exported destination to read back byte-for-byte.
 - Android share intake: ACTION_SEND file bytes are copied by a foreground data-sync service into private staging before destination selection, hashed, and only then converted by explicit user choice into ordinary durable create operations.
 - Failed creates are recoverable on Android: before any confirmed upload bytes exist, renaming produces a fresh operation id while preserving and revalidating the unsent payload.
@@ -108,10 +108,10 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 
 | Check | Result |
 | --- | --- |
-| Rust unit/integration, per module | protocol 4/4, journey 2/2, failures 9/9 (own process), perf ignored |
+| Rust unit/integration | 60/60 in one library test process; failure-injection suite 92/92 |
 | Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
-| Front end | `tsc` 0; vitest 25/25; build 281 KB / 87 KB gzip; a11y probe 0/0/0 |
-| Android | 296 JVM tests, 0 failures; `assembleDebug` OK |
+| Front end | `tsc` 0; vitest 77/77; production build passes; a11y probe 0/0/0 |
+| Android | 304 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, and real emulator large-download/mirror workflows |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |

@@ -1,10 +1,14 @@
 package com.docworkspace.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,10 +41,19 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import com.docworkspace.app.BuildConfig
 import com.docworkspace.app.core.HostAddress
+import com.docworkspace.app.core.RemoteAccessGuide
+import com.docworkspace.app.core.RemoteAccessStep
+import com.docworkspace.app.core.RemotePhoneAccess
+import com.docworkspace.app.core.RouteQrParser
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.Diagnostics
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,6 +62,7 @@ import java.util.Date
 import java.util.Locale
 import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(controller: AppController) {
     val scope = rememberCoroutineScope()
@@ -63,6 +77,42 @@ fun SettingsScreen(controller: AppController) {
     var confirmRemoveRoute by remember { mutableStateOf<String?>(null) }
     var showLicenses by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val routeScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val scanned = result.contents?.let(RouteQrParser::parse)
+        if (scanned != null) {
+            addressDraft = scanned
+        } else if (!result.contents.isNullOrBlank()) {
+            controller.setNotice(
+                "That is not a route code",
+                "Scan the remote-access route QR shown on the PC, or enter the address by hand.",
+                Tone.WARNING,
+            )
+        }
+    }
+
+    fun launchRouteScanner() {
+        routeScanner.launch(
+            ScanOptions().apply {
+                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                setPrompt("Point at the remote-access QR on your PC")
+                setBeepEnabled(false)
+                setOrientationLocked(false)
+            },
+        )
+    }
+    val routeCameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            launchRouteScanner()
+        } else {
+            controller.setNotice(
+                "Camera permission was not allowed",
+                "You can still enter the PC address by hand.",
+                Tone.WARNING,
+            )
+        }
+    }
     val fontLicense = remember {
         runCatching {
             context.assets.open("fonts/OFL.txt").bufferedReader().use { it.readText() }
@@ -217,6 +267,128 @@ fun SettingsScreen(controller: AppController) {
             }
 
             if (host != null) {
+                val knownRoutes = (listOf(host.baseUrl) + host.routes.split('|'))
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val routeMeta = HostAddress.decodeRouteMeta(host.routeMeta)
+                val manualRoutes = HostAddress.routeList(host.manualRoutes).toSet()
+                val privateRoutes = knownRoutes.filter {
+                    HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.PRIVATE_OVERLAY
+                }
+                val customRoutes = knownRoutes.filter {
+                    HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.CUSTOM_ROUTE
+                }
+                val remoteFacts = controller.remotePhoneFacts
+                val remoteStep = RemoteAccessGuide.nextStep(
+                    privateRouteAnswering = controller.activeRouteKind == HostAddress.RouteKind.PRIVATE_OVERLAY,
+                    privateRouteProvenBefore = controller.remoteAccessProof != null,
+                    hasPrivateRoute = privateRoutes.isNotEmpty(),
+                    tailscaleInstalled = remoteFacts?.tailscaleInstalled == true,
+                    vpnActive = remoteFacts?.vpnActive == true,
+                )
+
+                SectionLabel("Away from home", modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 0.dp))
+                CardSurface(padding = 16) {
+                    Column {
+                        val stepTitle = when (remoteStep) {
+                            RemoteAccessStep.WORKING_NOW -> "Private route is answering now"
+                            RemoteAccessStep.PROVEN_BEFORE -> "Remote route has answered before"
+                            RemoteAccessStep.INSTALL_TAILSCALE -> "Install Tailscale on this phone"
+                            RemoteAccessStep.CONNECT_VPN -> "Connect the private network"
+                            RemoteAccessStep.ADD_PRIVATE_ROUTE -> "Add the PC's private address"
+                            RemoteAccessStep.CHECK_PRIVATE_ROUTE -> "Check the private route"
+                        }
+                        val stepBody = when (remoteStep) {
+                            RemoteAccessStep.WORKING_NOW ->
+                                "This phone is reaching the PC through a private-network route with the pinned certificate. It still has to answer each time you use it."
+                            RemoteAccessStep.PROVEN_BEFORE ->
+                                "A private-network route passed an authenticated pinned-certificate check earlier. It still has to answer each time you use it."
+                            RemoteAccessStep.INSTALL_TAILSCALE ->
+                                "Tailscale is the simplest supported path. Install it here and on the Windows PC, then sign both devices into the same tailnet. Your files still stay on the PC."
+                            RemoteAccessStep.CONNECT_VPN ->
+                                "Tailscale is installed, but Android does not currently see a VPN connection. Open Tailscale, sign in, and connect."
+                            RemoteAccessStep.ADD_PRIVATE_ROUTE ->
+                                "A VPN connection is active. On Windows open Devices → Remote access, then scan the route QR or copy the private-network address here if the phone has not learned it already."
+                            RemoteAccessStep.CHECK_PRIVATE_ROUTE ->
+                                "A private-network address is saved but is not answering now. Make sure both devices are online on the same private network, then check it."
+                        }
+                        Text(stepTitle, style = MaterialTheme.typography.titleMedium, color = DocColors.Foreground)
+                        Spacer(Modifier.height(4.dp))
+                        Text(stepBody, style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Phone evidence: " + when {
+                                remoteFacts == null -> "checking Tailscale and VPN state"
+                                else -> (if (remoteFacts.tailscaleInstalled) "Tailscale installed" else "Tailscale not installed") +
+                                    (if (remoteFacts.vpnActive) " · a VPN is active" else " · no VPN detected")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (remoteFacts?.vpnActive == true) DocColors.Success else DocColors.Faint,
+                        )
+                        Text(
+                            "Android cannot prove which account a VPN uses. The pinned PC certificate is still the identity check.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DocColors.Faint,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            when (remoteStep) {
+                                RemoteAccessStep.INSTALL_TAILSCALE -> PrimaryButton(
+                                    text = "Install Tailscale",
+                                    onClick = {
+                                        if (!RemotePhoneAccess.openTailscaleInstall(context)) {
+                                            controller.setNotice(
+                                                "Could not open the store",
+                                                "Install Tailscale from the Play Store, then return here.",
+                                                Tone.WARNING,
+                                            )
+                                        }
+                                    },
+                                )
+                                RemoteAccessStep.CONNECT_VPN -> PrimaryButton(
+                                    text = "Open Tailscale",
+                                    onClick = {
+                                        if (!RemotePhoneAccess.openTailscale(context)) {
+                                            controller.setNotice(
+                                                "Tailscale did not open",
+                                                "Open it from the app list, sign in, then return here.",
+                                                Tone.WARNING,
+                                            )
+                                        }
+                                    },
+                                )
+                                RemoteAccessStep.ADD_PRIVATE_ROUTE -> PrimaryButton(
+                                    text = "Add PC address",
+                                    onClick = {
+                                        addressDraft = ""
+                                        showAddress = true
+                                    },
+                                )
+                                RemoteAccessStep.CHECK_PRIVATE_ROUTE,
+                                RemoteAccessStep.WORKING_NOW,
+                                RemoteAccessStep.PROVEN_BEFORE -> PrimaryButton(
+                                    text = if (controller.testingRoute == null) "Check private route" else "Checking…",
+                                    enabled = controller.testingRoute == null,
+                                    onClick = {
+                                        privateRoutes.firstOrNull()?.let { controller.testHostRoute(it) }
+                                    },
+                                )
+                            }
+                            QuietButton(
+                                text = "Refresh",
+                                onClick = {
+                                    controller.refreshRemotePhoneFacts()
+                                    controller.checkConnection()
+                                },
+                            )
+                        }
+                    }
+                }
+
                 SectionLabel("Your PC", modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 0.dp))
                 CardSurface(padding = 16) {
                     Column {
@@ -246,11 +418,6 @@ fun SettingsScreen(controller: AppController) {
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
-                        val knownRoutes = (listOf(host.baseUrl) + host.routes.split('|'))
-                            .filter { it.isNotBlank() }
-                            .distinct()
-                        val routeMeta = HostAddress.decodeRouteMeta(host.routeMeta)
-                        val manualRoutes = HostAddress.routeList(host.manualRoutes).toSet()
                         knownRoutes.forEachIndexed { index, route ->
                             val active = controller.activeRoute == route
                             val kind = HostAddress.routeKind(route, routeMeta[route])
@@ -303,12 +470,6 @@ fun SettingsScreen(controller: AppController) {
                                     }
                                 }
                             }
-                        }
-                        val privateRoutes = knownRoutes.filter {
-                            HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.PRIVATE_OVERLAY
-                        }
-                        val customRoutes = knownRoutes.filter {
-                            HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.CUSTOM_ROUTE
                         }
                         Spacer(Modifier.height(12.dp))
                         DividerLine()
@@ -620,6 +781,17 @@ fun SettingsScreen(controller: AppController) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Muted,
                             )
+                            Spacer(Modifier.height(10.dp))
+                            QuietButton(
+                                text = "Scan route QR from PC",
+                                onClick = {
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                        launchRouteScanner()
+                                    } else {
+                                        routeCameraPermission.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                            )
                         }
                     },
                     confirmButton = {
@@ -685,7 +857,7 @@ fun SettingsScreen(controller: AppController) {
             }
 
             Text(
-                "DocWorkspace keeps your documents on your own devices. There is no account and no cloud.",
+                "DocWorkspace keeps your documents on your own devices. There is no DocWorkspace account or cloud copy.",
                 style = MaterialTheme.typography.bodySmall,
                 color = DocColors.Faint,
                 modifier = Modifier.padding(horizontal = 4.dp),

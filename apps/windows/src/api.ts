@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import type {
   AutoBackupState,
   ActivityData,
@@ -17,6 +18,7 @@ import type {
   IndexState,
   PairingSession,
   RecentFile,
+  RemoteAccessStatus,
   ResourceDevice,
   Root,
   SaveResult,
@@ -60,6 +62,8 @@ export const autostartEnabled = () => invoke<boolean>('autostart_enabled');
 /** Returns what the operating system actually recorded, not what was asked. */
 export const setAutostart = (enabled: boolean) => invoke<boolean>('set_autostart', { enabled });
 export const serverStatus = () => invoke<ServerStatus>('server_status');
+export const remoteAccessStatus = () => invoke<RemoteAccessStatus>('remote_access_status');
+export const openTailscaleDownload = (url: string) => openUrl(url);
 
 export const listRoots = () => invoke<Root[]>('list_roots');
 export const addRoot = (path: string) => invoke<Root>('add_root', { path });

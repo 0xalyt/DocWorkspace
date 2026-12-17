@@ -23,6 +23,7 @@ tauri-build = { version = "2", features = [] }
 # fails with what looks like a network error.
 tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
 # A second launch must focus the first instance instead of starting a second
 # host that competes for the same port range and the same database.
 tauri-plugin-single-instance = "2"
