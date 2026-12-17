@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +56,7 @@ private data class RecoveryItem(
  * files whose verified PC snapshots can still be put back. Neither list ever
  * discards the other side; restore is a new revision, not a rewind.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConflictsScreen(controller: AppController) {
     val repo = controller.repo
@@ -78,6 +81,7 @@ fun ConflictsScreen(controller: AppController) {
     var confirmRecovery by remember { mutableStateOf<RecoveryItem?>(null) }
     var confirmPurge by remember { mutableStateOf<RecoveryItem?>(null) }
     var purgeBusyIds by remember { mutableStateOf(emptySet<String>()) }
+    var reviewFilter by remember { mutableStateOf("all") }
 
     suspend fun reload() {
         conflicts = withContext(Dispatchers.IO) { repo.conflicts() }
@@ -172,7 +176,10 @@ fun ConflictsScreen(controller: AppController) {
             reload()
             controller.afterConflictChange()
             result.onSuccess {
-                controller.setNotice("Decision saved", it, Tone.SUCCESS)
+                // The person already confirmed the consequential choice and can
+                // see the row leave Review. Do not make them dismiss a second
+                // success dialog before they can resolve the next conflict.
+                controller.showTransient(it, Tone.SUCCESS)
             }.onFailure {
                 controller.setNotice("Still unresolved", it.message ?: "Try again", Tone.DANGER)
             }
@@ -282,6 +289,13 @@ fun ConflictsScreen(controller: AppController) {
         }
     }
 
+    val effectiveFilter = when {
+        reviewFilter == "conflicts" && conflicts.isEmpty() -> "all"
+        reviewFilter == "recovery" && recoveries.isEmpty() -> "all"
+        else -> reviewFilter
+    }
+    val visibleConflicts = if (effectiveFilter == "recovery") emptyList() else conflicts
+    val visibleRecoveries = if (effectiveFilter == "conflicts") emptyList() else recoveries
     val workCount = conflicts.size + recoveries.size
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -323,6 +337,20 @@ fun ConflictsScreen(controller: AppController) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (conflicts.isNotEmpty() && recoveries.isNotEmpty()) {
+                item(key = "review-filter") {
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Chip(text = "All", active = effectiveFilter == "all", onClick = { reviewFilter = "all" })
+                        Chip(text = "Conflicts", active = effectiveFilter == "conflicts", onClick = { reviewFilter = "conflicts" })
+                        Chip(text = "Deleted files", active = effectiveFilter == "recovery", onClick = { reviewFilter = "recovery" })
+                    }
+                }
+            }
+
             if (recoveryError != null) {
                 item(key = "recovery-error") {
                     Banner(
@@ -335,9 +363,9 @@ fun ConflictsScreen(controller: AppController) {
                 }
             }
 
-            if (conflicts.isNotEmpty()) {
+            if (visibleConflicts.isNotEmpty()) {
                 item(key = "conflict-label") { SectionLabel("Conflicts", modifier = Modifier.padding(start = 8.dp)) }
-                items(conflicts, key = { it.id }) { conflict ->
+                items(visibleConflicts, key = { it.id }) { conflict ->
                     ConflictCard(
                         conflict = conflict,
                         busy = busyId == conflict.id,
@@ -362,7 +390,7 @@ fun ConflictsScreen(controller: AppController) {
                 }
             }
 
-            if (recoveries.isNotEmpty()) {
+            if (visibleRecoveries.isNotEmpty()) {
                 item(key = "recovery-label") {
                     Column {
                         SectionLabel("Recover deleted files", modifier = Modifier.padding(start = 8.dp))
@@ -374,7 +402,7 @@ fun ConflictsScreen(controller: AppController) {
                         )
                     }
                 }
-                items(recoveries, key = { it.entry.fileId + it.entry.versionId }) { item ->
+                items(visibleRecoveries, key = { it.entry.fileId + it.entry.versionId }) { item ->
                     RecoveryCard(
                         item = item,
                         busy = recoveryBusyId == item.entry.fileId,
@@ -392,8 +420,16 @@ fun ConflictsScreen(controller: AppController) {
             }
 
             item(key = "footer") {
+                val footerText = when (effectiveFilter) {
+                    "conflicts" ->
+                        "DocWorkspace never merges documents for you. Both versions are kept, and PC history retains earlier revisions."
+                    "recovery" ->
+                        "Restoring a deleted file creates a new PC revision, so the recovery itself stays reversible."
+                    else ->
+                        "DocWorkspace never merges documents for you. Restoring a deleted file creates a new PC revision, so the recovery itself stays reversible."
+                }
                 Text(
-                    "DocWorkspace never merges documents for you. Restoring a deleted file creates a new PC revision, so the recovery itself stays reversible.",
+                    footerText,
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
                     modifier = Modifier.padding(vertical = 10.dp),
