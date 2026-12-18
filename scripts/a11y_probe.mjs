@@ -6,17 +6,28 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 const url = process.argv[2];
 if (!url) throw new Error('usage: node scripts/a11y_probe.mjs <url>');
 const label = process.argv[3] ?? 'audit';
 const port = 9335;
 const profile = mkdtempSync(join(tmpdir(), 'dw-a11y-'));
-const chrome = [
+const onPath = (command) => (process.env.PATH ?? '')
+  .split(delimiter)
+  .map((dir) => join(dir, command))
+  .find((candidate) => existsSync(candidate));
+const chrome = process.env.CHROME_BIN ?? [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-].find((candidate) => existsSync(candidate));
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/opt/google/chrome/chrome',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find((candidate) => existsSync(candidate)) ??
+  onPath('google-chrome') ?? onPath('chrome') ?? onPath('chromium');
+if (!chrome) throw new Error('Chrome/Edge was not found; set CHROME_BIN');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const child = spawn(chrome, [

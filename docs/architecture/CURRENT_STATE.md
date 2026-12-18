@@ -123,7 +123,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | --- | --- |
 | Rust unit/integration | 69 passed, 2 ignored in the full suite; failure-injection suite 92/92 |
 | Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
-| Front end | `tsc` 0; vitest 94/94; production build passes; a11y probe 0/0/0 |
+| Front end | `tsc` 0; vitest 94/94; production build passes; portable a11y probe reports 0 unnamed controls, 0 small targets and 0 contrast failures |
 | Android | 345 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, real emulator large-download/mirror workflows, and real emulator 48/82 MiB replacement write-backs including force-stop resume from host-confirmed bytes |
