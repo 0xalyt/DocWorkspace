@@ -1173,7 +1173,7 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - The epoch is a freshness counter, not a revision, timestamp, integrity proof or ordering guarantee across workspaces.
 - Clients must treat any fingerprint mismatch only as a reason to refresh truth; bytes still require hashes and revision checks.
 - A restored or rebuilt index may restart the epoch. Clients must tolerate that as a mismatch and refresh rather than assuming regression means corruption.
-- Trigger over-notification is acceptable; mutating code must never need to remember a separate event call for correctness.
+- Trigger over-notification is acceptable; mutating code must never need to remember a separate event call for correctness. Each trigger increment is a single SQLite upsert rather than a separate update plus insert, so first-use creation cannot produce a primary-key race or abort the file mutation that should have been recorded.
 
 ---
 
@@ -1358,3 +1358,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Cleanup failure is not hidden as copy success. The original copy error remains the user-facing outcome.
 - Links are not silently skipped or dereferenced. The user gets a truthful refusal and can copy the real item instead.
 - This is same-share duplication safety, not a cross-filesystem transaction, incremental copy engine, or progress-reporting large-folder transfer.
+
+---
+
+## A-61 — Recursive folder statistics are physical, bounded and lower-bound truthful
+
+**Decision.** Folder details may ask the Windows host for recursive file count, folder count and byte total without transferring document bytes. Hidden real files count because recursive move/copy operations include them even when browsing hides noise. Links count only as links and are never followed. Any bounded or inaccessible part makes the result explicitly partial.
+
+**Why.** A real file manager needs folder properties, but a phone must not download a share merely to calculate them. At the same time, a partial recursive count that looks exact is worse than no count because users make cleanup and transfer decisions from it.
+
+**Rules.**
+
+- The host resolves the folder inside the approved share, walks metadata only, and never follows links. Permission, enumeration or metadata failures increase `not_counted_count` rather than being silently skipped.
+- The walk is bounded by entry count and time so a huge or damaged tree cannot hold the API hostage. `complete=false` means file/folder/byte totals are lower bounds, not exact properties.
+- A single-file share has no folder contents to count. Clients display counting failure plainly and may retry after a refresh; they must not cache a partial result as permanent folder metadata.
+- Android refreshes open folder statistics after a detected PC index change or completed sync. Overlapping count responses are generation-guarded so an older answer cannot replace a newer one.

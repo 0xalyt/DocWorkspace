@@ -168,6 +168,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/pair", post(pair))
         .route("/v1/roots", get(roots))
         .route("/v1/tree", get(tree))
+        .route("/v1/folder-stats", get(folder_stats_route))
         .route("/v1/index-state", get(index_state))
         .route("/v1/files", get(all_files))
         .route("/v1/files/meta", post(file_meta_batch))
@@ -562,6 +563,46 @@ async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
     }
 }
 
+
+#[derive(Deserialize)]
+struct FolderStatsQuery {
+    root_id: String,
+    dir: Option<String>,
+}
+
+/// Recursive metadata count for one visible folder. This route uses the same
+/// authorization and path resolution as `/v1/tree`; it reveals counts and byte
+/// totals only inside a share the device can already browse.
+async fn folder_stats_route(headers: HeaderMap, Query(q): Query<FolderStatsQuery>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !index::device_can_access(&q.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "Windows paused sharing, or this phone no longer has access",
+        )
+        .into_response();
+    }
+    let dir = q.dir.unwrap_or_default();
+    match index::folder_stats(&q.root_id, &dir) {
+        Ok(stats) => Json(json!({
+            "root_id": q.root_id,
+            "dir": dir,
+            "file_count": stats.file_count,
+            "folder_count": stats.folder_count,
+            "total_bytes": stats.total_bytes,
+            "link_count": stats.link_count,
+            "not_counted_count": stats.not_counted_count,
+            "complete": stats.complete,
+            "truncated_reason": stats.truncated_reason,
+        }))
+        .into_response(),
+        Err(_) => ApiError::not_allowed("that folder is unavailable or outside the approved share")
+            .into_response(),
+    }
+}
 
 #[derive(Deserialize)]
 struct IndexStateQuery {

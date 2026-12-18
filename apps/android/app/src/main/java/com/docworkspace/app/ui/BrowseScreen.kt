@@ -73,6 +73,7 @@ import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.EntryRefresh
 import com.docworkspace.app.core.ExternalEditPolicy
+import com.docworkspace.app.core.FolderStatsFormat
 import com.docworkspace.app.core.LivePollTiming
 import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
@@ -87,6 +88,7 @@ import com.docworkspace.app.data.Repository
 import com.docworkspace.app.net.AllFilesResponse
 import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
+import com.docworkspace.app.net.FolderStatsDto
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.RootDto
 import com.docworkspace.app.net.SearchResponse
@@ -160,6 +162,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var detailVersions by remember { mutableStateOf<List<VersionDto>?>(null) }
     var detailSnapshotMaxBytes by remember { mutableStateOf(0L) }
     var detailVersionsError by remember { mutableStateOf<String?>(null) }
+    var detailFolderStats by remember { mutableStateOf<FolderStatsDto?>(null) }
+    var detailFolderStatsLoading by remember { mutableStateOf(false) }
+    var detailFolderStatsError by remember { mutableStateOf<String?>(null) }
+    var detailFolderStatsGeneration by remember { mutableStateOf(0) }
     var versionPreview by remember { mutableStateOf<VersionContentDto?>(null) }
     var versionPreviewFor by remember { mutableStateOf("") }
     var versionMessage by remember { mutableStateOf<String?>(null) }
@@ -230,6 +236,29 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     val layout = DocLayout.current
     val wide = layout.supportsTwoPane
+
+    fun loadFolderStats(entry: EntryDto) {
+        val owner = rootId
+        detailFolderStats = null
+        detailFolderStatsError = null
+        detailFolderStatsGeneration += 1
+        val generation = detailFolderStatsGeneration
+        if (owner == null) {
+            detailFolderStatsLoading = false
+            detailFolderStatsError = "Connect to your PC to count this folder."
+            return
+        }
+        detailFolderStatsLoading = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.folderStats(owner, entry.relPath.ifBlank { entry.name }) }
+            if (detail?.relPath == entry.relPath && generation == detailFolderStatsGeneration) {
+                detailFolderStatsLoading = false
+                detailFolderStatsError = null
+                result.onSuccess { detailFolderStats = it }
+                    .onFailure { detailFolderStatsError = HostFailure.from(it).detail }
+            }
+        }
+    }
 
     LaunchedEffect(rootId, path) {
         controller.rememberBrowseLocation(rootId, path.joinToString("/"))
@@ -562,6 +591,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     loadShareInventory(id, force = true)
                     shareSearchRefresh += 1
                 }
+                detail?.takeIf { it.isDir }?.let(::loadFolderStats)
                 scope.launch {
                     val shares = withContext(Dispatchers.IO) { repo.roots() }
                     shares.onSuccess { list ->
@@ -595,6 +625,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             // the create/edit affordances too.
             roots = withContext(Dispatchers.IO) { repo.cachedShares() }
             if (id != null) loadDir(id, path.joinToString("/"))
+            detail?.takeIf { it.isDir }?.let(::loadFolderStats)
             if (searchScope == "share" && id != null) {
                 loadShareInventory(id, force = true)
                 shareSearchRefresh += 1
@@ -612,10 +643,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         detailVersions = null
         detailSnapshotMaxBytes = 0
         detailVersionsError = null
+        detailFolderStats = null
+        detailFolderStatsLoading = false
+        detailFolderStatsError = null
         versionPreview = null
         versionPreviewFor = ""
         versionMessage = null
         versionBusy = ""
+        if (entry.isDir) {
+            loadFolderStats(entry)
+            return
+        }
         val fileId = entry.fileId ?: return
         scope.launch {
             val cached = withContext(Dispatchers.IO) { repo.cached(fileId) }
@@ -2226,6 +2264,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 versions = detailVersions,
                 snapshotMaxBytes = detailSnapshotMaxBytes,
                 versionsError = detailVersionsError,
+                folderStats = detailFolderStats,
+                folderStatsLoading = detailFolderStatsLoading,
+                folderStatsError = detailFolderStatsError,
                 versionPreview = versionPreview,
                 versionPreviewFor = versionPreviewFor,
                 versionMessage = versionMessage,
@@ -2757,6 +2798,18 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         "On the PC",
                         if (shown.missing) "Missing from the folder" else "Present in this share",
                     )
+                    KeyValueRow(
+                        "Contents",
+                        when {
+                            detailFolderStatsLoading -> "Counting on the PC…"
+                            detailFolderStatsError != null -> "Could not be counted"
+                            detailFolderStats != null -> FolderStatsFormat.summary(detailFolderStats!!)
+                            else -> "Not counted"
+                        },
+                    )
+                    detailFolderStatsError?.let {
+                        KeyValueRow("Counting problem", it)
+                    }
                 } else {
                     KeyValueRow("Size", StoragePolicy.formatBytes(shown.size))
                     KeyValueRow("Workspace path", shown.relPath.ifBlank { shown.name })
@@ -3101,6 +3154,9 @@ private fun DetailsPane(
     versions: List<VersionDto>?,
     snapshotMaxBytes: Long,
     versionsError: String?,
+    folderStats: FolderStatsDto?,
+    folderStatsLoading: Boolean,
+    folderStatsError: String?,
     versionPreview: VersionContentDto?,
     versionPreviewFor: String,
     versionMessage: String?,
@@ -3158,7 +3214,7 @@ private fun DetailsPane(
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                "Choose \u22ef beside a document to see its revision, format and offline copy here while the list stays in view.",
+                "Choose \u22ef beside an item to see its details here while the list stays in view.",
                 style = MaterialTheme.typography.bodySmall,
                 color = DocColors.Muted,
             )
@@ -3195,25 +3251,45 @@ private fun DetailsPane(
             }
         }
         Spacer(Modifier.height(12.dp))
-        KeyValueRow("Size", StoragePolicy.formatBytes(entry.size))
-        KeyValueRow(
-            "On the PC",
-            when {
-                entry.missing -> "Missing from the folder"
-                entry.rev > 0 -> "Revision ${entry.rev}"
-                else -> "Not indexed yet"
-            },
-        )
-        KeyValueRow(
-            "On this phone",
-            when {
-                cached == null -> "Not downloaded"
-                pinned -> "Available offline"
-                else -> "Cached copy"
-            },
-        )
+        if (entry.isDir) {
+            KeyValueRow("Kind", "Folder")
+            KeyValueRow(
+                "On the PC",
+                if (entry.missing) "Missing from the folder" else "Present in this share",
+            )
+            KeyValueRow(
+                "Contents",
+                when {
+                    folderStatsLoading -> "Counting on the PC…"
+                    folderStatsError != null -> "Could not be counted"
+                    folderStats != null -> FolderStatsFormat.summary(folderStats)
+                    else -> "Not counted"
+                },
+            )
+            folderStatsError?.let { KeyValueRow("Counting problem", it) }
+        } else {
+            KeyValueRow("Size", StoragePolicy.formatBytes(entry.size))
+            KeyValueRow(
+                "On the PC",
+                when {
+                    entry.missing -> "Missing from the folder"
+                    entry.rev > 0 -> "Revision ${entry.rev}"
+                    else -> "Not indexed yet"
+                },
+            )
+            KeyValueRow(
+                "On this phone",
+                when {
+                    cached == null -> "Not downloaded"
+                    pinned -> "Available offline"
+                    else -> "Cached copy"
+                },
+            )
+        }
         val format = Capabilities.resolve(entry.capability, entry.name)
-        KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
+        if (!entry.isDir) {
+            KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
+        }
         KeyValueRow("Access", if (canWrite) "View and edit" else "View only")
         if (!entry.isDir && entry.fileId != null) {
             VersionHistorySection(

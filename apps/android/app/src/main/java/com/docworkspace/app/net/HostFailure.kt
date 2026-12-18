@@ -85,15 +85,38 @@ class HostFailure(
                             needsPairing = true,
                         )
                     }
-                    403 -> HostFailure(
-                        kind = FailureKind.REVOKED,
-                        title = "Access was revoked on the PC",
-                        detail = "This device was removed from the PC's paired list, so the PC " +
-                            "refused the request. Your drafts are still on this phone.",
-                        action = "Pair again from Settings, or re-add the device on the PC.",
-                        canRetry = false,
-                        needsPairing = true,
-                    )
+                    403 -> when {
+                        error.body.contains("PATH_NOT_ALLOWED", ignoreCase = true) -> HostFailure(
+                            kind = FailureKind.ACCESS,
+                            title = "That item is unavailable",
+                            detail = "The PC says this file or folder is unavailable or outside the approved share.",
+                            action = "Refresh the folder. If it is still shown, sync again before changing it.",
+                            canRetry = true,
+                        )
+                        error.body.contains("RESOURCE_UNAVAILABLE", ignoreCase = true) -> HostFailure(
+                            kind = FailureKind.ACCESS,
+                            title = "That share is unavailable",
+                            detail = "Windows paused sharing, or this phone no longer has access to that share.",
+                            action = "Check the share on the PC, then try again.",
+                            canRetry = true,
+                        )
+                        error.body.contains("READ_ONLY", ignoreCase = true) -> HostFailure(
+                            kind = FailureKind.ACCESS,
+                            title = "This share is view only",
+                            detail = "You can open these files, but the PC does not allow changes in this share.",
+                            action = "Change the share access on the PC, or choose a share you can edit.",
+                            canRetry = false,
+                        )
+                        else -> HostFailure(
+                            kind = FailureKind.REVOKED,
+                            title = "Access was revoked on the PC",
+                            detail = "This device was removed from the PC's paired list, so the PC " +
+                                "refused the request. Your drafts are still on this phone.",
+                            action = "Pair again from Settings, or re-add the device on the PC.",
+                            canRetry = false,
+                            needsPairing = true,
+                        )
+                    }
                     404 -> HostFailure(
                         kind = FailureKind.ACCESS,
                         title = "That item is no longer on the PC",

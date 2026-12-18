@@ -7,6 +7,7 @@ import com.docworkspace.app.net.ApiJson
 import com.docworkspace.app.net.DeletedRecoveryResponse
 import com.docworkspace.app.net.FileMetaBatchResponse
 import com.docworkspace.app.net.FailureKind
+import com.docworkspace.app.net.FolderStatsDto
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.IndexStateDto
 import com.docworkspace.app.net.OpPushRequest
@@ -78,6 +79,53 @@ class HostContractTest {
         assertEquals(2, response.files.size)
         assertEquals("eA==", response.files[0].contentB64)
         assertEquals("EXTERNAL_MODIFIED", response.files[1].error)
+    }
+
+    @Test
+    fun forbiddenOperationCodesAreNotMisreadAsDeviceRevocation() {
+        fun classify(code: String): HostFailure = HostFailure.from(
+            ApiException(403, "forbidden", """{"error":"$code","detail":"host detail"}"""),
+        )
+
+        val path = classify("PATH_NOT_ALLOWED")
+        assertEquals(FailureKind.ACCESS, path.kind)
+        assertEquals("That item is unavailable", path.title)
+        assertFalse(path.needsPairing)
+
+        val paused = classify("RESOURCE_UNAVAILABLE")
+        assertEquals(FailureKind.ACCESS, paused.kind)
+        assertEquals("That share is unavailable", paused.title)
+        assertFalse(paused.needsPairing)
+
+        val readOnly = classify("READ_ONLY")
+        assertEquals(FailureKind.ACCESS, readOnly.kind)
+        assertEquals("This share is view only", readOnly.title)
+        assertFalse(readOnly.needsPairing)
+    }
+
+    @Test
+    fun folderStatsParsesCompleteCountsAndPartialTruth() {
+        val complete = ApiJson.decode(
+            "/v1/folder-stats",
+            """{"root_id":"r","dir":"Docs","file_count":5,"folder_count":1,"total_bytes":32,"link_count":0,"not_counted_count":0,"complete":true,"truncated_reason":null}""",
+            gson,
+            FolderStatsDto::class.java,
+        )
+        assertEquals(5L, complete.fileCount)
+        assertEquals(1L, complete.folderCount)
+        assertEquals(32L, complete.totalBytes)
+        assertTrue(complete.complete)
+
+        val partial = ApiJson.decode(
+            "/v1/folder-stats",
+            """{"root_id":"r","dir":"Docs","file_count":100,"folder_count":2,"total_bytes":1024,"link_count":1,"not_counted_count":3,"complete":false,"truncated_reason":"too many items to count completely"}""",
+            gson,
+            FolderStatsDto::class.java,
+        )
+        assertFalse(partial.complete)
+        assertEquals(1L, partial.linkCount)
+        assertEquals(3L, partial.notCountedCount)
+        assertEquals("too many items to count completely", partial.truncatedReason)
     }
 
     @Test

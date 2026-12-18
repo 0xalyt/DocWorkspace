@@ -42,22 +42,21 @@ CREATE TABLE IF NOT EXISTS index_epochs (
 );
 DROP TRIGGER IF EXISTS files_epoch_insert;
 CREATE TRIGGER files_epoch_insert AFTER INSERT ON files BEGIN
-    UPDATE index_epochs SET epoch = epoch + 1 WHERE root_id = NEW.root_id;
-    INSERT OR IGNORE INTO index_epochs (root_id, epoch) VALUES (NEW.root_id, 1);
+    INSERT INTO index_epochs (root_id, epoch) VALUES (NEW.root_id, 1)
+    ON CONFLICT(root_id) DO UPDATE SET epoch = epoch + 1;
 END;
 DROP TRIGGER IF EXISTS files_epoch_update;
 CREATE TRIGGER files_epoch_update AFTER UPDATE ON files BEGIN
-    UPDATE index_epochs SET epoch = epoch + 1 WHERE root_id = NEW.root_id;
-    INSERT OR IGNORE INTO index_epochs (root_id, epoch) VALUES (NEW.root_id, 1);
-    UPDATE index_epochs SET epoch = epoch + 1
-        WHERE root_id = OLD.root_id AND OLD.root_id <> NEW.root_id;
-    INSERT OR IGNORE INTO index_epochs (root_id, epoch)
-        SELECT OLD.root_id, 1 WHERE OLD.root_id <> NEW.root_id;
+    INSERT INTO index_epochs (root_id, epoch) VALUES (NEW.root_id, 1)
+    ON CONFLICT(root_id) DO UPDATE SET epoch = epoch + 1;
+    INSERT INTO index_epochs (root_id, epoch)
+        SELECT OLD.root_id, 1 WHERE OLD.root_id <> NEW.root_id
+    ON CONFLICT(root_id) DO UPDATE SET epoch = epoch + 1;
 END;
 DROP TRIGGER IF EXISTS files_epoch_delete;
 CREATE TRIGGER files_epoch_delete AFTER DELETE ON files BEGIN
-    UPDATE index_epochs SET epoch = epoch + 1 WHERE root_id = OLD.root_id;
-    INSERT OR IGNORE INTO index_epochs (root_id, epoch) VALUES (OLD.root_id, 1);
+    INSERT INTO index_epochs (root_id, epoch) VALUES (OLD.root_id, 1)
+    ON CONFLICT(root_id) DO UPDATE SET epoch = epoch + 1;
 END;
 
 -- Searchable document text. `file_id` and `extract_status` are join/truth

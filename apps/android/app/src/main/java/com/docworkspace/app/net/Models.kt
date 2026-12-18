@@ -171,6 +171,17 @@ data class TreeResponse(
     val entries: List<EntryDto> get() = entriesRaw ?: emptyList()
 }
 
+/** Recursive point-in-time metadata count for one folder on the PC. */
+data class FolderStatsDto(
+    @SerializedName("file_count") val fileCount: Long = 0,
+    @SerializedName("folder_count") val folderCount: Long = 0,
+    @SerializedName("total_bytes") val totalBytes: Long = 0,
+    @SerializedName("link_count") val linkCount: Long = 0,
+    @SerializedName("not_counted_count") val notCountedCount: Long = 0,
+    @SerializedName("complete") val complete: Boolean = true,
+    @SerializedName("truncated_reason") val truncatedReason: String? = null,
+)
+
 /**
  * Answer to `/v1/files`: every indexed file in a share, flattened. `truncated`
  * means the PC capped the list, so the phone must not claim it has everything.
