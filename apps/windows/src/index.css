@@ -4110,7 +4110,7 @@ main {
 /* Remote-access setup checklist: calm numbered progress without pretending setup is automatic. */
 .remote-steps {
   display: grid;
-  gap: 7px;
+  gap: 8px;
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
@@ -4118,13 +4118,10 @@ main {
 
 .remote-step {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+  grid-template-columns: 22px minmax(0, 1fr);
   gap: 9px;
   align-items: start;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-2);
+  padding: 2px 0;
 }
 
 .remote-step-index {

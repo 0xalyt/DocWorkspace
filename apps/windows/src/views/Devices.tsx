@@ -523,9 +523,8 @@ export function Devices({ host }: Props) {
               <div className="grow">
                 <h2>Pair a phone</h2>
                 <p className="small faint" style={{ marginTop: 3, maxWidth: '58ch' }}>
-                  A pairing code is valid for five minutes and works once. Generate one when the
-                  phone is already open on the scanning screen. Remote access has its own checklist
-                  below.
+                  Codes work once for five minutes. Generate one when the phone is already open
+                  on the scanning screen.
                 </p>
                 <button
                   className="btn btn-primary btn-sm"
@@ -540,148 +539,12 @@ export function Devices({ host }: Props) {
           </section>
         )}
 
-        {host ? (
-          <section className="card card-pad" aria-label="Remote access">
-            <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}>
-              <span className="icon-box" style={{ width: 38, height: 38, borderRadius: 11 }}>
-                <Icon name="devices" size={18} />
-              </span>
-              <div className="grow">
-                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                  <h2>Remote access</h2>
-                  <Badge tone={remote.tone}>{remote.badge}</Badge>
-                </div>
-                <h3 style={{ margin: '8px 0 0' }}>{remote.title}</h3>
-                <p className="small faint" style={{ marginTop: 5, maxWidth: '68ch' }}>
-                  {remote.body}
-                </p>
-
-                <ol className="remote-steps" aria-label="Remote access checklist">
-                  <li className="remote-step">
-                    <span className="remote-step-index" aria-hidden="true">1</span>
-                    <div>
-                      <strong>PC joins the private network</strong>
-                      <span>
-                        {remoteAccess?.state === 'ready'
-                          ? 'Done — this PC has a private-network address.'
-                          : 'Install or connect Tailscale on Windows.'}
-                      </span>
-                    </div>
-                  </li>
-                  <li className="remote-step">
-                    <span className="remote-step-index" aria-hidden="true">2</span>
-                    <div>
-                      <strong>Phone joins the same network</strong>
-                      <span>{phoneNetworkInstruction}</span>
-                    </div>
-                  </li>
-                  <li className="remote-step">
-                    <span className="remote-step-index" aria-hidden="true">3</span>
-                    <div>
-                      <strong>DocWorkspace proves the route</strong>
-                      <span>
-                        The phone accepts the address only after the pinned certificate and device token prove this PC.
-                      </span>
-                    </div>
-                  </li>
-                  <li className="remote-step">
-                    <span className="remote-step-index" aria-hidden="true">4</span>
-                    <div>
-                      <strong>The PC stays available</strong>
-                      <span>{pcAvailability}</span>
-                    </div>
-                  </li>
-                </ol>
-
-                <p className="small faint" style={{ marginTop: 10, maxWidth: '68ch' }}>
-                  Closing the DocWorkspace window is fine; sleep or shutdown stops every route. These controls cannot wake a PC that is already off.
-                </p>
-
-                {recommendedRemoteRoute ? (
-                  <div className="pair-hand-row" style={{ marginTop: 10 }}>
-                    <span className="pair-hand-label">Private route</span>
-                    <span className="mono pair-hand-value">{recommendedRemoteRoute.replace('https://', '')}</span>
-                    <button className="btn btn-sm btn-ghost" onClick={() => void copy(recommendedRemoteRoute)}>
-                      {copied === recommendedRemoteRoute ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                ) : null}
-
-                {recommendedRemoteRoute ? (
-                  <div style={{ marginTop: 9 }}>
-                    <button className="btn btn-sm" onClick={() => setShowRemoteQr((visible) => !visible)}>
-                      {showRemoteQr ? 'Hide route QR' : 'Show route QR'}
-                    </button>
-                    {showRemoteQr ? (
-                      <div className="remote-qr" aria-label="Private route QR code">
-                        <QRCodeSVG value={recommendedRemoteRoute} size={126} marginSize={2} />
-                        <span className="small faint">
-                          On Android, open Settings → Away from home → Add PC address → Scan route QR.
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {displayedRemoteRoutes.length ? (
-                  <div className="stack" style={{ gap: 6, marginTop: 9 }}>
-                    {displayedRemoteRoutes.filter((url) => url !== recommendedRemoteRoute).slice(0, 2).map((url) => (
-                      <div className="pair-hand-row" key={url}>
-                        <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
-                        <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
-                        <button className="btn btn-sm btn-ghost" onClick={() => void copy(url)}>
-                          {copied === url ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-
-                <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-                  {remoteAccess?.state === 'install_tailscale' ? (
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void openTailscale(remoteAccess.tailscale_download_url)}
-                    >
-                      Get Tailscale
-                    </button>
-                  ) : null}
-                  {(remoteAccess?.state === 'sign_in' || remoteAccess?.state === 'start_tailscale') ? (
-                    <button className="btn btn-sm" onClick={() => void openTailscaleUi()} disabled={openingTailscale}>
-                      {openingTailscale ? 'Opening…' : 'Open Tailscale'}
-                    </button>
-                  ) : null}
-                  {autostart === false ? (
-                    <button className="btn btn-sm" onClick={() => void enableAutostart()} disabled={availabilityBusy !== null}>
-                      {availabilityBusy === 'autostart' ? 'Turning on…' : 'Run at sign-in'}
-                    </button>
-                  ) : null}
-                  {power?.supported === true && !power.enabled ? (
-                    <button className="btn btn-sm" onClick={() => void enableKeepAwake()} disabled={availabilityBusy !== null}>
-                      {availabilityBusy === 'power' ? 'Turning on…' : 'Keep PC awake'}
-                    </button>
-                  ) : null}
-                  <button className="btn btn-sm" onClick={() => void loadRemoteAccess(true)} disabled={remoteChecking}>
-                    {remoteChecking ? 'Checking…' : 'Check again'}
-                  </button>
-                </div>
-
-                <p className="small faint" style={{ marginTop: 10, maxWidth: '68ch' }}>
-                  Already paired phones learn new routes automatically — they do not need to pair again. Routes are
-                  only addresses; identity stays the pinned certificate and device token.
-                </p>
-              </div>
-            </div>
-          </section>
-        ) : null}
-
         <section className="card" aria-label="Paired devices">
           <div className="section-head card-pad" style={{ paddingBottom: 8 }}>
             <div>
               <h2>Paired devices</h2>
               <div className="small faint">
-                Revoking takes effect on that device's next request. Files already on the phone stay
-                there until they are removed on the phone.
+                Revoking blocks the next request. Files already on the phone stay there.
               </div>
             </div>
             {devices.length ? <Badge>{active.length} active</Badge> : null}
@@ -780,6 +643,137 @@ export function Devices({ host }: Props) {
             reference. Revoked devices cannot read, write or pair until they scan a new code.
           </p>
         ) : null}
+
+        {host ? (
+          <section className="card card-pad" aria-label="Remote access">
+            <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}>
+              <span className="icon-box" style={{ width: 38, height: 38, borderRadius: 11 }}>
+                <Icon name="devices" size={18} />
+              </span>
+              <div className="grow">
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <h2>Remote access</h2>
+                  <Badge tone={remote.tone}>{remote.badge}</Badge>
+                </div>
+                <h3 style={{ margin: '8px 0 0' }}>{remote.title}</h3>
+                <p className="small faint" style={{ marginTop: 5, maxWidth: '68ch' }}>
+                  {remote.body}
+                </p>
+
+                <ol className="remote-steps" aria-label="Remote access checklist">
+                  <li className="remote-step">
+                    <span className="remote-step-index" aria-hidden="true">1</span>
+                    <div>
+                      <strong>PC joins the private network</strong>
+                      <span>
+                        {remoteAccess?.state === 'ready'
+                          ? 'Done — this PC has a private-network address.'
+                          : 'Install or connect Tailscale on Windows.'}
+                      </span>
+                    </div>
+                  </li>
+                  <li className="remote-step">
+                    <span className="remote-step-index" aria-hidden="true">2</span>
+                    <div>
+                      <strong>Phone joins the same network</strong>
+                      <span>{phoneNetworkInstruction}</span>
+                    </div>
+                  </li>
+                  <li className="remote-step">
+                    <span className="remote-step-index" aria-hidden="true">3</span>
+                    <div>
+                      <strong>DocWorkspace proves the route</strong>
+                      <span>
+                        Accepted only after the pinned certificate and device token prove this PC.
+                      </span>
+                    </div>
+                  </li>
+                  <li className="remote-step">
+                    <span className="remote-step-index" aria-hidden="true">4</span>
+                    <div>
+                      <strong>The PC stays available</strong>
+                      <span>{pcAvailability}</span>
+                    </div>
+                  </li>
+                </ol>
+
+                {recommendedRemoteRoute ? (
+                  <div className="pair-hand-row" style={{ marginTop: 10 }}>
+                    <span className="pair-hand-label">Private route</span>
+                    <span className="mono pair-hand-value">{recommendedRemoteRoute.replace('https://', '')}</span>
+                    <button className="btn btn-sm btn-ghost" onClick={() => void copy(recommendedRemoteRoute)}>
+                      {copied === recommendedRemoteRoute ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                ) : null}
+
+                {recommendedRemoteRoute ? (
+                  <div style={{ marginTop: 9 }}>
+                    <button className="btn btn-sm" onClick={() => setShowRemoteQr((visible) => !visible)}>
+                      {showRemoteQr ? 'Hide route QR' : 'Show route QR'}
+                    </button>
+                    {showRemoteQr ? (
+                      <div className="remote-qr" aria-label="Private route QR code">
+                        <QRCodeSVG value={recommendedRemoteRoute} size={126} marginSize={2} />
+                        <span className="small faint">
+                          On Android, open Settings → Away from home → Add PC address → Scan route QR.
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {displayedRemoteRoutes.length ? (
+                  <div className="stack" style={{ gap: 6, marginTop: 9 }}>
+                    {displayedRemoteRoutes.filter((url) => url !== recommendedRemoteRoute).slice(0, 2).map((url) => (
+                      <div className="pair-hand-row" key={url}>
+                        <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
+                        <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
+                        <button className="btn btn-sm btn-ghost" onClick={() => void copy(url)}>
+                          {copied === url ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                  {remoteAccess?.state === 'install_tailscale' ? (
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void openTailscale(remoteAccess.tailscale_download_url)}
+                    >
+                      Get Tailscale
+                    </button>
+                  ) : null}
+                  {(remoteAccess?.state === 'sign_in' || remoteAccess?.state === 'start_tailscale') ? (
+                    <button className="btn btn-sm" onClick={() => void openTailscaleUi()} disabled={openingTailscale}>
+                      {openingTailscale ? 'Opening…' : 'Open Tailscale'}
+                    </button>
+                  ) : null}
+                  {autostart === false ? (
+                    <button className="btn btn-sm" onClick={() => void enableAutostart()} disabled={availabilityBusy !== null}>
+                      {availabilityBusy === 'autostart' ? 'Turning on…' : 'Run at sign-in'}
+                    </button>
+                  ) : null}
+                  {power?.supported === true && !power.enabled ? (
+                    <button className="btn btn-sm" onClick={() => void enableKeepAwake()} disabled={availabilityBusy !== null}>
+                      {availabilityBusy === 'power' ? 'Turning on…' : 'Keep PC awake'}
+                    </button>
+                  ) : null}
+                  <button className="btn btn-sm" onClick={() => void loadRemoteAccess(true)} disabled={remoteChecking}>
+                    {remoteChecking ? 'Checking…' : 'Check again'}
+                  </button>
+                </div>
+
+                <p className="small faint" style={{ marginTop: 10, maxWidth: '68ch' }}>
+                  Paired phones learn new routes automatically; they do not need to pair again. Routes are only addresses; identity stays the pinned certificate and device token.
+                </p>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
 
         <section className="card">
           <button
