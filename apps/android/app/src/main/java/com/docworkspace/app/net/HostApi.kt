@@ -147,6 +147,13 @@ class HostApi(
         )
     }
 
+    fun folderStats(rootId: String, dir: String): FolderStatsDto = ApiJson.decode(
+        "/v1/folder-stats",
+        get("/v1/folder-stats?root_id=${encode(rootId)}&dir=${encode(dir)}"),
+        gson,
+        FolderStatsDto::class.java,
+    )
+
     /** Cheap indexed-state aggregate used to notice PC-side changes without refetching a folder blindly. */
     fun indexState(rootId: String, since: String? = null, waitMs: Long = 0): IndexStateDto {
         var uri = "/v1/index-state?root_id=${encode(rootId)}"

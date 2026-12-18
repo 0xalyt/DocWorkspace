@@ -18,6 +18,7 @@ import com.docworkspace.app.net.AllFilesResponse
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
+import com.docworkspace.app.net.FolderStatsDto
 import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.HealthDto
 import com.docworkspace.app.net.HostDiscovery
@@ -700,6 +701,13 @@ class Repository(
             )
             reconcileLiveCacheEntries(response.entries.filter { !it.missing }.mapNotNull { it.fileId })
             response
+        }
+    }
+
+    /** Recursive server-side metadata count for one folder; no document bytes are transferred. */
+    suspend fun folderStats(rootId: String, dir: String): Result<FolderStatsDto> = withContext(Dispatchers.IO) {
+        guarded("GET /v1/folder-stats") {
+            withRoute { client -> client.folderStats(rootId, dir) }
         }
     }
 

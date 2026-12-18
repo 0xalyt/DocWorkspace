@@ -3,6 +3,7 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::db;
 use crate::paths;
@@ -2487,6 +2488,95 @@ pub struct FlatFile {
     pub mtime: i64,
     pub editable: bool,
     pub capability: String,
+}
+
+/// Point-in-time recursive folder statistics. Counts are lower bounds when
+/// `complete` is false; links are never followed because their target may be
+/// outside the approved share.
+#[derive(Debug, Clone, Serialize)]
+pub struct FolderStats {
+    pub file_count: u64,
+    pub folder_count: u64,
+    pub total_bytes: u64,
+    pub link_count: u64,
+    pub not_counted_count: u64,
+    pub complete: bool,
+    pub truncated_reason: Option<String>,
+}
+
+/// Count one folder on the PC without reading document bytes or following
+/// links. The walk is bounded because a huge folder must not hold an HTTPS
+/// connection hostage forever; partial counts are explicitly marked rather
+/// than presented as complete.
+pub fn folder_stats(root_id: &str, dir: &str) -> Result<FolderStats> {
+    if root_is_file(root_id) {
+        anyhow::bail!("A single-file share does not have folder contents to count.");
+    }
+    let root = root_path(root_id)?;
+    let target = paths::resolve_dir(&root, dir)?;
+    let mut stats = FolderStats {
+        file_count: 0,
+        folder_count: 0,
+        total_bytes: 0,
+        link_count: 0,
+        not_counted_count: 0,
+        complete: true,
+        truncated_reason: None,
+    };
+    const MAX_ENTRIES: u64 = 100_000;
+    const MAX_SECONDS: u64 = 3;
+    let started = Instant::now();
+    let mut visited = 0u64;
+
+    for item in walkdir::WalkDir::new(&target)
+        .follow_links(false)
+        .min_depth(1)
+    {
+        if visited >= MAX_ENTRIES {
+            stats.complete = false;
+            stats.truncated_reason = Some("too many items to count completely".into());
+            break;
+        }
+        if visited % 256 == 0 && started.elapsed().as_secs() >= MAX_SECONDS {
+            stats.complete = false;
+            stats.truncated_reason = Some("counting took too long".into());
+            break;
+        }
+        visited += 1;
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(error) => {
+                if error.depth() == 0 {
+                    return Err(
+                        anyhow::Error::new(error).context("Windows refused to open that folder."),
+                    );
+                }
+                stats.not_counted_count += 1;
+                continue;
+            }
+        };
+        let file_type = entry.file_type();
+        if file_type.is_symlink() {
+            stats.link_count += 1;
+        } else if file_type.is_dir() {
+            stats.folder_count += 1;
+        } else if file_type.is_file() {
+            stats.file_count += 1;
+            match entry.metadata() {
+                Ok(metadata) => stats.total_bytes += metadata.len(),
+                Err(_) => stats.not_counted_count += 1,
+            }
+        } else {
+            stats.not_counted_count += 1;
+        }
+    }
+    if stats.not_counted_count > 0 {
+        stats.complete = false;
+        if stats.truncated_reason.is_none() {
+            stats.truncated_reason = Some("some items could not be counted".into());
+        }
+    }
+    Ok(stats)
 }
 
 /// Every indexed file under `dir`, recursively. The index is authoritative: a

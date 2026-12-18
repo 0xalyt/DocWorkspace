@@ -23,6 +23,7 @@ not independently.
 | POST | `/v1/pair` | redeem a one-time pairing code | single use, expires in 5 minutes |
 | GET | `/v1/roots` | approved roots | **object** `{ "roots": [...] }`, never a bare array |
 | GET | `/v1/tree` | folder listing | optional `limit`/`after` page parameters; legacy calls still receive the complete listing |
+| GET | `/v1/folder-stats` | recursive folder metadata counts | links are counted separately and never followed; bounded partial results are lower bounds |
 | GET | `/v1/file/:file_id` | document metadata | stable file identity, current revision |
 | GET | `/v1/file/:file_id/download-info` | large-download integrity metadata | streaming SHA-256/BLAKE3 proof, size and revision |
 | GET | `/v1/file/:file_id/content` | document bytes | hash and size accompany the body; absolute byte `Range` returns bounded streaming 206 chunks |
@@ -41,6 +42,12 @@ not independently.
 - Paginated responses add `has_more` and `total_count`; `next_after` is present when another page exists. Clients must not parse or fabricate the cursor.
 - Ordering is folders first, case-insensitive name, then relative path. A partial listing is not a complete count, empty result or fully sorted custom ordering.
 - A malformed cursor is `400 CURSOR_INVALID`; start the folder again rather than silently repeating or skipping rows.
+
+### Folder statistics
+
+- `/v1/folder-stats?root_id&dir` returns point-in-time recursive `file_count`, `folder_count`, `total_bytes`, `link_count`, `not_counted_count`, `complete` and optional `truncated_reason` without transferring document bytes.
+- Hidden real files are included because folder copy/move operations include them even when the browse index hides them. Links are counted only as links; their targets are never followed outside the approved share.
+- The host bounds the walk by entry count and time. If the walk is bounded or any item cannot be counted, `complete` is false and the counts must be presented as lower bounds, never exact properties.
 
 ## Write semantics
 

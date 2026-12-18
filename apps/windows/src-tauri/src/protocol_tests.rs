@@ -144,6 +144,62 @@ async fn folder_copy_is_complete_or_absent() {
     }
 }
 
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_stats_marks_permission_gaps_as_partial() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let data_dir = test_data_dir("folder-stats-denied");
+    let root_dir = data_dir.join("shared");
+    let denied = root_dir.join("Counted/Denied");
+    std::fs::create_dir_all(&denied).unwrap();
+    std::fs::write(root_dir.join("Counted/visible.txt"), b"abc").unwrap();
+    std::fs::write(denied.join("hidden.txt"), b"hidden").unwrap();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0)).unwrap();
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+
+    let stats = index::folder_stats(&root.root_id, "Counted").unwrap();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(!stats.complete, "a folder that cannot be opened is not a complete count: {stats:?}");
+    assert_eq!(stats.truncated_reason.as_deref(), Some("some items could not be counted"));
+    assert_eq!(stats.file_count, 1, "the denied child file must not be invented");
+    assert_eq!(stats.folder_count, 1, "the denied folder itself was visible");
+    assert!(stats.not_counted_count >= 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_stats_count_real_tree_without_following_links() {
+    let data_dir = test_data_dir("folder-stats");
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(root_dir.join("Counted/Nested")).unwrap();
+    std::fs::create_dir_all(root_dir.join("Counted/Empty")).unwrap();
+    std::fs::write(root_dir.join("Counted/report.txt"), b"abc").unwrap();
+    std::fs::write(root_dir.join("Counted/Nested/detail.txt"), b"12345").unwrap();
+    std::fs::write(root_dir.join("Counted/.hidden"), b"hi").unwrap();
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+
+    #[cfg(unix)]
+    {
+        std::fs::write(data_dir.join("outside.txt"), b"outside").unwrap();
+        std::os::unix::fs::symlink(
+            data_dir.join("outside.txt"),
+            root_dir.join("Counted/outside-link"),
+        )
+        .unwrap();
+    }
+
+    let stats = index::folder_stats(&root.root_id, "Counted").unwrap();
+    assert!(stats.complete, "small folder count should be complete: {stats:?}");
+    assert_eq!(stats.file_count, 3, "visible and hidden real files are counted");
+    assert_eq!(stats.folder_count, 2, "nested and empty folders are counted, not the root itself");
+    assert_eq!(stats.total_bytes, 10);
+    #[cfg(unix)]
+    assert_eq!(stats.link_count, 1, "the link is counted as a link but its target is not followed");
+    assert_eq!(stats.not_counted_count, 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn files_inventory_follows_a_stable_path_cursor() {
     let data_dir = test_data_dir("inventory-pagination");
@@ -430,6 +486,31 @@ async fn host_protocol_end_to_end() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["entries"][0]["file_id"], file_id);
+
+    // Folder statistics use the same authentication and share boundary while
+    // revealing only recursive metadata, never document bytes.
+    let stats_uri = format!("/v1/folder-stats?root_id={}&dir=notes", root.root_id);
+    let (status, _) = send(&router, request("GET", &stats_uri, None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = send(&router, request("GET", &stats_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["root_id"], root.root_id);
+    assert_eq!(body["dir"], "notes");
+    assert_eq!(body["file_count"], 1);
+    assert_eq!(body["folder_count"], 0);
+    assert_eq!(body["complete"], true);
+    assert!(body["total_bytes"].as_u64().unwrap() > 0);
+    let (status, _) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/folder-stats?root_id={}&dir=../../", root.root_id),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Index state is a small authenticated freshness hint for the same share.
     let state_uri = format!("/v1/index-state?root_id={}", root.root_id);
