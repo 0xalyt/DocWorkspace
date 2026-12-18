@@ -1572,7 +1572,7 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 
 ## A-75 — Folder page continuations use bounded snapshots
 
-**Decision.** The first page of a paginated `/v1/tree` folder read scans the live directory and stores a bounded in-memory snapshot. Cursor continuations reuse that snapshot for up to 30 seconds; starting the folder again or using the legacy unpaginated API always reads live again. Snapshots are shared through `Arc`, bounded by folder count and total entries, keyed by share/path/edit capability, and never used for authorization or writes.
+**Decision.** The first page of a paginated `/v1/tree` folder read scans the live directory and stores a bounded in-memory snapshot. Cursor continuations reuse that snapshot for up to five minutes; starting the folder again or using the legacy unpaginated API always reads live again. Snapshots are shared through `Arc`, bounded by folder count and total entries, keyed by share/path/edit capability, and never used for authorization or writes.
 
 **Why.** Android requests large folders in pages. Re-scanning, re-querying and re-sorting the whole directory for every cursor page multiplied host cost by the page count and also allowed rows to shift underneath an in-progress walk. A snapshot is the correct meaning of a cursor continuation; freshness belongs to starting the folder again.
 
@@ -1582,3 +1582,32 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Snapshot reuse must never weaken access checks, path validation, write permission enforcement or content integrity. Those checks still happen on every request/operation.
 - Snapshots must remain bounded and expire quickly. Do not turn them into a persistent directory cache or a replacement for the scanner/index.
 - Any change that makes cursor ordering unstable invalidates the snapshot model and must be redesigned rather than hidden by client retries.
+
+---
+
+## A-76 — Folder continuation snapshots live long enough for lazy scrolling
+
+**Decision.** A bounded `/v1/tree` continuation snapshot may live for five minutes, not merely for one rapid burst of automatic pagination.
+
+**Why.** Android now fetches later folder pages only as the person approaches them. A slow reader can legitimately take minutes to reach the next page; expiring after 30 seconds would make ordinary lazy scrolling pay the full directory scan again. The memory bound does not grow with time because snapshot count and total entries remain capped, and a fresh first page or detected workspace change still replaces the evidence.
+
+**Rules.**
+
+- Five minutes is a continuation horizon, not a freshness claim. Starting a folder, pull-to-refresh or a detected workspace change must read live again.
+- The total-entry and folder-count bounds still apply regardless of lifetime.
+
+---
+
+## A-77 — Android folder pages load lazily unless completeness is required
+
+**Decision.** Ordinary Android folder browsing in the host's Name order loads the first page, then fetches another page only as the person approaches the loaded end. Typing a folder filter, choosing a type filter or choosing Recent/Size ordering explicitly loads the remaining pages because those client-side views cannot be truthful from partial evidence; active whole-share search does not, because it already uses its own complete inventory or indexed-search evidence. A refresh of an already deep listing restores the number of loaded pages before becoming lazy again.
+
+**Why.** The product vision requires the authorized filesystem to be browsable without unnecessary download. Eagerly walking every page made pagination only a first-paint optimization: large folders still cost the whole scan, every round trip and all row state work even when the person never scrolled. Lazy continuation matches how people browse, while the completeness rule preserves honest filtering, sorting, counts and empty states.
+
+**Rules.**
+
+- Never silently present partial rows as a complete folder. Partial counts must say how much is shown; empty states and client-owned ordering wait for completeness.
+- Name-order continuation must follow the host cursor order exactly; do not reorder a partial list in a way that can jump later.
+- Pull-to-refresh and live change refreshes may restore already-loaded depth, because those pages were already needed by the person, but they must not eagerly fetch pages that were never reached.
+- Selection labels must remain explicit: partial completeness is “Select visible”, never “Select all”.
+- A continuation failure must preserve the rows already loaded and offer retry; it must not blank a useful partial folder merely because a later page failed.
