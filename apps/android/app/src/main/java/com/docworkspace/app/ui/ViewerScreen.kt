@@ -469,12 +469,23 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         )
     }
 
-    val compactHeader = configuration.screenWidthDp < 430
     val openLabel = when {
         openingOutside -> "Opening…"
-        derivedPreview -> "Open original in…"
-        else -> "Open in…"
+        derivedPreview -> "Open original"
+        else -> "Open externally"
     }
+    val stateLabel = when {
+        derivedPreview -> "PC preview"
+        entryPinned -> "protected offline"
+        else -> "cached copy"
+    }
+    val mediaFacts = listOfNotNull(
+        Capabilities.label(capability),
+        if (entrySize > 0) StoragePolicy.formatBytes(entrySize) else null,
+        stateLabel,
+        if (entryRev > 0) "rev $entryRev" else null,
+    ).joinToString(" · ")
+    val stackedHeader = configuration.fontScale >= 1.3f
 
     Column(
         Modifier
@@ -482,52 +493,61 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
             .background(DocColors.Background)
             .safeDrawingPadding(),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconAction(DocIconKind.Back, "Back to files", onClick = { controller.closeViewer() })
-            Column(Modifier.weight(1f)) {
-                Text(
-                    target.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = DocColors.Foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    listOfNotNull(
-                        Capabilities.label(capability),
-                        if (entrySize > 0) StoragePolicy.formatBytes(entrySize) else null,
-                        when {
-                            derivedPreview -> "PC preview"
-                            entryPinned -> "protected offline"
-                            else -> "cached copy"
-                        },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DocColors.Faint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (entryRev > 0) {
+        if (stackedHeader) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 12.dp, top = 6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconAction(DocIconKind.Back, "Back to files", onClick = { controller.closeViewer() })
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            target.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = DocColors.Foreground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            mediaFacts,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Faint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    QuietButton(openLabel, enabled = !openingOutside, onClick = { openOutside() })
+                }
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconAction(DocIconKind.Back, "Back to files", onClick = { controller.closeViewer() })
+                Column(Modifier.weight(1f)) {
                     Text(
-                        if (derivedPreview) "Preview of PC revision $entryRev" else "Copy of PC revision $entryRev",
+                        target.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = DocColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        mediaFacts,
                         style = MaterialTheme.typography.bodySmall,
                         color = DocColors.Faint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (compactHeader) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        QuietButton(openLabel, enabled = !openingOutside, onClick = { openOutside() })
-                    }
-                }
+                QuietButton(openLabel, enabled = !openingOutside, onClick = { openOutside() })
             }
-            if (!compactHeader) QuietButton(openLabel, enabled = !openingOutside, onClick = { openOutside() })
         }
 
         Box(
