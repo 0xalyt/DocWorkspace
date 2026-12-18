@@ -131,7 +131,7 @@ fun StorageScreen(controller: AppController) {
             Modifier.padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CardSurface(padding = 18) {
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     Text(
                         "ON THIS PHONE",
@@ -168,7 +168,7 @@ fun StorageScreen(controller: AppController) {
             }
 
             SectionLabel("What takes space")
-            CardSurface(padding = 4) {
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     BreakdownRow(
                         title = "Kept offline",
@@ -194,7 +194,7 @@ fun StorageScreen(controller: AppController) {
                         DividerLine()
                         BreakdownRow(
                             title = "Interrupted downloads",
-                            detail = "Partial bytes kept so large downloads can resume; unconfirmed tails are discarded on retry.",
+                            detail = "Partial bytes kept so large downloads can resume.",
                             bytes = current.partialBytes,
                             color = DocColors.Warning,
                         )
@@ -211,7 +211,9 @@ fun StorageScreen(controller: AppController) {
                 }
             }
 
-            CardSurface(padding = 16) {
+            DividerLine()
+
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     Text(
                         "Storage limit",
@@ -237,7 +239,9 @@ fun StorageScreen(controller: AppController) {
                 }
             }
 
-            CardSurface(padding = 16) {
+            DividerLine()
+
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     Text(
                         "Remove cached copies",
@@ -265,7 +269,7 @@ fun StorageScreen(controller: AppController) {
 
             if (current.partials.isNotEmpty()) {
                 SectionLabel("Interrupted downloads")
-                CardSurface(padding = 4) {
+                CardSurface(padding = 0, flat = true) {
                     Column {
                         current.partials.forEach { partial ->
                             val stamp = SimpleDateFormat("d MMM, HH:mm", Locale.US)
@@ -273,7 +277,7 @@ fun StorageScreen(controller: AppController) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -319,7 +323,7 @@ fun StorageScreen(controller: AppController) {
 
             if (current.copies.isNotEmpty()) {
                 SectionLabel("Kept from conflicts")
-                CardSurface(padding = 4) {
+                CardSurface(padding = 0, flat = true) {
                     Column {
                         current.copies.forEach { file ->
                             val stamp = SimpleDateFormat("d MMM, HH:mm", Locale.US)
@@ -327,7 +331,7 @@ fun StorageScreen(controller: AppController) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -428,7 +432,7 @@ private fun BreakdownRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(vertical = 11.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Box(
