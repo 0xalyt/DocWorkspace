@@ -170,7 +170,7 @@ class SyncEngine(
     }
 
     private suspend fun syncPendingLocked(force: Boolean, client: HostApi?): Report {
-        if (client == null) return Report(0, 0, 0, 0, "Not connected to a host")
+        if (client == null) return Report(0, 0, 0, 0, "Not connected to your PC.")
         // A row still marked SYNCING belongs to a process that died mid-push.
         // Its op id and frozen payload survived, and the host is idempotent on
         // that id, so it goes back on the queue unchanged.
@@ -933,7 +933,7 @@ class SyncEngine(
             }
             payloadBytes = payload.length()
         }
-        api() ?: return Report(0, 0, 0, 0, "Not connected to a host")
+        api() ?: return Report(0, 0, 0, 0, "Not connected to your PC.")
         val op = OutboxEntity(
             opId = UUID.randomUUID().toString(),
             fileId = conflict.fileId,
