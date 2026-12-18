@@ -42,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -127,6 +128,11 @@ fun Modifier.pressable(
             scaleX = scale
             scaleY = scale
         }
+        // Every interactive label must be physically reachable, not merely
+        // visible. Material's minimum is 48dp in both dimensions; rows and
+        // cards already exceed it, while small text actions inherit it here
+        // instead of each screen remembering to pad them correctly.
+        .minimumInteractiveComponentSize()
         .combinedClickable(
             interactionSource = interaction,
             indication = androidx.compose.foundation.LocalIndication.current,

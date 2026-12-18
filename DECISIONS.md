@@ -1455,3 +1455,17 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - If the PC is unreachable before the pass can plan, the row stays queued with truthful waiting wording so a later sync can continue it. Host refusals, storage exhaustion and other non-transient blockers remain visible paused states requiring action.
 - Once started, transfer execution belongs to the application rather than the Browse sheet composition; closing or navigating away must not silently abandon it. A WorkManager watchdog and background sync may continue queued work, without claiming a realtime or foreground-service guarantee.
 - The offline-copy sheet must open expanded enough that its primary action is visible; a durable engine is still a bad interface if the action is hidden below a compact bottom-sheet fold.
+
+---
+
+## A-67 — Android press targets are enforced at the shared interaction layer
+
+**Decision.** The shared Android `pressable` interaction modifier applies Material's minimum interactive component size before attaching click handling.
+
+**Why.** Small text actions and compact icon controls were individually easy to miss even when their labels were accessible. Fixing each screen separately would guarantee future regressions; row and card layouts already exceed the minimum, so the shared layer is the correct boundary.
+
+**Rules.**
+
+- A control may look compact, but its interactive bounds must not be compact merely because its text or icon is small.
+- Do not bypass `pressable` with a raw clickable label unless the target is inherently large, such as the editor document surface.
+- Increased target size must not be treated as permission to crowd controls; dense toolbars still need visual spacing, truncation rules and enlarged-text verification.
