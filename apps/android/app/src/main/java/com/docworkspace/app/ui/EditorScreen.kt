@@ -67,6 +67,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -908,6 +909,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 }
             },
     ) {
+        val stackedHeader = LocalConfiguration.current.fontScale >= 1.3f
         Row(
             Modifier
                 .fillMaxWidth()
@@ -951,7 +953,9 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            EditorSaveBadge(saveVisual)
+            if (!stackedHeader) {
+                EditorSaveBadge(saveVisual)
+            }
             IconAction(
                 icon = DocIconKind.More,
                 label = "Document actions",
@@ -1051,6 +1055,15 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                         },
                     )
                 }
+            }
+        }
+        if (stackedHeader) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 50.dp, end = 8.dp, bottom = 4.dp),
+            ) {
+                EditorSaveBadge(saveVisual)
             }
         }
         DividerLine()
@@ -1265,6 +1278,10 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         val sheetMinHeight = with(LocalDensity.current) {
             (viewportHeight.toDp() - 22.dp).coerceAtLeast(320.dp)
         }
+        val compactCanvas = DocLayout.current.isCompact
+        val canvasHorizontalPadding = if (compactCanvas) 0.dp else 12.dp
+        val sheetShape = RoundedCornerShape(if (compactCanvas) 0.dp else 10.dp)
+        val sheetPadding = if (compactCanvas) 20.dp else 24.dp
         Box(
             Modifier
                 .weight(1f)
@@ -1275,7 +1292,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = canvasHorizontalPadding, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Column(Modifier.widthIn(max = 920.dp).fillMaxWidth()) {
@@ -1283,7 +1300,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = sheetMinHeight)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(sheetShape)
                             .background(DocColors.Elevated)
                             .clickable(
                                 interactionSource = sheetInteraction,
@@ -1291,7 +1308,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                                 enabled = editable && !previewing,
                                 onClickLabel = "Edit document",
                             ) { focusRequester.requestFocus() }
-                            .padding(14.dp),
+                            .padding(sheetPadding),
                     ) {
                         when {
                             previewing -> MarkdownView(field.text)
@@ -1522,7 +1539,7 @@ private fun EditorSaveBadge(visual: SaveVisual) {
     }
     Row(
         Modifier
-            .widthIn(max = 160.dp)
+            .widthIn(max = if (LocalConfiguration.current.fontScale >= 1.3f) 320.dp else 160.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .padding(horizontal = 8.dp, vertical = 5.dp),
