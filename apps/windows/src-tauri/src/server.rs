@@ -8,7 +8,7 @@ use axum::{
     Json, Router,
 };
 use base64::Engine as _;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
 use serde::Deserialize;
 use serde_json::json;
@@ -87,7 +87,10 @@ pub async fn start() -> Result<u16> {
     .with_no_client_auth()
     .with_single_cert(certs, key)
     .context("building TLS server config")?;
-    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    // HTTP/2 is preferred so one pinned phone connection can carry concurrent
+    // metadata, thumbnail and document streams. HTTP/1.1 stays in ALPN as the
+    // compatibility path for older clients and simple diagnostic tools.
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let acceptor = TlsAcceptor::from(Arc::new(tls));
 
     let app = router(state);
@@ -113,10 +116,9 @@ pub async fn start() -> Result<u16> {
                     Ok(Ok(stream)) => {
                         let io = TokioIo::new(stream);
                         let service = TowerToHyperService::new(app);
-                        if let Err(e) = hyper::server::conn::http1::Builder::new()
-                            .serve_connection(io, service)
-                            .await
-                        {
+                        let connection =
+                            hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+                        if let Err(e) = connection.serve_connection(io, service).await {
                             // Clients drop connections routinely; only unexpected
                             // protocol errors are worth a log line.
                             let text = e.to_string();

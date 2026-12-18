@@ -1628,3 +1628,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Android cache keys include file id and revision. A preview may be cached because it is derived, but opening, editing, sharing and integrity verification still use the original document path.
 - Transparency is flattened deliberately onto the workspace paper color before JPEG encoding; transparent pixels must not become black or imply content the source did not have. EXIF orientation is applied before resizing so a preview does not present a rotated version of the source.
 - A verified offline copy may paint its own sampled preview when the PC is unreachable. That local preview is still presentation only and does not relax the original copy's byte verification.
+
+---
+
+## A-79 — HTTP/2 is a transport optimization with HTTP/1.1 always available
+
+**Decision.** The pinned host HTTPS listener offers `h2` before `http/1.1` through ALPN. Clients that negotiate HTTP/2 may multiplex concurrent API requests over one pinned TLS connection; clients that do not, including diagnostic tools and older TLS stacks, continue using HTTP/1.1 against the same API.
+
+**Why.** Phone browsing naturally overlaps metadata, freshness, thumbnails and downloads. On remote routes, separate TCP/TLS handshakes are expensive, while forcing every client onto a new HTTP version would be an unnecessary compatibility break. ALPN is the correct boundary because it negotiates capability before application bytes without changing identity, authorization or document semantics.
+
+**Rules.**
+
+- HTTP/2 must never become an authentication or identity mechanism. Certificate pinning, host id and bearer-device authorization stay unchanged on either transport.
+- HTTP/1.1 fallback is part of the contract, not a temporary migration path. Do not remove it merely because Android prefers HTTP/2.
+- Endpoint meaning, status codes, revision rules, byte integrity and operation idempotence must be transport-independent. A client must not need HTTP/2-specific behavior for correctness.
+- Multiplexing is only a latency/connection-efficiency optimization. It must not bypass existing per-endpoint size, concurrency, timeout or decode bounds.
