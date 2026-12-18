@@ -1722,8 +1722,8 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
     // the pass runs every sixty seconds: a workspace of 50,000 documents spent
     // most of every minute reading a disk that had not changed at all.
     //
-    // A file whose size and modification time already match the index cannot
-    // have different content, so it is skipped without being opened. Two
+    // A file whose size and modification time already match the index is
+    // treated as unchanged and skipped without being opened. Two
     // exceptions keep the index honest:
     //
     //   * a file with no stored version is still read once, because that pass
@@ -1746,10 +1746,21 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
     }
     let mut known: std::collections::HashMap<String, Known> = std::collections::HashMap::new();
     if let Ok(conn) = db::db().read() {
+        // FTS5's UNINDEXED file_id column cannot satisfy a correlated EXISTS
+        // per file: that shape made every warm scan walk the whole text index
+        // once for every file. Read the ready ids once instead; the scan stays
+        // O(files + text rows), not O(files × text rows).
+        let mut text_ready: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT file_id FROM file_text WHERE extract_status != 'pending'",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+                text_ready.extend(rows.flatten());
+            }
+        }
         if let Ok(mut stmt) = conn.prepare(
             "SELECT f.id, f.rel_path, f.size, f.mtime,
-                    EXISTS(SELECT 1 FROM versions v WHERE v.file_id = f.id),
-                    EXISTS(SELECT 1 FROM file_text ft WHERE ft.file_id = f.id AND ft.extract_status != 'pending')
+                    EXISTS(SELECT 1 FROM versions v WHERE v.file_id = f.id)
              FROM files f WHERE f.root_id = ?1 AND f.deleted = 0",
         ) {
             if let Ok(rows) = stmt.query_map([&root.root_id], |row| {
@@ -1759,10 +1770,10 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                     row.get::<_, i64>(2)?,
                     row.get::<_, i64>(3)?,
                     row.get::<_, i64>(4)? != 0,
-                    row.get::<_, i64>(5)? != 0,
                 ))
             }) {
-                for (id, rel, size, mtime, has_version, has_text) in rows.flatten() {
+                for (id, rel, size, mtime, has_version) in rows.flatten() {
+                    let has_text = text_ready.contains(&id);
                     known.insert(
                         rel,
                         Known {
