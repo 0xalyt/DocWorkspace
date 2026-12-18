@@ -2740,24 +2740,19 @@ h1 {
   grid-template-columns: 184px minmax(0, 1fr) 252px;
 }
 
-/* Three columns stop fitting before the window gets small: keep the list and
-   the inspector side by side, and fold the roots rail into a strip. The strip
-   is more space-efficient, so it starts while the list would still be cramped
-   by a 184 px roots column. */
+/* Three columns stop fitting before the window gets small. Only the
+   inspector state pays that cost: ordinary browsing keeps the stable roots
+   rail instead of replacing it with a redundant strip of the same locations. */
 @media (max-width: 1360px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .workspace.has-details {
     grid-template-columns: minmax(0, 1fr) 252px;
   }
 
-  .workspace > aside[aria-label='Shared locations'] {
+  .workspace.has-details > aside[aria-label='Shared locations'] {
     display: none;
   }
 
-  .root-strip {
+  .workspace.has-details .root-strip {
     display: flex;
   }
 
@@ -2827,6 +2822,14 @@ h1 {
   .workspace,
   .workspace.has-details {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace > aside[aria-label='Shared locations'] {
+    display: none;
+  }
+
+  .workspace .root-strip {
+    display: flex;
   }
 
   .workspace.has-details .details {
@@ -3005,42 +3008,6 @@ h1 {
 /* The table answers to the card it lives in, not to the window: the same
    window can hold a narrow or a wide list depending on the inspector. Updated
    is the first column to go, then size, then state. */
-@container files (max-width: 700px) {
-  .doc-head,
-  .doc-row {
-    grid-template-columns: minmax(0, 1fr) 96px 104px;
-  }
-
-  .doc-head > span:nth-child(3),
-  .doc-row > .cell:nth-child(3) {
-    display: none;
-  }
-}
-
-@container files (max-width: 560px) {
-  .doc-head,
-  .doc-row {
-    grid-template-columns: minmax(0, 1fr) 104px;
-  }
-
-  .doc-head > span:nth-child(2),
-  .doc-row > .cell:nth-child(2) {
-    display: none;
-  }
-}
-
-@container files (max-width: 460px) {
-  .doc-head,
-  .doc-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .doc-head > span:nth-child(4),
-  .doc-row > .cell-end {
-    display: none;
-  }
-}
-
 /* ---------- approved content manager ---------- */
 
 .approved-toolbar {
