@@ -129,6 +129,19 @@ class SyncBatchPullTest {
         )
 
     @Test
+    fun syncAllResolvesTheHostClientOncePerPass() = runBlocking {
+        var calls = 0
+        val engine = SyncEngine(db, files) {
+            calls++
+            null
+        }
+
+        engine.syncAll()
+
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun oneBatchRequestPreservesPresentMissingUnavailableAndUpdatedMeanings() = runBlocking {
         cache("same", hash = "same-hash", rev = 2)
         cache("gone")
