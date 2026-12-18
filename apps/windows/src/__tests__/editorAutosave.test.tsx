@@ -5,6 +5,9 @@ import type { DocumentView } from '../types';
 
 const api = vi.hoisted(() => ({
   saveDocument: vi.fn(),
+  readEditorJournal: vi.fn().mockResolvedValue({ generation: 0, journal: null }),
+  writeEditorJournal: vi.fn().mockResolvedValue(true),
+  clearEditorJournal: vi.fn().mockResolvedValue(true),
   errorText: (error: unknown) => String(error),
 }));
 

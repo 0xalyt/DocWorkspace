@@ -106,6 +106,19 @@ export interface ShareSearchReport {
   }>;
 }
 
+export interface EditorJournal {
+  file_id: string;
+  base_rev: number;
+  content: string;
+  generation: number;
+  updated_at: number;
+}
+
+export interface EditorJournalState {
+  generation: number;
+  journal: EditorJournal | null;
+}
+
 export interface DocumentView {
   file_id: string;
   name: string;

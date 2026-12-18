@@ -2,6 +2,8 @@ import type {
   ActivityData,
   Device,
   DocumentView,
+  EditorJournal,
+  EditorJournalState,
   Entry,
   GrantReport,
   HostInfo,
@@ -42,6 +44,26 @@ const host: HostInfo = {
   app_version: '1.1.0',
   sealed: false,
 };
+
+const editorJournals: Map<string, EditorJournal & { cleared?: boolean }> = (() => {
+  try {
+    const raw = globalThis.localStorage?.getItem('docworkspace-fixture-editor-journals');
+    return new Map<string, EditorJournal & { cleared?: boolean }>(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Map<string, EditorJournal>();
+  }
+})();
+
+function persistEditorJournals() {
+  try {
+    globalThis.localStorage?.setItem(
+      'docworkspace-fixture-editor-journals',
+      JSON.stringify(Array.from(editorJournals.entries())),
+    );
+  } catch {
+    // Fixtures are best-effort development aids; the real host path is durable.
+  }
+}
 
 const roots: Root[] = [
   {
@@ -768,7 +790,6 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       };
     }
     case 'save_document':
-    case 'save_document':
       return {
         status: 'APPLIED',
         op_id: 'op-demo',
@@ -777,6 +798,43 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         content_hash: '9c2a746ef0d8145bbef0c0d5cfa1d9a1',
         size: String(args.content ?? '').length,
       };
+    case 'write_editor_journal': {
+      const journal: EditorJournal = {
+        file_id: String(args.fileId),
+        base_rev: Number(args.baseRev ?? 0),
+        content: String(args.content ?? ''),
+        generation: Number(args.generation ?? 0),
+        updated_at: Date.now(),
+      };
+      const existing = editorJournals.get(journal.file_id);
+      if ((existing?.generation ?? 0) > journal.generation) return false;
+      editorJournals.set(journal.file_id, { ...journal, cleared: false });
+      persistEditorJournals();
+      return true;
+    }
+    case 'read_editor_journal': {
+      const record = editorJournals.get(String(args.fileId));
+      if (!record) return { generation: 0, journal: null } satisfies EditorJournalState;
+      if (record.cleared) return { generation: record.generation, journal: null } satisfies EditorJournalState;
+      const { cleared: _cleared, ...journal } = record;
+      return { generation: record.generation, journal } satisfies EditorJournalState;
+    }
+    case 'clear_editor_journal': {
+      const fileId = String(args.fileId);
+      const generation = Number(args.generation ?? 0);
+      const existing = editorJournals.get(fileId);
+      if ((existing?.generation ?? 0) > generation) return false;
+      editorJournals.set(fileId, {
+        file_id: fileId,
+        base_rev: 0,
+        content: '',
+        generation,
+        updated_at: Date.now(),
+        cleared: true,
+      });
+      persistEditorJournals();
+      return true;
+    }
     case 'list_versions':
       return [
         {

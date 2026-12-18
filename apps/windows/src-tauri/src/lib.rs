@@ -3,6 +3,7 @@ mod backup;
 mod commands;
 mod db;
 mod diagnostics;
+mod editor_journal;
 mod discovery;
 mod identity;
 mod index;
@@ -213,6 +214,9 @@ pub fn run() {
             commands::share_files,
             commands::read_document,
             commands::save_document,
+            commands::write_editor_journal,
+            commands::read_editor_journal,
+            commands::clear_editor_journal,
             commands::list_versions,
             commands::deleted_recovery,
             commands::read_version,
