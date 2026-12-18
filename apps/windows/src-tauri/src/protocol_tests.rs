@@ -2743,3 +2743,25 @@ fn shared_tree_fixture_matches_host_field_names() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn json_responses_use_gzip_when_the_client_accepts_it() {
+    let router = server::router(server::AppState { port: 47821 });
+    let mut compressed_request = request("GET", "/v1/health", None, None);
+    compressed_request
+        .headers_mut()
+        .insert(header::ACCEPT_ENCODING, axum::http::HeaderValue::from_static("gzip"));
+    let (status, headers, bytes) = send_bytes(&router, compressed_request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(header::CONTENT_ENCODING).and_then(|v| v.to_str().ok()),
+        Some("gzip"),
+    );
+    assert_eq!(bytes.first().copied(), Some(0x1f));
+    assert_eq!(bytes.get(1).copied(), Some(0x8b));
+
+    let (status, headers, bytes) = send_bytes(&router, request("GET", "/v1/health", None, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    assert!(bytes.starts_with(b"{"));
+}

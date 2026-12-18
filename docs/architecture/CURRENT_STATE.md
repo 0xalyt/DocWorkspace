@@ -130,6 +130,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Foreground liveness | emulator Files showed a PC-created file in 2.45 s, the open editor adopted a PC edit in 2.24 s, deletion became read-only in 2.15 s, and host stop showed checking in 2.15 s/unreachable in 9.30 s in single measured long-poll runs |
 | Small-file mirror throughput | 1,200 tiny files on emulator/host test data: 88 files/s before batching, 176 files/s after; post-change copy bytes SHA-256 matched the PC fixture exactly |
 | Warm host rescan | 1,501-file probe: 756.74 ms before the text-index scan fix, 22.86 ms after; cold first scan remained about 2.04 s because it must read, hash, snapshot and extract new files |
+| JSON metadata transport | authenticated inventory response on the isolated host: 13,283 bytes uncompressed, 3,421 bytes gzip-encoded (3.88× smaller); gzip decoding matched the uncompressed bytes exactly, while document content remained uncompressed `application/octet-stream` |
 | Index epoch migration | existing emulator-host DB gained `index_epochs` plus three triggers on open; a new external file advanced the epoch sum 0 → 1, and the already-open editor adopted a PC edit in 2.19 s |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |
 

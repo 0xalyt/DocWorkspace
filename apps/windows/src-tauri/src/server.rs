@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
+use tower_http::compression::CompressionLayer;
 
 use crate::{db, identity, index, ops, util, versions};
 
@@ -156,6 +158,11 @@ async fn bind() -> Result<(TcpListener, u16)> {
 }
 
 pub(crate) fn router(state: AppState) -> Router {
+    // JSON metadata is highly repetitive and dominates remote browsing cost;
+    // document bytes stay untouched because Office/PDF/media are usually
+    // already compressed and must not pay a second CPU pass for no gain.
+    let compression_predicate = DefaultPredicate::new()
+        .and(NotForContentType::const_new("application/octet-stream"));
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/pair", post(pair))
@@ -185,6 +192,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/ops", post(push_op))
         .route("/v1/ops/query", post(query_op))
         .route("/v1/conflicts", get(conflicts))
+        .layer(CompressionLayer::new().gzip(true).compress_when(compression_predicate))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state)
 }
