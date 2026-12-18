@@ -887,6 +887,13 @@ pub async fn remote_access_status() -> serde_json::Value {
     crate::remote_access::status_json(port).await
 }
 
+/// Open Tailscale's own Windows UI for sign-in/connect. DocWorkspace does not
+/// mutate tailnet configuration or treat opening the app as proof of routing.
+#[tauri::command]
+pub fn open_tailscale_app() -> Result<(), String> {
+    crate::remote_access::open_tailscale_app().map_err(|error| format!("{error:#}"))
+}
+
 /// "Run at sign-in": whether Windows will start the workspace for the user.
 #[tauri::command]
 pub fn autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {

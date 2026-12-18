@@ -111,6 +111,7 @@ const roots: Root[] = [
 const createdDocuments = new Map<string, string>();
 let createdCounter = 0;
 let fixtureKeepAwake = false;
+let fixtureAutostart = false;
 
 const entries: Record<string, Entry[]> = {
   'root-docs::': [
@@ -617,6 +618,13 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       return { path: `${String(args.directory)}\\docworkspace-index-backup.db`, bytes: stats.db_bytes };
     case 'stage_index_restore':
       return { path: 'C:\\Users\\Ada\\AppData\\Roaming\\DocWorkspace\\docworkspace.db.restore', restart_required: true };
+    case 'autostart_enabled':
+      return fixtureAutostart;
+    case 'set_autostart':
+      fixtureAutostart = args.enabled === true;
+      return fixtureAutostart;
+    case 'open_tailscale_app':
+      return null;
     case 'power_state':
       return { supported: true, enabled: fixtureKeepAwake, settings_error: null, error: null };
     case 'set_keep_awake':

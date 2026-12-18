@@ -19,13 +19,38 @@ class RemoteAccessGuideTest {
             ),
         )
         assertEquals(
-            RemoteAccessStep.PROVEN_BEFORE,
+            RemoteAccessStep.INSTALL_TAILSCALE,
             RemoteAccessGuide.nextStep(
                 privateRouteAnswering = false,
                 privateRouteProvenBefore = true,
                 hasPrivateRoute = true,
                 tailscaleInstalled = false,
                 vpnActive = false,
+            ),
+        )
+    }
+
+
+    @Test
+    fun priorProofDoesNotHideConnectVpnWhenTransportIsOff() {
+        assertEquals(
+            RemoteAccessStep.CONNECT_VPN,
+            RemoteAccessGuide.nextStep(
+                privateRouteAnswering = false,
+                privateRouteProvenBefore = true,
+                hasPrivateRoute = true,
+                tailscaleInstalled = true,
+                vpnActive = false,
+            ),
+        )
+        assertEquals(
+            RemoteAccessStep.PROVEN_BEFORE,
+            RemoteAccessGuide.nextStep(
+                privateRouteAnswering = false,
+                privateRouteProvenBefore = true,
+                hasPrivateRoute = true,
+                tailscaleInstalled = true,
+                vpnActive = true,
             ),
         )
     }

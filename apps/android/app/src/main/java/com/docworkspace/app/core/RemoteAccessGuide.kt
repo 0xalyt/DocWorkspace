@@ -29,10 +29,13 @@ object RemoteAccessGuide {
         vpnActive: Boolean,
     ): RemoteAccessStep = when {
         privateRouteAnswering -> RemoteAccessStep.WORKING_NOW
-        privateRouteProvenBefore -> RemoteAccessStep.PROVEN_BEFORE
+        // Earlier proof is evidence, not the next action. If the VPN is off
+        // now, the useful action is still to connect it before spending time
+        // probing an address that cannot be carried yet.
         !vpnActive && !tailscaleInstalled -> RemoteAccessStep.INSTALL_TAILSCALE
         !vpnActive -> RemoteAccessStep.CONNECT_VPN
         !hasPrivateRoute -> RemoteAccessStep.ADD_PRIVATE_ROUTE
+        privateRouteProvenBefore -> RemoteAccessStep.PROVEN_BEFORE
         else -> RemoteAccessStep.CHECK_PRIVATE_ROUTE
     }
 }
