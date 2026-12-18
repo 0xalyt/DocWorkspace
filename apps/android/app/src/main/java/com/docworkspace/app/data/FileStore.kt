@@ -256,6 +256,22 @@ class FileStore(context: Context) {
     fun readText(target: File): String? =
         if (target.isFile) String(target.readBytes(), Charsets.UTF_8) else null
 
+    /**
+     * One pass over document bytes, keyed by absolute path. Offline integrity
+     * and storage accounting must share this evidence; a large offline library
+     * cannot afford several full directory walks plus one stat per row again.
+     */
+    fun contentFileSizes(): Map<String, Long> {
+        val out = mutableMapOf<String, Long>()
+        listOf(cacheDir, offlineDir).forEach { dir ->
+            if (!dir.exists()) return@forEach
+            dir.walkTopDown().forEach { file ->
+                if (file.isFile) out[file.absolutePath] = file.length()
+            }
+        }
+        return out
+    }
+
     fun sizeOf(dir: File): Long {
         if (!dir.exists()) return 0
         return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
