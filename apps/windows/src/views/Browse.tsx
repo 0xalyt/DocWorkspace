@@ -1580,7 +1580,7 @@ export function Browse({
   }
 
   return (
-    <div className="page">
+    <div className="page files-page">
       <div className="page-head">
         <div style={{ minWidth: 0 }}>
           <h1 style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1714,13 +1714,40 @@ export function Browse({
         </aside>
 
         <section
-          className={currentRoot?.kind === 'file' ? 'files-panel is-single' : 'files-panel'}
+          className={`${currentRoot?.kind === 'file' ? 'files-panel is-single' : 'files-panel'}${
+            roots.length > 1 ? ' has-root-switcher' : ''
+          }`}
           aria-label="Documents"
           style={{ overflow: 'clip' }}
         >
-          {/* Narrow windows lose the roots rail; the same locations become a
-              scrollable strip above the list, so nothing is unreachable. One
-              root needs no switcher: the breadcrumb already names it. */}
+          {/* Narrow windows lose the roots rail. Tablet widths use a compact
+              strip; phone widths use one native select because pills clip the
+              current location. One root needs no switcher: the breadcrumb
+              already names it. */}
+          {roots.length > 1 ? (
+            <label className="root-select-field">
+              <span className="visually-hidden">Shared location</span>
+              <select
+                className="root-select"
+                value={rootId ?? ''}
+                onChange={(event) => {
+                  setRootId(event.target.value);
+                  setDir('');
+                  setQuery('');
+                  setSearchScope('folder');
+                  clearSelection();
+                }}
+              >
+                {roots.map((root) => (
+                  <option key={root.root_id} value={root.root_id}>
+                    {root.name}
+                    {root.paused ? ' · Paused' : root.access_mode === 'VIEW' ? ' · View only' : ''}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron-down" size={13} />
+            </label>
+          ) : null}
           {roots.length > 1 ? (
             <div className="root-strip" role="group" aria-label="Shared locations">
               {roots.map((root) => (
@@ -1844,6 +1871,30 @@ export function Browse({
               </span>
               <Icon name="chevron" size={13} />
             </label>
+            {entries.length > 1 ? (
+              <label
+                className={
+                  filter === 'all' ? 'type-filter-select-field' : 'type-filter-select-field is-active'
+                }
+              >
+                <span className="visually-hidden">Filter by type</span>
+                <select
+                  className="type-filter-select"
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value as FilterKey)}
+                >
+                  {FILTERS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.id === 'all' ? 'All types' : item.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="type-filter-compact-icon" aria-hidden>
+                  <Icon name="filter" size={14} />
+                </span>
+                <Icon name="chevron-down" size={13} />
+              </label>
+            ) : null}
             </div>
           </div>
 
