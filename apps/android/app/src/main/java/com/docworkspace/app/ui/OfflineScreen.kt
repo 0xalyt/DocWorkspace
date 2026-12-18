@@ -1,7 +1,6 @@
 package com.docworkspace.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -420,11 +421,13 @@ fun OfflineScreen(controller: AppController) {
                                 color = DocColors.Faint,
                             )
                         }
-                        Text(
-                            group.hint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DocColors.Faint,
-                        )
+                        if (group != OfflineGroup.OFFLINE) {
+                            Text(
+                                group.hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Faint,
+                            )
+                        }
                     }
                 }
                 itemsIndexed(
@@ -433,8 +436,6 @@ fun OfflineScreen(controller: AppController) {
                     contentType = { _, _ -> "offline-row" },
                 ) { index, entry ->
                     OfflineGroupRow(
-                        first = index == 0,
-                        last = index == rows.lastIndex,
                         showDivider = index < rows.lastIndex,
                     ) {
                         OfflineRow(
@@ -477,24 +478,10 @@ fun OfflineScreen(controller: AppController) {
 
 @Composable
 private fun OfflineGroupRow(
-    first: Boolean,
-    last: Boolean,
     showDivider: Boolean,
     content: @Composable () -> Unit,
 ) {
-    val shape = when {
-        first && last -> RoundedCornerShape(DocRadii.lg)
-        first -> RoundedCornerShape(topStart = DocRadii.lg, topEnd = DocRadii.lg)
-        last -> RoundedCornerShape(bottomStart = DocRadii.lg, bottomEnd = DocRadii.lg)
-        else -> RoundedCornerShape(0.dp)
-    }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(DocColors.Elevated)
-            .border(1.dp, DocColors.Border, shape),
-    ) {
+    Box(Modifier.fillMaxWidth()) {
         Column {
             content()
             if (showDivider) DividerLine(insetStart = 58)
@@ -517,7 +504,6 @@ private fun OfflineRow(
     val parent = entry.relPath.substringBeforeLast('/', missingDelimiterValue = "")
     val detail = listOfNotNull(
         StoragePolicy.formatBytes(entry.size),
-        if (entry.pinned) "ready offline" else "cached",
         parent.ifBlank { null },
     ).joinToString(" · ")
     val integrityLabel = when (integrity) {
@@ -537,6 +523,7 @@ private fun OfflineRow(
         ).joinToString(" · ")
     }
     val showState = state != null &&
+        state != DocState.CACHED &&
         state != DocState.RECONCILED_WITH_HOST &&
         state != DocState.OFFLINE_PREPARED
     val needsDecision = state == DocState.CONFLICT
@@ -561,6 +548,7 @@ private fun OfflineRow(
     }
     val actionClick = if (needsDecision) onReview else if (damaged) onDownloadAgain else onTogglePin
     val largeText = LocalConfiguration.current.fontScale >= 1.5f
+    val quietProtectedRow = entry.pinned && !needsDecision && !damaged
 
     Column {
         Row(
@@ -609,18 +597,26 @@ private fun OfflineRow(
                 Spacer(Modifier.width(6.dp))
                 StatusPill(state!!)
             }
-            if (!largeText) {
+            if (!largeText || quietProtectedRow) {
                 Spacer(Modifier.width(4.dp))
-                OfflineRowAction(
-                    text = actionText,
-                    color = actionColor,
-                    enabled = !busy,
-                    description = actionDescription,
-                    onClick = actionClick,
-                )
+                if (quietProtectedRow) {
+                    OfflineProtectedRowMenu(
+                        entryName = entry.name,
+                        enabled = !busy,
+                        onRemoveProtection = onTogglePin,
+                    )
+                } else {
+                    OfflineRowAction(
+                        text = actionText,
+                        color = actionColor,
+                        enabled = !busy,
+                        description = actionDescription,
+                        onClick = actionClick,
+                    )
+                }
             }
         }
-        if (largeText) {
+        if (largeText && !quietProtectedRow) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -635,6 +631,40 @@ private fun OfflineRow(
                     onClick = actionClick,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun OfflineProtectedRowMenu(
+    entryName: String,
+    enabled: Boolean,
+    onRemoveProtection: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconAction(
+            icon = DocIconKind.More,
+            label = "Actions for $entryName",
+            enabled = enabled,
+            tint = DocColors.Faint,
+            onClick = { open = true },
+        )
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier
+                .clip(RoundedCornerShape(DocRadii.xl))
+                .background(DocColors.Elevated),
+        ) {
+            DropdownMenuItem(
+                text = { Text("Remove protection") },
+                enabled = enabled,
+                onClick = {
+                    open = false
+                    onRemoveProtection()
+                },
+            )
         }
     }
 }
