@@ -14,6 +14,7 @@ import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.OutboxState
 import com.docworkspace.app.core.StoragePolicy
+import com.docworkspace.app.core.ThumbnailCache
 import com.docworkspace.app.net.AllFilesResponse
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.EntryDto
@@ -46,6 +47,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -140,6 +142,10 @@ class Repository(
 
     /** One external-edit session per document; copying, scanning, queueing and discard are one ownership boundary. */
     private val externalEditLock = Mutex()
+
+    /** Thumbnails are opportunistic derived previews; a small concurrency bound overlaps TLS/network waits without turning scrolling into a host decode storm. */
+    private val thumbnailPermits = Semaphore(3)
+    private val thumbnailNoPreview = mutableMapOf<String, Long>()
 
     /**
      * Writes are versioned at the moment a save is requested. A slow autosave
@@ -704,9 +710,12 @@ class Repository(
         db.outboxDao().all().forEach { db.outboxDao().delete(it.opId) }
         db.incomingShareDao().clear()
         db.conflictDao().open().forEach { db.conflictDao().resolve(it.id, System.currentTimeMillis()) }
-        // Cache and journal cleanup above misses copies made by "Keep both" and
-        // any abandoned .part file. Unpair is a privacy boundary: remove all.
+        // Cache and journal cleanup above misses copies made by "Keep both",
+        // abandoned .part files, and derived image thumbnails. Unpair is a
+        // privacy boundary: remove all document-derived local representation.
         files.clearAll()
+        File(appContext.cacheDir, "thumbs").deleteRecursively()
+        ThumbnailMemory.clear()
     }
 
     suspend fun roots(): Result<List<RootDto>> {
@@ -1086,6 +1095,85 @@ class Repository(
             PrepareResult(true, null, true)
         } catch (_: Exception) {
             PrepareResult(false, "The copy could not be protected on this phone", false)
+        }
+    }
+
+    /**
+     * Returns the revision-scoped cached JPEG thumbnail file, fetching it from
+     * the PC when necessary. A null answer is deliberately non-fatal: rows fall
+     * back to the file-type icon, while the original document download path
+     * remains the only source of authoritative bytes.
+     */
+    suspend fun thumbnailFile(fileId: String, rev: Long): File? = withContext(Dispatchers.IO) {
+        if (fileId.isBlank() || rev <= 0) return@withContext null
+        val dir = File(appContext.cacheDir, "thumbs")
+        dir.mkdirs()
+        val target = File(dir, ThumbnailCache.fileName(fileId, rev))
+        if (target.isFile && target.length() > 0) {
+            target.setLastModified(System.currentTimeMillis())
+            return@withContext target
+        }
+        thumbnailPermits.acquire()
+        try {
+            // Another row may have completed the same preview while this one waited.
+            if (target.isFile && target.length() > 0) {
+                target.setLastModified(System.currentTimeMillis())
+                return@withContext target
+            }
+            val negativeKey = "$fileId:$rev"
+            val now = System.currentTimeMillis()
+            val negativeUntil = synchronized(thumbnailNoPreview) { thumbnailNoPreview[negativeKey] ?: 0L }
+            if (negativeUntil > now) return@withContext null
+            val tmp = File(dir, target.name + "." + java.util.UUID.randomUUID().toString() + ".tmp")
+            tmp.delete()
+            var transportFailed = false
+            val fetched = try {
+                withRoute { client -> client.thumbnailTo(fileId, rev, tmp) }
+            } catch (_: Throwable) {
+                transportFailed = true
+                null
+            }
+            if (fetched == null || tmp.length() <= 0) {
+                tmp.delete()
+                // Unsupported/undecodable sources do not change minute to minute.
+                // Network failures are not recorded here: they throw instead of
+                // producing a null, so reconnection can still earn a preview.
+                if (!transportFailed) {
+                    synchronized(thumbnailNoPreview) {
+                        thumbnailNoPreview[negativeKey] = System.currentTimeMillis() + 5 * 60_000
+                    }
+                }
+                return@withContext null
+            }
+            synchronized(thumbnailNoPreview) { thumbnailNoPreview.remove(negativeKey) }
+            target.delete()
+            val moved = try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+                true
+            } catch (_: Exception) {
+                try {
+                    java.nio.file.Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            tmp.delete()
+            if (!moved) return@withContext null
+            target.setLastModified(System.currentTimeMillis())
+            ThumbnailCache.prune(dir)
+            target
+        } finally {
+            thumbnailPermits.release()
         }
     }
 
@@ -2700,6 +2788,7 @@ class Repository(
             val journalBytesDeferred = async {
                 files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir) + files.sizeOf(files.externalEditDir)
             }
+            val thumbnailBytesDeferred = async { files.sizeOf(File(appContext.cacheDir, "thumbs")) }
             val conflictBytesDeferred = async { files.sizeOf(files.conflictDir) }
             val copiesDeferred = async { files.localCopies() }
             val entriesDeferred = async { db.cacheDao().all() }
@@ -2725,12 +2814,13 @@ class Repository(
             val offlinePartialBytes = partialBytesIn(files.offlineDir)
             val copiesBytes = copiesBytesDeferred.await()
             val journalBytes = journalBytesDeferred.await()
+            val thumbnailBytes = thumbnailBytesDeferred.await()
             val conflictBytes = conflictBytesDeferred.await()
             StorageStats(
-                used = cacheTotal + offlineTotal + copiesBytes + journalBytes + conflictBytes,
+                used = cacheTotal + offlineTotal + copiesBytes + journalBytes + conflictBytes + thumbnailBytes,
                 quota = secrets.storageQuotaBytes,
                 free = freeDeferred.await(),
-                cache = cacheTotal - cachePartialBytes,
+                cache = cacheTotal - cachePartialBytes + thumbnailBytes,
                 offline = offlineTotal - offlinePartialBytes,
                 journal = journalBytes,
                 copies = copiesDeferred.await(),
@@ -2750,7 +2840,7 @@ class Repository(
         secrets.storageQuotaBytes = bytes
     }
 
-    /** Evicts least-recently-used unpinned content. Never touches drafts or pinned files. */
+    /** Evicts regenerable thumbnails, then least-recently-used unpinned content. Never touches drafts or pinned files. */
     suspend fun evictToFree(bytes: Long): Long = withContext(Dispatchers.IO) {
         val protected = db.draftDao().all().map { it.fileId }.toSet() +
             db.outboxDao().all().filter { it.state != "FAILED" }.map { it.fileId }
@@ -2759,7 +2849,19 @@ class Repository(
             .filter { !it.pinned && it.fileId !in protected }
             .map { StoragePolicy.EvictionCandidate(it.fileId, it.size, it.lastAccess) }
         var freed = 0L
-        for (candidate in StoragePolicy.evictionPlan(candidates, bytes)) {
+        // Derived thumbnails are the safest bytes to reclaim first: they are
+        // presentation artifacts and can be fetched or decoded again, unlike a
+        // verified document copy the person may expect to reopen quickly.
+        val thumbnailDir = File(appContext.cacheDir, "thumbs")
+        val thumbnailBytes = thumbnailDir.walkTopDown()
+            .filter { it.isFile }
+            .sumOf { it.length().coerceAtLeast(0) }
+        if (thumbnailBytes > 0 && thumbnailDir.deleteRecursively()) {
+            ThumbnailMemory.clear()
+            freed += thumbnailBytes
+        }
+        val remainingNeeded = (bytes - freed).coerceAtLeast(0)
+        for (candidate in StoragePolicy.evictionPlan(candidates, remainingNeeded)) {
             val entry = entries.first { it.fileId == candidate.fileId }
             files.delete(File(entry.localPath))
             db.cacheDao().delete(entry.fileId)

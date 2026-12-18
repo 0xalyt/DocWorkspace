@@ -117,6 +117,7 @@ class HostApi(
     }
 
     class DownloadResult(val size: Long, val rev: Long, val contentHash: String, val sha256: String)
+    class ThumbnailResult(val size: Long, val rev: Long, val width: Int, val height: Int)
 
     companion object {
         /** Above this size a document must use ranged, resumable download rather than one response. */
@@ -310,6 +311,63 @@ class HostApi(
         gson,
         DownloadInfoDto::class.java,
     )
+
+    /**
+     * Downloads one bounded host-rendered JPEG thumbnail. Expected-answer
+     * failures (not an image, corrupt image, oversized image, stale revision)
+     * return null because the row can honestly fall back to its type icon;
+     * transport/authorization failures still throw so connectivity truth is
+     * owned by the normal repository path.
+     */
+    fun thumbnailTo(fileId: String, rev: Long, target: File): ThumbnailResult? {
+        val request = authorized("/v1/file/$fileId/thumbnail")
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                if (response.code in listOf(404, 409, 410, 413, 415, 422)) return null
+                throw ApiException(response.code, "thumbnail failed", response.body?.string().orEmpty())
+            }
+            val responseRev = response.header("x-file-rev")?.toLongOrNull() ?: return null
+            if (responseRev != rev) {
+                target.delete()
+                return null
+            }
+            val contentType = response.header("content-type").orEmpty()
+            if (!contentType.startsWith("image/jpeg")) {
+                target.delete()
+                return null
+            }
+            val body = response.body ?: throw IOException("The PC sent no thumbnail")
+            var written = 0L
+            target.parentFile?.mkdirs()
+            java.io.FileOutputStream(target).use { out ->
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        written += read
+                        if (written > 512 * 1024) {
+                            target.delete()
+                            throw IOException("The PC sent an oversized thumbnail")
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                }
+                out.flush()
+                out.fd.sync()
+            }
+            if (written <= 0L) {
+                target.delete()
+                return null
+            }
+            return ThumbnailResult(
+                size = written,
+                rev = responseRev,
+                width = response.header("x-thumbnail-width")?.toIntOrNull() ?: 0,
+                height = response.header("x-thumbnail-height")?.toIntOrNull() ?: 0,
+            )
+        }
+    }
 
     /** The original whole-response path, kept for small files where one round trip is cheaper. */
     private fun downloadWholeTo(

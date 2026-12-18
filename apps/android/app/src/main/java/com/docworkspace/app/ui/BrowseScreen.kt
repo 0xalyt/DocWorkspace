@@ -5,8 +5,11 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
@@ -53,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -62,7 +66,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -79,6 +85,7 @@ import androidx.core.content.FileProvider
 import com.docworkspace.app.core.BatchOperations
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.CopyIntegrity
+import com.docworkspace.app.core.CountFormat
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.EntryRefresh
@@ -97,6 +104,7 @@ import com.docworkspace.app.data.MirrorEntity
 import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.sync.MirrorEngine
 import com.docworkspace.app.data.Repository
+import com.docworkspace.app.data.ThumbnailMemory
 import com.docworkspace.app.net.AllFilesResponse
 import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
@@ -129,6 +137,128 @@ private data class ScrollRestore(
     val index: Int,
     val offset: Int,
 )
+
+private fun applyExifOrientation(bitmap: Bitmap, file: java.io.File): Bitmap {
+    val orientation = try {
+        android.media.ExifInterface(file.absolutePath).getAttributeInt(
+            android.media.ExifInterface.TAG_ORIENTATION,
+            android.media.ExifInterface.ORIENTATION_NORMAL,
+        )
+    } catch (_: Exception) {
+        android.media.ExifInterface.ORIENTATION_NORMAL
+    }
+    val matrix = android.graphics.Matrix()
+    when (orientation) {
+        android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+        android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+        android.media.ExifInterface.ORIENTATION_TRANSPOSE -> {
+            matrix.setRotate(90f)
+            matrix.postScale(-1f, 1f)
+        }
+        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+        android.media.ExifInterface.ORIENTATION_TRANSVERSE -> {
+            matrix.setRotate(-90f)
+            matrix.postScale(-1f, 1f)
+        }
+        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
+        else -> return bitmap
+    }
+    return try {
+        val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (oriented != bitmap) bitmap.recycle()
+        oriented
+    } catch (_: Exception) {
+        bitmap
+    }
+}
+
+private fun decodeSampledBitmap(file: java.io.File, maxDimension: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= maxDimension || bounds.outHeight / (sample * 2) >= maxDimension) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    val decoded = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
+    return applyExifOrientation(decoded, file)
+}
+
+@Composable
+private fun BrowseVisual(entry: EntryDto, repo: Repository) {
+    val capability = Capabilities.resolve(entry.capability, entry.name)
+    val fileId = entry.fileId
+    val canThumb = !entry.isDir && !entry.missing && capability == "image" && fileId != null && entry.rev > 0
+    val bitmap by produceState<Bitmap?>(initialValue = null, fileId, entry.rev, canThumb) {
+        if (!canThumb || fileId == null) return@produceState
+        val key = ThumbnailMemory.key(fileId, entry.rev)
+        ThumbnailMemory.get(key)?.let {
+            value = it
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            // A verified offline copy can paint its own preview when the PC is
+            // unreachable. Bounds-only measurement plus power-of-two sampling
+            // keeps a multi-megapixel original from being decoded at full size.
+            val cached = repo.cached(fileId)
+            val local = cached
+                ?.takeIf { it.rev == entry.rev && it.size >= 0 }
+                ?.localPath
+                ?.let { path -> java.io.File(path) }
+            var decodedBitmap: Bitmap? = null
+            if (local != null && cached != null && local.isFile && local.length() == cached.size) {
+                val intact = cached.localSha256.length == 64 && local.inputStream().use { input -> CopyIntegrity.hash(input) }.equals(cached.localSha256, ignoreCase = true)
+                if (intact) decodedBitmap = decodeSampledBitmap(local, 192)
+            }
+            if (decodedBitmap == null) {
+                val file = repo.thumbnailFile(fileId, entry.rev)
+                decodedBitmap = file?.let { thumbFile ->
+                    val decoded = BitmapFactory.decodeFile(thumbFile.absolutePath)
+                    if (decoded == null) thumbFile.delete()
+                    decoded
+                }
+            }
+            decodedBitmap
+        }
+        if (decoded != null) {
+            ThumbnailMemory.put(key, decoded)
+            value = decoded
+        }
+    }
+
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(DocColors.Subtle.copy(alpha = 0.55f))
+            .border(1.dp, DocColors.Border.copy(alpha = 0.72f), RoundedCornerShape(9.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(9.dp)),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            DocIcon(
+                kind = if (entry.isDir) {
+                    DocIconKind.Folder
+                } else {
+                    fileIcon(capability)
+                },
+                tint = if (entry.isDir) DocColors.Muted else DocColors.Faint,
+                size = 18.dp,
+            )
+        }
+    }
+}
 
 /**
  * The daily screen. It always separates two things: what the PC is offering
@@ -2381,10 +2511,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             if (!listingComplete) {
                                 val total = folderTotalCount
                                 if (total != null && total > entries.size) {
+                                    val shown = CountFormat.grouped(entries.size.toLong())
+                                    val totalText = CountFormat.grouped(total.toLong())
                                     if (loadingMore || needsCompleteListing()) {
-                                        "Loading folder · ${entries.size} of $total"
+                                        "Loading folder · $shown of $totalText"
                                     } else {
-                                        "${entries.size} of $total shown"
+                                        "$shown of $totalText shown"
                                     }
                                 } else if (loadingMore || needsCompleteListing()) {
                                     "Loading folder…"
@@ -2395,9 +2527,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 buildString {
                                     val folders = presentEntries.count { it.isDir }
                                     val files = presentEntries.size - folders
-                                    if (folders > 0) append("$folders folder${if (folders == 1) "" else "s"}")
+                                    if (folders > 0) append("${CountFormat.grouped(folders.toLong())} folder${if (folders == 1) "" else "s"}")
                                     if (folders > 0 && files > 0) append(" · ")
-                                    if (files > 0) append("$files document${if (files == 1) "" else "s"}")
+                                    if (files > 0) append("${CountFormat.grouped(files.toLong())} document${if (files == 1) "" else "s"}")
                                 }
                             },
                             style = MaterialTheme.typography.labelSmall,
@@ -2439,6 +2571,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     val fraction = downloadFraction ?: uploadFraction
                     BrowseRow(
                         entry = entry,
+                        repo = repo,
                         state = state,
                         fraction = fraction,
                         fractionIsUpload = downloadFraction == null && uploadFraction != null,
@@ -2509,6 +2642,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         items(missingEntries, key = { "missing-" + it.relPath + it.name }) { entry ->
                             BrowseRow(
                                 entry = entry,
+                                repo = repo,
                                 state = entry.fileId?.let { states[it] },
                                 fraction = null,
                                 restoring = entry.fileId != null && restoringMissing.contains(entry.fileId),
@@ -3686,6 +3820,7 @@ internal fun browseRowDescription(
 @Composable
 private fun BrowseRow(
     entry: EntryDto,
+    repo: Repository,
     state: DocState?,
     fraction: Float?,
     fractionIsUpload: Boolean = false,
@@ -3739,15 +3874,7 @@ private fun BrowseRow(
             }
             Spacer(Modifier.width(10.dp))
         }
-        DocIcon(
-            kind = if (entry.isDir) {
-                DocIconKind.Folder
-            } else {
-                fileIcon(Capabilities.resolve(entry.capability, entry.name))
-            },
-            tint = if (entry.isDir) DocColors.Muted else DocColors.Faint,
-            size = 18.dp,
-        )
+        BrowseVisual(entry, repo)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
