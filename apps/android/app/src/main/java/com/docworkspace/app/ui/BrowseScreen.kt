@@ -2552,8 +2552,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             rootId = rootId ?: "",
             repo = repo,
             initialPath = path.joinToString("/"),
-            helper = "Open a folder to go inside it. Move uses the folder you are viewing. Each item keeps its name.",
+            helper = "Open a folder to choose where the items go. Each item keeps its name.",
             confirmLabel = "Move here",
+            blockedPaths = moveBatch.filter { it.isDir }.map { it.relPath }.toSet(),
+            blockedHelp = if (moveBatch.any { it.isDir }) "Selected folders and their contents are not available as destinations." else null,
             onDismiss = { batchMoveTargets = null },
             onConfirm = { value -> moveSelected(moveBatch, value) },
         )
@@ -2569,6 +2571,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             initialPath = path.joinToString("/"),
             helper = "The PC copies the bytes directly. In the same folder, copies get “copy” in their names; in another folder they keep their names. Existing items are never replaced.",
             confirmLabel = "Copy here",
+            blockedPaths = copyBatch.filter { it.isDir }.map { it.relPath }.toSet(),
+            blockedHelp = if (copyBatch.any { it.isDir }) "Selected folders and their contents are not available as destinations." else null,
             onDismiss = { batchCopyTargets = null },
             onConfirm = { value -> copySelected(copyBatch, value) },
         )
@@ -2839,23 +2843,26 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     val moveTarget = moving
     if (moveTarget != null) {
+        val moveSourceDir = BatchOperations.parentDir(moveTarget.relPath, moveTarget.name)
         DestinationPickerDialog(
             title = "Move on the PC",
             rootId = rootId ?: "",
             repo = repo,
-            initialPath = path.joinToString("/"),
-            helper = "Open a folder to go inside it. Move uses the folder you are viewing. The item keeps its name.",
+            initialPath = moveSourceDir,
+            helper = "Open a folder to choose where the item goes. The item keeps its name.",
             confirmLabel = "Move here",
+            blockedPaths = if (moveTarget.isDir) setOf(moveTarget.relPath) else emptySet(),
+            blockedHelp = if (moveTarget.isDir) "This folder and its contents are not available as destinations." else null,
             onDismiss = { moving = null },
             onConfirm = { value ->
                 moving = null
                 val root = rootId ?: return@DestinationPickerDialog
                 val destination = value.trim().trim('/')
-                if (BatchOperations.parentDir(moveTarget.relPath, moveTarget.name) == destination) {
+                if (moveSourceDir == destination) {
                     controller.showTransient("Already in this folder", Tone.INFO)
                     return@DestinationPickerDialog
                 }
-                val sourceDir = EntryRefresh.reloadAfterRenameOrMove(path.joinToString("/"))
+                val reloadDir = EntryRefresh.reloadAfterRenameOrMove(path.joinToString("/"))
                 scope.launch {
                     changeBusy = "Moving on the PC…"
                     val result = withContext(Dispatchers.IO) {
@@ -2865,7 +2872,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         // Refresh the folder the item left. Reloading the
                         // result path loaded the moved item itself as a
                         // folder, so the source listing never updated.
-                        val reload = loadDir(root, sourceDir)
+                        val reload = loadDir(root, reloadDir)
                         reload.invokeOnCompletion { changeBusy = "" }
                         if (searchScope == "share") loadShareInventory(root, force = true)
                         controller.showTransient("Moved on the PC")
@@ -2945,6 +2952,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             initialPath = sourceDir,
             helper = "Open a folder to choose where the copy goes. In the same folder, the copy gets a new name.",
             confirmLabel = "Copy here",
+            blockedPaths = if (copyTarget.isDir) setOf(copyTarget.relPath) else emptySet(),
+            blockedHelp = if (copyTarget.isDir) "This folder and its contents are not available as destinations." else null,
             onDismiss = { copying = null },
             onConfirm = { value ->
                 copying = null
@@ -4059,6 +4068,8 @@ private fun DestinationPickerDialog(
     initialPath: String,
     helper: String,
     confirmLabel: String,
+    blockedPaths: Set<String> = emptySet(),
+    blockedHelp: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -4071,6 +4082,9 @@ private fun DestinationPickerDialog(
     var creatingFolder by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    fun blocked(path: String): Boolean = blockedPaths.any { BatchOperations.sameOrInside(path, it) }
+    val destinationBlocked = blocked(currentPath)
+    val visibleFolders = folders.filterNot { blocked(it.relPath) }
 
     LaunchedEffect(currentPath, rootId, reloadToken) {
         loading = true
@@ -4149,6 +4163,14 @@ private fun DestinationPickerDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Muted,
                 )
+                blockedHelp?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Faint,
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Box(
                     Modifier
@@ -4187,14 +4209,14 @@ private fun DestinationPickerDialog(
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
                             )
                         }
-                        folders.isEmpty() -> Text(
-                            "No folders inside here.",
+                        visibleFolders.isEmpty() -> Text(
+                            if (folders.isEmpty()) "No folders inside here." else "No available destinations inside here.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = DocColors.Muted,
                             modifier = Modifier.padding(16.dp),
                         )
                         else -> LazyColumn {
-                            items(folders, key = { it.relPath }) { folder ->
+                            items(visibleFolders, key = { it.relPath }) { folder ->
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
@@ -4222,6 +4244,14 @@ private fun DestinationPickerDialog(
                             }
                         }
                     }
+                }
+                if (destinationBlocked) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "The folder being changed cannot receive its own contents.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Danger,
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -4260,10 +4290,10 @@ private fun DestinationPickerDialog(
             Text(
                 confirmLabel,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (loading || loadError != null) DocColors.Faint else DocColors.Accent,
+                color = if (loading || loadError != null || destinationBlocked) DocColors.Faint else DocColors.Accent,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .pressable(enabled = !loading && loadError == null, label = confirmLabel) {
+                    .pressable(enabled = !loading && loadError == null && !destinationBlocked, label = confirmLabel) {
                         onConfirm(currentPath)
                     }
                     .padding(horizontal = 10.dp, vertical = 10.dp),
