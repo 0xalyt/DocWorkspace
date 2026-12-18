@@ -24,6 +24,7 @@ import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.HealthDto
 import com.docworkspace.app.net.HostDiscovery
 import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.PinnedCertificateChange
 import com.docworkspace.app.net.IndexStateDto
 import com.docworkspace.app.net.OpPushRequest
 import com.docworkspace.app.net.OpResult
@@ -82,7 +83,12 @@ data class RouteTest(
  * It must never become a silent way to point preserved offline work at another
  * PC or at a certificate the person has not chosen to trust.
  */
-internal fun validatePairingIdentity(previous: HostEntity?, hostId: String, fingerprint: String) {
+internal fun validatePairingIdentity(
+    previous: HostEntity?,
+    hostId: String,
+    fingerprint: String,
+    approvedCertificateChange: PinnedCertificateChange? = null,
+) {
     if (previous != null && previous.id != hostId) {
         throw HostFailure(
             kind = FailureKind.ACCESS,
@@ -93,14 +99,22 @@ internal fun validatePairingIdentity(previous: HostEntity?, hostId: String, fing
         )
     }
     if (previous != null && previous.fingerprint != fingerprint) {
-        throw HostFailure(
-            kind = FailureKind.ACCESS,
-            title = "The PC identity changed",
-            detail = "The workspace id matches this phone, but the certificate does not. That can happen after reinstalling the PC app, or if another device is impersonating it.",
-            action = "Check the PC before trusting it. Do not replace the pairing until you know why the certificate changed.",
-            canRetry = false,
-            needsPairing = true,
+        val change = PinnedCertificateChange(
+            hostId = previous.id,
+            previousFingerprint = previous.fingerprint,
+            nextFingerprint = fingerprint,
         )
+        if (approvedCertificateChange != change) {
+            throw HostFailure(
+                kind = FailureKind.ACCESS,
+                title = "The PC identity changed",
+                detail = "The workspace id matches this phone, but the certificate does not. That can happen after reinstalling the PC app, or if another device is impersonating it.",
+                action = "Check the fingerprint shown on the PC. Trust the new key only when you know why it changed.",
+                canRetry = false,
+                needsPairing = true,
+                certificateChange = change,
+            )
+        }
     }
 }
 
@@ -552,6 +566,7 @@ class Repository(
         fingerprint: String,
         candidateRoutes: List<String> = emptyList(),
         routeInterfaces: Map<String, String> = emptyMap(),
+        approvedCertificateChange: PinnedCertificateChange? = null,
     ): Result<HostEntity> =
         withContext(Dispatchers.IO) {
             var routeCount = 0
@@ -590,7 +605,7 @@ class Repository(
                 // Check the unauthenticated workspace identity before spending
                 // the one-time code. A wrong PC or changed certificate must fail
                 // here, not after the valid code has been consumed.
-                validatePairingIdentity(previous, health.hostId, normalizedFingerprint)
+                validatePairingIdentity(previous, health.hostId, normalizedFingerprint, approvedCertificateChange)
                 val response = try {
                     client.pair(
                         code = code.filter { it.isDigit() }.take(6),
@@ -604,7 +619,7 @@ class Repository(
                     throw IllegalStateException(pairingMessage(response.error))
                 }
                 val hostId = response.hostId ?: health.hostId
-                validatePairingIdentity(previous, hostId, normalizedFingerprint)
+                validatePairingIdentity(previous, hostId, normalizedFingerprint, approvedCertificateChange)
                 val visibleRoutes = previous?.let { HostAddress.routes(it.baseUrl, it.routes) } ?: emptyList()
                 val hiddenRoutes = previous?.let { HostAddress.routeList(it.hiddenRoutes) } ?: emptyList()
                 val mergedRoutes = if (previous == null) {
