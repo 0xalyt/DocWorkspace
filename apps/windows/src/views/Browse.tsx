@@ -2176,7 +2176,7 @@ export function Browse({
                   <dd>{formatBytes(entries[0].size)}</dd>
                 </div>
                 <div>
-                  <dt>Revision</dt>
+                  <dt>Version</dt>
                   <dd>{entries[0].rev}</dd>
                 </div>
                 <div>
@@ -2334,7 +2334,7 @@ export function Browse({
         </section>
 
         {showDetails ? (
-          <aside className="card details" aria-label="Selection details">
+          <aside className="details" aria-label="Selection details">
             <div className="details-head">
               <span className="eyebrow">Details</span>
               <button
@@ -2407,7 +2407,7 @@ export function Browse({
                 <dl className="detail-rows">
                   <div className="detail-row">
                     <dt>Location</dt>
-                    <dd className="mono small">
+                    <dd>
                       {currentRoot?.name}
                       {primaryEntry.rel_path.includes('/')
                         ? `\\${parentOf(primaryEntry.rel_path).replace(/\//g, '\\')}`
@@ -2425,7 +2425,7 @@ export function Browse({
                         <dd>{formatBytes(primaryEntry.size)}</dd>
                       </div>
                       <div className="detail-row">
-                        <dt>Revision</dt>
+                        <dt>Version</dt>
                         <dd>{primaryEntry.rev}</dd>
                       </div>
                       <div className="detail-row">
@@ -2444,77 +2444,77 @@ export function Browse({
                           : !primaryEntry.file_id
                             ? 'Indexing…'
                             : primaryEntry.editable
-                              ? 'Editable here'
+                              ? 'View and edit'
                               : 'View only'}
                     </dd>
                   </div>
-                  {primaryEntry.content_hash ? (
-                    <div className="detail-row">
-                      <dt>Content</dt>
-                      <dd className="mono small">{primaryEntry.content_hash.slice(0, 16)}…</dd>
-                    </div>
-                  ) : null}
                 </dl>
 
-                <div className="details-actions">
+                <div className="details-action-list" aria-label={`Actions for ${primaryEntry.name}`}>
                   <button
-                    className="btn btn-primary btn-sm"
+                    className="detail-action is-primary"
                     onClick={() => void openEntry(primaryEntry)}
                   >
-                    {primaryEntry.kind === 'folder'
-                      ? 'Open folder'
-                      : primaryEntry.editable ||
-                          TEXT_CAPABILITIES.has(primaryEntry.capability) ||
-                          primaryEntry.capability === 'image'
-                        ? 'Open'
-                        : 'Open in default app'}
+                    <span className="detail-action-icon">
+                      <Icon name={primaryEntry.kind === 'folder' ? 'folder' : 'file'} size={16} />
+                    </span>
+                    <span>
+                      {primaryEntry.kind === 'folder'
+                        ? 'Open folder'
+                        : primaryEntry.editable ||
+                            TEXT_CAPABILITIES.has(primaryEntry.capability) ||
+                            primaryEntry.capability === 'image'
+                          ? 'Open'
+                          : 'Open in default app'}
+                    </span>
                   </button>
                   {primaryEntry.kind === 'file' && primaryEntry.file_id ? (
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => void revealEntry(primaryEntry)}
-                    >
-                      Show in folder
+                    <button className="detail-action" onClick={() => void revealEntry(primaryEntry)}>
+                      <span className="detail-action-icon"><Icon name="folder" size={16} /></span>
+                      <span>Show in folder</span>
                     </button>
                   ) : null}
                   {primaryEntry.kind === 'file' && primaryEntry.file_id ? (
                     <button
-                      className="btn btn-sm"
+                      className="detail-action"
                       onClick={() => void toggleHistory(primaryEntry)}
                       aria-expanded={historyFor === primaryEntry.file_id}
                     >
-                      {historyFor === primaryEntry.file_id ? 'Hide history' : 'History'}
+                      <span className="detail-action-icon"><Icon name="clock" size={16} /></span>
+                      <span>{historyFor === primaryEntry.file_id ? 'Hide version history' : 'Version history'}</span>
                     </button>
                   ) : null}
-                  <button className="btn btn-sm" onClick={() => void copyPath(primaryEntry)}>
-                    Copy path
+                  <button className="detail-action" onClick={() => void copyPath(primaryEntry)}>
+                    <span className="detail-action-icon"><Icon name="copy" size={16} /></span>
+                    <span>Copy path</span>
                   </button>
+                  {editableRoot ? <div className="detail-action-separator" /> : null}
                   <button
-                    className="btn btn-sm"
+                    className="detail-action"
                     onClick={() => startRename(primaryEntry)}
                     disabled={!editableRoot}
                     title={editableRoot ? 'Rename (F2)' : 'This share is View only or paused'}
                   >
-                    <Icon name="pen" size={14} />
-                    Rename
+                    <span className="detail-action-icon"><Icon name="pen" size={16} /></span>
+                    <span>Rename</span>
                   </button>
                   <button
-                    className="btn btn-sm"
+                    className="detail-action"
                     onClick={() => setMoving(primaryEntry)}
                     disabled={!editableRoot}
                     title={editableRoot ? 'Move to another folder' : 'This share is View only or paused'}
                   >
-                    <Icon name="move" size={14} />
-                    Move
+                    <span className="detail-action-icon"><Icon name="move" size={16} /></span>
+                    <span>Move</span>
                   </button>
                   <button
-                    className="btn btn-sm btn-danger-text"
+                    className="detail-action is-danger"
                     onClick={() => setDeleting([primaryEntry])}
                     disabled={!editableRoot}
                     title={editableRoot ? 'Delete' : 'This share is View only or paused'}
                   >
-                    <Icon name="trash" size={14} />
-                    Delete
+                    <span className="detail-action-icon"><Icon name="trash" size={16} /></span>
+                    <span>Delete</span>
                   </button>
                 </div>
                 {historyFor === primaryEntry.file_id ? (

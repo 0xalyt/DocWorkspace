@@ -529,7 +529,7 @@ describe('Files workspace', () => {
 
     fireEvent.click(await screen.findByRole('row', { name: /report\.txt/ }, FIND));
     await openDetails();
-    fireEvent.click(await screen.findByRole('button', { name: 'History' }, FIND));
+    fireEvent.click(await screen.findByRole('button', { name: 'Version history' }, FIND));
     await waitFor(() => expect(api.listVersions).toHaveBeenCalledWith('file-1'));
 
     const history = await screen.findByRole('region', { name: 'Version history for report.txt' }, FIND);
