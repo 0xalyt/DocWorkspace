@@ -1,7 +1,16 @@
 package com.docworkspace.app.core
 
-/** Pure naming rules for visible multi-document operations. */
+/** Pure naming and wording rules for visible multi-item operations. */
 object BatchOperations {
+
+    /** Plain noun for a mixed visible selection. */
+    fun selectionNoun(fileCount: Int, folderCount: Int): String = when {
+        fileCount == 1 && folderCount == 0 -> "document"
+        fileCount == 0 && folderCount == 1 -> "folder"
+        folderCount == 0 -> "documents"
+        fileCount == 0 -> "folders"
+        else -> "items"
+    }
 
     /** Share-relative folder containing a document. Root documents have an empty parent. */
     fun parentDir(relPath: String, name: String): String {
@@ -14,8 +23,9 @@ object BatchOperations {
      * to another folder keeps the original name because the destination path
      * is what makes it distinct; the PC still refuses any real collision.
      */
-    fun copyName(originalName: String, sourceDir: String, destinationDir: String): String {
+    fun copyName(originalName: String, sourceDir: String, destinationDir: String, isDir: Boolean = false): String {
         if (sourceDir == destinationDir) {
+            if (isDir) return "$originalName copy"
             val dot = originalName.lastIndexOf('.')
             return if (dot > 0) {
                 "${originalName.substring(0, dot)} copy${originalName.substring(dot)}"

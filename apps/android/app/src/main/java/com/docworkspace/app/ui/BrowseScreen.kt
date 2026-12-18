@@ -718,7 +718,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     }
 
     fun toggleSelection(entry: EntryDto) {
-        if (entry.isDir || entry.fileId == null || entry.missing) return
+        if ((!entry.isDir && entry.fileId == null) || entry.missing) return
         selectionMode = true
         selectedPaths = if (entry.relPath in selectedPaths) {
             selectedPaths - entry.relPath
@@ -815,11 +815,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     fun moveSelected(items: List<EntryDto>, destinationInput: String) {
         if (changeBusy.isNotEmpty()) return
         val owner = rootId ?: return
-        val targets = items.filter { !it.isDir && !it.missing }
+        val targets = items.filter { !it.missing }
         if (targets.isEmpty()) return
+        val noun = BatchOperations.selectionNoun(targets.count { !it.isDir }, targets.count { it.isDir })
         val destination = destinationInput.trim().trim('/')
         batchMoveTargets = null
-        changeBusy = "Moving ${targets.size} documents on the PC…"
+        changeBusy = "Moving ${targets.size} $noun on the PC…"
         scope.launch {
             var succeeded = 0
             val failedPaths = mutableSetOf<String>()
@@ -838,7 +839,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 controller.showTransient("Moved on the PC")
             } else {
                 controller.setNotice(
-                    "Some documents were not moved",
+                    "Some selected items were not moved",
                     "$succeeded moved; ${failedPaths.size} failed. Rows that failed stay selected so you can retry.",
                     Tone.WARNING,
                 )
@@ -849,11 +850,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     fun copySelected(items: List<EntryDto>, destinationInput: String) {
         if (changeBusy.isNotEmpty()) return
         val owner = rootId ?: return
-        val targets = items.filter { !it.isDir && !it.missing }
+        val targets = items.filter { !it.missing }
         if (targets.isEmpty()) return
+        val noun = BatchOperations.selectionNoun(targets.count { !it.isDir }, targets.count { it.isDir })
         val destination = destinationInput.trim().trim('/')
         batchCopyTargets = null
-        changeBusy = "Copying ${targets.size} documents on the PC…"
+        changeBusy = "Copying ${targets.size} $noun on the PC…"
         scope.launch {
             var succeeded = 0
             val failedPaths = mutableSetOf<String>()
@@ -866,6 +868,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             entry.name,
                             BatchOperations.parentDir(entry.relPath, entry.name),
                             destination,
+                            isDir = entry.isDir,
                         ),
                         destination,
                     )
@@ -881,8 +884,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 controller.showTransient("Copied on the PC")
             } else {
                 controller.setNotice(
-                    "Some documents were not copied",
-                    "$succeeded copied; ${failedPaths.size} failed. Rows that failed stay selected so you can retry; existing files were not replaced.",
+                    "Some selected items were not copied",
+                    "$succeeded copied; ${failedPaths.size} failed. Rows that failed stay selected so you can retry; existing items were not replaced.",
                     Tone.WARNING,
                 )
             }
@@ -1547,7 +1550,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             .distinctBy { it.relPath }
     }
     val selectedEntries = remember(selectionSource, selectedPaths) {
-        selectionSource.filter { it.relPath in selectedPaths && !it.isDir && it.fileId != null }
+        selectionSource.filter { it.relPath in selectedPaths && !it.missing && (it.isDir || it.fileId != null) }
     }
 
     fun removeOffline(entry: EntryDto) {
@@ -1786,7 +1789,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 count = selectedEntries.size,
                 totalBytes = selectedEntries.sumOf { it.size.coerceAtLeast(0) },
                 busy = changeBusy,
-                canDelete = currentRoot?.canEdit == true,
+                canDelete = currentRoot?.canEdit == true && selectedEntries.none { it.isDir },
+                showDocumentActions = selectedEntries.none { it.isDir },
+                includesFolders = selectedEntries.any { it.isDir },
                 canMoveCopy = currentRoot?.canEdit == true,
                 onMove = { batchMoveTargets = selectedEntries },
                 onCopy = { batchCopyTargets = selectedEntries },
@@ -2083,11 +2088,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         selectionMode = selectionMode,
                         onToggleSelect = { toggleSelection(entry) },
                         onClick = {
-                            if (entry.isDir) {
+                            if (selectionMode && !entry.missing) {
+                                toggleSelection(entry)
+                            } else if (entry.isDir) {
                                 path = path + entry.name
                                 rootId?.let { loadDir(it, path.joinToString("/")) }
-                            } else if (selectionMode) {
-                                toggleSelection(entry)
                             } else {
                                 open(entry)
                             }
@@ -2515,11 +2520,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     val moveBatch = batchMoveTargets
     if (moveBatch != null) {
+        val moveNoun = BatchOperations.selectionNoun(moveBatch.count { !it.isDir }, moveBatch.count { it.isDir })
         TextEntryDialog(
-            title = "Move ${moveBatch.size} documents on the PC",
+            title = "Move ${moveBatch.size} $moveNoun on the PC",
             label = "Destination folder inside this share",
             initial = "",
-            helper = "Type a folder path, for example Projects/2026. Leave it empty to move them to the share root. Each document keeps its name.",
+            helper = "Type a folder path, for example Projects/2026. Leave it empty to move them to the share root. Each item keeps its name.",
             confirmLabel = "Move",
             allowBlank = true,
             onDismiss = { batchMoveTargets = null },
@@ -2529,11 +2535,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     val copyBatch = batchCopyTargets
     if (copyBatch != null) {
+        val copyNoun = BatchOperations.selectionNoun(copyBatch.count { !it.isDir }, copyBatch.count { it.isDir })
         TextEntryDialog(
-            title = "Copy ${copyBatch.size} documents on the PC",
+            title = "Copy ${copyBatch.size} $copyNoun on the PC",
             label = "Destination folder inside this share",
             initial = path.joinToString("/"),
-            helper = "The PC copies the bytes directly. In the same folder, copies get “copy” in their names; in another folder they keep their names. Existing files are never replaced.",
+            helper = "The PC copies the bytes directly. In the same folder, copies get “copy” in their names; in another folder they keep their names. Existing items are never replaced.",
             confirmLabel = "Copy",
             allowBlank = true,
             onDismiss = { batchCopyTargets = null },
@@ -2901,7 +2908,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         TextEntryDialog(
             title = "Copy on the PC",
             label = "Name for the copy",
-            initial = copyNameFor(copyTarget.name),
+            initial = copyNameFor(copyTarget.name, copyTarget.isDir),
             helper = "The PC makes the copy in the same folder. A copy never replaces the original.",
             confirmLabel = "Copy",
             selectInitial = true,
@@ -2941,7 +2948,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 }
 
 /** "report.pdf" becomes "report copy.pdf" so the copy never collides with the original. */
-private fun copyNameFor(name: String): String = BatchOperations.copyName(name, "", "")
+private fun copyNameFor(name: String, isDir: Boolean): String = BatchOperations.copyName(name, "", "", isDir)
 
 private fun hasUnreconciledLocalWork(state: DocState?): Boolean = state in setOf(
     DocState.SAVED_LOCALLY,
@@ -3254,11 +3261,11 @@ private fun BrowseRow(
             .background(if (selected) DocColors.Subtle else DocColors.Background)
             .pressable(
                 label = when {
-                    selectionMode && !entry.isDir -> "Select ${entry.name}"
+                    selectionMode && !entry.missing -> if (selected) "Deselect ${entry.name}" else "Select ${entry.name}"
                     entry.isDir -> "Open folder ${entry.name}"
                     else -> "Open ${entry.name}"
                 },
-                onLongClick = if (entry.isDir || entry.missing) null else onToggleSelect,
+                onLongClick = if (entry.missing) null else onToggleSelect,
                 onClick = onClick,
             )
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
@@ -3275,7 +3282,7 @@ private fun BrowseRow(
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selectionMode && !entry.isDir) {
+        if (selectionMode) {
             Box(
                 Modifier
                     .size(22.dp)
@@ -3652,6 +3659,8 @@ private fun SelectionBar(
     totalBytes: Long,
     busy: String,
     canDelete: Boolean,
+    showDocumentActions: Boolean,
+    includesFolders: Boolean,
     canMoveCopy: Boolean,
     onKeepOffline: () -> Unit,
     onMove: () -> Unit,
@@ -3670,7 +3679,11 @@ private fun SelectionBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "$count selected · ${StoragePolicy.formatBytes(totalBytes)}",
+                    if (includesFolders) {
+                    "$count selected"
+                } else {
+                    "$count selected · ${StoragePolicy.formatBytes(totalBytes)}"
+                },
                     style = MaterialTheme.typography.labelLarge,
                     color = DocColors.Foreground,
                 )
@@ -3690,12 +3703,14 @@ private fun SelectionBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            SelectionAction("Keep offline", enabled = busy.isEmpty(), accessibilityLabel = "Keep selected documents offline", onClick = onKeepOffline)
-            if (canMoveCopy) {
-                SelectionAction("Move", enabled = busy.isEmpty(), accessibilityLabel = "Move selected documents", onClick = onMove)
-                SelectionAction("Copy", enabled = busy.isEmpty(), accessibilityLabel = "Copy selected documents", onClick = onCopy)
+            if (showDocumentActions) {
+                SelectionAction("Keep offline", enabled = busy.isEmpty(), accessibilityLabel = "Keep selected documents offline", onClick = onKeepOffline)
             }
-            if (canDelete) {
+            if (canMoveCopy) {
+                SelectionAction("Move", enabled = busy.isEmpty(), accessibilityLabel = "Move selected items", onClick = onMove)
+                SelectionAction("Copy", enabled = busy.isEmpty(), accessibilityLabel = "Copy selected items", onClick = onCopy)
+            }
+            if (showDocumentActions && canDelete) {
                 SelectionAction("Delete", enabled = busy.isEmpty(), danger = true, accessibilityLabel = "Delete selected documents", onClick = onDelete)
             }
         }
