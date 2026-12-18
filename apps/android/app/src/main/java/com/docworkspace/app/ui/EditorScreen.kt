@@ -198,8 +198,8 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
     var jsonSpans by remember(target.fileId) { mutableStateOf(emptyList<JsonSpan>()) }
     var formatting by remember(target.fileId) { mutableStateOf(false) }
     var replaceNote by remember { mutableStateOf<String?>(null) }
-    var counts by remember { mutableStateOf(0 to 0) }
-    var cursorPosition by remember { mutableStateOf(1 to 1) }
+    var counts by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var cursorPosition by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var viewportHeight by remember { mutableStateOf(0) }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var showVersions by remember(target.fileId) { mutableStateOf(false) }
@@ -1140,30 +1140,40 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconAction(
-                    icon = DocIconKind.Undo,
-                    label = "Undo",
-                    enabled = editable && history.canUndo && !busy,
-                    onClick = { undo() },
-                )
-                IconAction(
-                    icon = DocIconKind.Redo,
-                    label = "Redo",
-                    enabled = editable && history.canRedo && !busy,
-                    onClick = { redo() },
-                )
-                IconAction(
-                    icon = DocIconKind.Search,
-                    label = if (findOpen) "Close find and replace" else "Find and replace",
-                    enabled = !previewing,
-                    tint = if (findOpen) DocColors.Accent else null,
-                    onClick = { toggleFind() },
-                )
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(DocColors.Elevated)
+                        .padding(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconAction(
+                        icon = DocIconKind.Undo,
+                        label = "Undo",
+                        enabled = editable && history.canUndo && !busy,
+                        onClick = { undo() },
+                    )
+                    EditorToolDivider()
+                    IconAction(
+                        icon = DocIconKind.Redo,
+                        label = "Redo",
+                        enabled = editable && history.canRedo && !busy,
+                        onClick = { redo() },
+                    )
+                    EditorToolDivider()
+                    IconAction(
+                        icon = DocIconKind.Search,
+                        label = if (findOpen) "Close find and replace" else "Find and replace",
+                        enabled = !previewing,
+                        tint = if (findOpen) DocColors.Accent else null,
+                        onClick = { toggleFind() },
+                    )
+                }
                 if (canPreview) {
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(8.dp))
                     MarkdownModeToggle(previewing) {
                         previewing = it
                         haptic()
@@ -1340,10 +1350,10 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             visual = saveVisual,
             dirty = dirty,
             savedAt = savedAt,
-            words = counts.first,
-            characters = counts.second,
-            line = cursorPosition.first,
-            column = cursorPosition.second,
+            words = counts?.first,
+            characters = counts?.second,
+            line = cursorPosition?.first,
+            column = cursorPosition?.second,
             compact = imeVisible,
         )
 
@@ -1530,15 +1540,26 @@ private fun EditorSaveBadge(visual: SaveVisual) {
     }
 }
 
+
+@Composable
+private fun EditorToolDivider() {
+    Box(
+        Modifier
+            .width(1.dp)
+            .height(24.dp)
+            .background(DocColors.Border),
+    )
+}
+
 @Composable
 private fun SaveStatusFooter(
     visual: SaveVisual,
     dirty: Boolean,
     savedAt: Long?,
-    words: Int,
-    characters: Int,
-    line: Int,
-    column: Int,
+    words: Int?,
+    characters: Int?,
+    line: Int?,
+    column: Int?,
     compact: Boolean,
 ) {
     val palette = DocColors.palette()
@@ -1575,7 +1596,7 @@ private fun SaveStatusFooter(
         } else {
             Spacer(Modifier.weight(1f))
         }
-        if (!compact) {
+        if (!compact && words != null && characters != null && line != null && column != null) {
             Text(
                 "$words ${EditorTools.noun(words, "word", "words")} · " +
                     "${String.format(Locale.getDefault(), "%,d", characters)} " +
