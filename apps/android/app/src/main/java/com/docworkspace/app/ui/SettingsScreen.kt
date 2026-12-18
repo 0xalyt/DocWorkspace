@@ -210,7 +210,6 @@ fun SettingsScreen(controller: AppController) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             PrimaryButton(
                                 text = if (controller.syncing) "Syncing…" else "Sync now",
-                                modifier = Modifier.weight(1f),
                                 enabled = !controller.syncing && host != null,
                                 onClick = { controller.syncNow(force = true, manual = true) },
                             )
@@ -325,7 +324,7 @@ fun SettingsScreen(controller: AppController) {
                         val stepTitle = when (remoteStep) {
                             RemoteAccessStep.WORKING_NOW -> "Private route is answering now"
                             RemoteAccessStep.PROVEN_BEFORE -> "Remote route has answered before"
-                            RemoteAccessStep.INSTALL_TAILSCALE -> "Install Tailscale on this phone"
+                            RemoteAccessStep.INSTALL_TAILSCALE -> "Set up remote access"
                             RemoteAccessStep.CONNECT_VPN -> "Connect the private network"
                             RemoteAccessStep.ADD_PRIVATE_ROUTE -> "Add the PC's private address"
                             RemoteAccessStep.CHECK_PRIVATE_ROUTE -> "Check the private route"
@@ -349,10 +348,10 @@ fun SettingsScreen(controller: AppController) {
                         Text(stepBody, style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Phone evidence: " + when {
-                                remoteFacts == null -> "checking Tailscale and VPN state"
+                            when {
+                                remoteFacts == null -> "Checking Tailscale and VPN state…"
                                 else -> (if (remoteFacts.tailscaleInstalled) "Tailscale installed" else "Tailscale not installed") +
-                                    (if (remoteFacts.vpnActive) " · a VPN is active" else " · no VPN detected")
+                                    (if (remoteFacts.vpnActive) " · VPN active" else " · no VPN detected")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (remoteFacts?.vpnActive == true) DocColors.Success else DocColors.Faint,
@@ -441,7 +440,7 @@ fun SettingsScreen(controller: AppController) {
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "The phone tries these addresses in order and still requires the same pinned certificate on every one.",
+                            "Tried in order. Every address must prove the same pinned certificate.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
@@ -462,7 +461,7 @@ fun SettingsScreen(controller: AppController) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         route,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                         color = DocColors.Foreground,
                                     )
                                     Text(
@@ -540,12 +539,6 @@ fun SettingsScreen(controller: AppController) {
                                 color = DocColors.Warning,
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "The address is only a route. The pinned certificate proves the PC on every network; a different certificate is refused.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DocColors.Muted,
-                        )
                     }
                 }
             }
@@ -757,7 +750,7 @@ fun SettingsScreen(controller: AppController) {
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Create a plain-text support report with recent sync and connection events. It never includes document contents, file or folder listings, device tokens or pairing codes. User paths are redacted.",
+                        "Export a plain-text support report. It excludes document contents, file listings, tokens and pairing codes; user paths are redacted.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DocColors.Muted,
                     )
@@ -893,23 +886,27 @@ fun SettingsScreen(controller: AppController) {
 
             DividerLine()
 
-            CardSurface(padding = 0, flat = true) {
-                Column {
-                    Text(
-                        "Unpair this PC",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = DocColors.Danger,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        "Forgets this PC and deletes everything DocWorkspace keeps on this phone: offline documents, drafts and copies. Unsent edits are lost. Your files on the PC are never touched.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DocColors.Muted,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    QuietButton("Unpair this PC", enabled = host != null && !busy, destructive = true) {
-                        confirmUnpair = true
+            CardSurface(
+                padding = 0,
+                flat = true,
+                onClick = if (host != null && !busy) ({ confirmUnpair = true }) else null,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Unpair this PC",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = DocColors.Danger,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "Forgets this PC and deletes offline documents, drafts and copies on this phone. Unsent edits are lost. Files on the PC are never touched.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
+                        )
                     }
+                    Spacer(Modifier.width(12.dp))
+                    DocIcon(DocIconKind.Chevron, DocColors.Danger, size = 18.dp)
                 }
             }
 
