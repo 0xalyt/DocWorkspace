@@ -108,6 +108,26 @@ class RepositoryStatesTest {
     }
 
     @Test
+    fun suppliedFileEvidenceControlsPresenceWithoutTouchingTheCachedBytes() = runBlocking {
+        val cached = entry("presence-evidence")
+
+        val missing = repo.statesFor(
+            listOf(cached.fileId),
+            localFilePresence = { false },
+            entryEvidence = listOf(cached),
+        )
+        val present = repo.statesFor(
+            listOf(cached.fileId),
+            localFilePresence = { true },
+            entryEvidence = listOf(cached),
+        )
+
+        assertEquals(DocState.REMOTE, missing[cached.fileId])
+        assertEquals(DocState.CACHED, present[cached.fileId])
+        assertTrue("the evidence check must not delete or rewrite bytes", File(cached.localPath).isFile)
+    }
+
+    @Test
     fun recentDocumentsUseOneSqlWindowAndSkipUnavailableRows() = runBlocking {
         val rows = (1..12).map { index ->
             entry("recent-$index").copy(lastAccess = index.toLong())
