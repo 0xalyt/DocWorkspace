@@ -11,6 +11,7 @@ import type {
   DiagnosticsExport,
   PurgeRecoveryResult,
   DocumentView,
+  EditorJournalState,
   Entry,
   EntryChange,
   GrantReport,
@@ -110,6 +111,12 @@ export const readDocument = (fileId: string) =>
   invoke<DocumentView>('read_document', { fileId });
 export const saveDocument = (fileId: string, content: string, baseRev: number) =>
   invoke<SaveResult>('save_document', { fileId, content, baseRev });
+export const writeEditorJournal = (fileId: string, baseRev: number, content: string, generation: number) =>
+  invoke<boolean>('write_editor_journal', { fileId, baseRev, content, generation });
+export const readEditorJournal = (fileId: string) =>
+  invoke<EditorJournalState>('read_editor_journal', { fileId });
+export const clearEditorJournal = (fileId: string, generation: number) =>
+  invoke<boolean>('clear_editor_journal', { fileId, generation });
 export const listVersions = (fileId: string) => invoke<VersionInfo[]>('list_versions', { fileId });
 export const listDeletedRecovery = (rootId: string) =>
   invoke<DeletedRecovery[]>('deleted_recovery', { rootId });

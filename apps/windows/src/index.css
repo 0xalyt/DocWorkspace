@@ -806,6 +806,7 @@ button.status-pill {
 .banner {
   animation: reveal 190ms var(--ease) both;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px;
   padding: 13px 15px;
@@ -831,6 +832,14 @@ button.status-pill {
   background: var(--success-soft);
   border-color: color-mix(in srgb, var(--success) 24%, transparent);
   color: var(--success);
+}
+
+.banner > .grow {
+  flex-basis: 220px;
+}
+
+.banner > .row {
+  flex-wrap: wrap;
 }
 
 .banner p {

@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{auto_backup, backup, db, diagnostics, identity, index, ops, recovery, util, versions, SERVER_PORT};
+use crate::{auto_backup, backup, db, diagnostics, editor_journal, identity, index, ops, recovery, util, versions, SERVER_PORT};
 use crate::index::HOST_DEVICE_ID;
 
 #[derive(Serialize)]
@@ -466,6 +466,28 @@ pub fn save_document(
     })
     .map_err(|e| format!("{e:#}"))?;
     serde_json::to_value(outcome).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn write_editor_journal(
+    file_id: String,
+    base_rev: i64,
+    content: String,
+    generation: u64,
+) -> Result<bool, String> {
+    editor_journal::write(&file_id, base_rev, &content, generation)
+}
+
+#[tauri::command]
+pub fn read_editor_journal(
+    file_id: String,
+) -> Result<editor_journal::EditorJournalState, String> {
+    editor_journal::read(&file_id)
+}
+
+#[tauri::command]
+pub fn clear_editor_journal(file_id: String, generation: u64) -> Result<bool, String> {
+    editor_journal::clear(&file_id, generation)
 }
 
 #[tauri::command]

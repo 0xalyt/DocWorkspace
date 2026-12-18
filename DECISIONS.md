@@ -1216,3 +1216,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - This is foreground/editor autosend, not a collaborative merge protocol and not a guarantee for edits made after process death; the journal/outbox recovery path remains the durability boundary.
 
 **Why.** Saving locally but waiting for a manual send made the phone feel like a transfer tool rather than a live workspace. The debounce is short enough to feel automatic while still batching ordinary typing pauses and avoiding one host revision per keystroke.
+
+---
+
+## A-52 — Windows editor drafts have a durable ordered crash journal
+
+**Decision.** The Windows editor writes every dirty visible text state to a host-local journal before depending on the autosave debounce. Journals live in the host data directory, are written with the same fsync-plus-atomic-replace discipline as other safety files, and carry `file_id`, `base_rev`, exact content, time, and a monotonically increasing generation. Clearing a journal writes a tombstone generation rather than merely deleting the file, so an old in-flight write cannot recreate it after the text has been committed or intentionally discarded.
+
+**Why.** Autosave after an idle pause still leaves typed bytes existing only in memory during that pause. Android already treats crash recovery as a durability problem; the Windows editor must not be weaker merely because it runs on the authoritative PC.
+
+**Rules.**
+
+- Generation ordering is the concurrency boundary: older writes may be skipped, never overwrite newer text. Reading a journal also exposes the latest clear/write generation so a restarted editor continues the sequence instead of being blocked by a tombstone.
+- A damaged or unknown-format journal is preserved and blocks overwrite attempts; recovery must not destroy the only remaining evidence while trying to help.
+- Recovered text is visible but autosave remains paused until the person explicitly keeps or discards it.
+- A successful save retires the journal only when the exact visible bytes were committed. Text typed during the write is re-journaled against the new revision instead.
+- The journal is crash recovery, not version history, collaboration, or a second source of truth. The Windows file and revision protocol remain authoritative.

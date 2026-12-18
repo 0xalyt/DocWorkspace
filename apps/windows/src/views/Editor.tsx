@@ -22,7 +22,7 @@ import {
 } from '../editorTools';
 import { mergeTextareaEdit, preferredLineEnding, textareaValue } from '../lineEndings';
 import { MarkdownView } from '../markdown';
-import type { DocumentView, VersionInfo } from '../types';
+import type { DocumentView, EditorJournal, VersionInfo } from '../types';
 
 /** Past this size the built-in textarea is the wrong instrument, and the
  *  editor says so rather than stalling on every keystroke. */
@@ -89,6 +89,10 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const [confirmConflict, setConfirmConflict] = useState<'reload' | 'mine' | null>(null);
   const [closing, setClosing] = useState(false);
   const [autosaveBlockedText, setAutosaveBlockedText] = useState<string | null>(null);
+  const [recoveredJournal, setRecoveredJournal] = useState<EditorJournal | null>(null);
+  const [journalWarning, setJournalWarning] = useState<string | null>(null);
+  const [journalReady, setJournalReady] = useState(false);
+  const [journalBlocked, setJournalBlocked] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replacement, setReplacement] = useState('');
@@ -101,6 +105,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const textRef = useRef(text);
   textRef.current = text;
+  const journalGeneration = useRef(Date.now());
 
   const docId = doc?.file_id ?? null;
 
@@ -117,6 +122,10 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     setConfirmClose(false);
     setConfirmConflict(null);
     setAutosaveBlockedText(null);
+    setRecoveredJournal(null);
+    setJournalWarning(null);
+    setJournalReady(false);
+    setJournalBlocked(false);
     setFindOpen(false);
     setFindQuery('');
     setReplacement('');
@@ -162,6 +171,98 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
      keystroke would walk the whole document. Past this size the editor says so
      instead of pretending, and points at the two things that still work. */
   const tooLarge = doc !== null && doc.size > LARGE_DOCUMENT_BYTES;
+
+  const writeJournal = useCallback(
+    (content: string, baseRev: number): Promise<boolean> => {
+      if (!docId || readOnly || tooLarge) return Promise.resolve(false);
+      journalGeneration.current += 1;
+      const generation = journalGeneration.current;
+      return api
+        .writeEditorJournal(docId, baseRev, content, generation)
+        .then((written) => {
+          if (written) setJournalWarning(null);
+          return written;
+        })
+        .catch((journalError) => {
+          setJournalWarning(api.errorText(journalError));
+          return false;
+        });
+    },
+    [docId, readOnly, tooLarge],
+  );
+
+  const clearJournal = useCallback((): Promise<boolean> => {
+    if (!docId) return Promise.resolve(false);
+    journalGeneration.current += 1;
+    const generation = journalGeneration.current;
+    return api
+      .clearEditorJournal(docId, generation)
+      .then((cleared) => {
+        if (cleared) setJournalWarning(null);
+        return cleared;
+      })
+      .catch((journalError) => {
+        setJournalWarning(api.errorText(journalError));
+        return false;
+      });
+  }, [docId]);
+
+  /* The editor's own crash recovery is host-backed rather than a browser-only
+     hope. Recovery is checked before writing begins so a damaged or newer
+     journal cannot be trampled by the fresh document load itself. */
+  useEffect(() => {
+    if (!doc) return;
+    let cancelled = false;
+    setJournalReady(false);
+    setJournalBlocked(false);
+    setJournalWarning(null);
+    setRecoveredJournal(null);
+    api
+      .readEditorJournal(doc.file_id)
+      .then((state) => {
+        if (cancelled) return;
+        journalGeneration.current = Math.max(journalGeneration.current, state.generation);
+        const journal = state.journal;
+        if (!journal) {
+          // Nothing to recover.
+        } else if (journal.content === doc.content) {
+          // The write reached the PC before the crash; the journal is only a
+          // stale witness and can retire quietly.
+          void clearJournal();
+        } else {
+          setBaseline(doc.content);
+          setText(journal.content);
+          setRev(journal.base_rev);
+          setRecoveredJournal(journal);
+          setSavedAt(null);
+          notify('Recovered unsaved edits from before the app closed.', 'warning');
+        }
+        setJournalReady(true);
+      })
+      .catch((journalError) => {
+        if (cancelled) return;
+        setJournalBlocked(true);
+        setJournalWarning(api.errorText(journalError));
+        setJournalReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [docId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Every visible dirty state gets a durable host-side witness. Small documents
+     journal immediately; very large ones coalesce briefly so typing cannot turn
+     into continuous multi-megabyte disk writes. Generations protect ordering. */
+  useEffect(() => {
+    if (!docId || !journalReady || journalBlocked || readOnly || tooLarge || !dirty) return undefined;
+    const snapshot = text;
+    const baseRev = rev;
+    const delayMs = snapshot.length > 128_000 ? 250 : 0;
+    const timer = window.setTimeout(() => {
+      void writeJournal(snapshot, baseRev);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [dirty, docId, journalBlocked, journalReady, readOnly, rev, text, tooLarge, writeJournal]);
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -340,7 +441,15 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
           setSavedAt(Date.now());
           setConflict(null);
           setAutosaveBlockedText(null);
+          setRecoveredJournal(null);
           onUpdate({ ...doc, content: snapshot, rev: result.new_rev, size: result.size, content_hash: result.content_hash });
+          if (textRef.current === snapshot) {
+            void clearJournal();
+          } else {
+            // Text typed during the write is rebased onto the revision the PC
+            // just committed, exactly as the next save will treat it.
+            void writeJournal(textRef.current, result.new_rev);
+          }
           if (!options?.automatic) {
             notify(`Saved on PC · revision ${result.new_rev}`, 'success');
           }
@@ -372,7 +481,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
         setSaving(false);
       }
     },
-    [doc, notify, onUpdate, rev, saving, text],
+    [clearJournal, doc, notify, onUpdate, rev, saving, text, writeJournal],
   );
 
   const saveRef = useRef(save);
@@ -383,13 +492,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
      rejected writes stop automatic retry for those exact bytes; the next
      keystroke re-arms it, while explicit Save/Ctrl+S remains available. */
   useEffect(() => {
-    if (!docId || readOnly || tooLarge || saving || !dirty || conflict) return undefined;
+    if (!docId || readOnly || tooLarge || saving || !dirty || conflict || recoveredJournal) return undefined;
     if (autosaveBlockedText === text) return undefined;
     const timer = window.setTimeout(() => {
       void saveRef.current(undefined, { automatic: true });
     }, AUTOSAVE_IDLE_MS);
     return () => window.clearTimeout(timer);
-  }, [autosaveBlockedText, conflict, dirty, docId, readOnly, saving, text, tooLarge]);
+  }, [autosaveBlockedText, conflict, dirty, docId, readOnly, recoveredJournal, saving, text, tooLarge]);
 
   const saveAndClose = useCallback(async () => {
     if (closing) return;
@@ -434,6 +543,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     return () => window.clearTimeout(timer);
   }, [jsonNote]);
 
+  const discardRecoveredJournal = () => {
+    setText(baseline);
+    if (doc) setRev(doc.rev);
+    setRecoveredJournal(null);
+    void clearJournal();
+  };
+
   const requestClose = () => {
     if (!dirty) {
       onClose();
@@ -443,7 +559,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     // conditional on the exact visible bytes being committed; continued typing,
     // a conflict, or a failed write leaves the editor open instead of dropping
     // the newest work.
-    if (!conflict && autosaveBlockedText !== text) {
+    if (!conflict && !recoveredJournal && autosaveBlockedText !== text) {
       void saveAndClose();
       return;
     }
@@ -460,6 +576,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
       setConflict(null);
       setSavedAt(null);
       onUpdate(fresh);
+      void clearJournal();
       notify(`Reloaded revision ${fresh.rev}`, 'success');
     } catch (e) {
       setError(api.errorText(e));
@@ -519,9 +636,11 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
       : readOnly
         ? 'View only'
         : dirty
-          ? autosaveBlockedText === text
-            ? 'Unsaved changes'
-            : 'Will save automatically'
+          ? recoveredJournal
+            ? 'Recovery needs your decision'
+            : autosaveBlockedText === text
+              ? 'Unsaved changes'
+              : 'Will save automatically'
           : savedAt
             ? `Saved on PC ${formatTime(savedAt)}`
             : 'No unsaved changes';
@@ -600,6 +719,35 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
       </div>
 
       <div className="stack">
+        {recoveredJournal ? (
+          <Banner
+            tone="warning"
+            actions={
+              <>
+                <button className="btn btn-sm btn-primary" onClick={() => setRecoveredJournal(null)}>
+                  Keep recovered text
+                </button>
+                <button className="btn btn-sm btn-danger" onClick={discardRecoveredJournal}>
+                  Discard recovery
+                </button>
+              </>
+            }
+          >
+            <p>
+              <strong>Unsaved edits were recovered.</strong> They are visible here but have not been
+              written to this PC yet. Choose what to do before autosave resumes.
+            </p>
+          </Banner>
+        ) : null}
+
+        {journalWarning ? (
+          <Banner tone="warning">
+            <p>
+              <strong>Crash recovery needs attention.</strong> {journalWarning}
+            </p>
+          </Banner>
+        ) : null}
+
         {confirmClose ? (
           <Banner
             tone="warning"
@@ -619,6 +767,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
                   className="btn btn-sm btn-danger"
                   onClick={() => {
                     setConfirmClose(false);
+                    void clearJournal();
                     onDirtyChange(false);
                     onClose();
                   }}
@@ -824,7 +973,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
                         setFindOpen(false);
                       }
                     }}
-                    readOnly={readOnly}
+                    readOnly={readOnly || !journalReady}
                     spellCheck={!data}
                     placeholder="Start typing…"
                     aria-label={`Contents of ${doc.name}`}
