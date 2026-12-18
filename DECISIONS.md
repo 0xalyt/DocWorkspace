@@ -1310,3 +1310,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Document integrity remains the existing BLAKE3/SHA-256 verification after decoding. A compressed transport representation is never treated as proof of content.
 - Large file streaming and ranged downloads keep their exact byte semantics; clients that do not accept gzip receive the same uncompressed responses as before.
 - This is bandwidth optimization, not a relay, delta sync or substitute for pagination/incremental loading.
+
+---
+
+## A-58 — Large folders page by stable sort keys
+
+**Decision.** `/v1/tree` remains unpaginated for old clients, but new clients may pass `limit` and follow an opaque `after` cursor. A page is bounded at 1,000 entries; the host returns `has_more`, `next_after` and `total_count` only when pagination was requested. Android requests 800-entry pages, shows the first page immediately, and does not treat counts, empty states or custom ordering as complete until every page has arrived.
+
+**Why.** One huge response made a large directory an all-or-nothing wait and memory spike. The cursor must be stable when the folder changes underneath the phone, so it carries the host's total ordering key—not a numeric offset.
+
+**Rules.**
+
+- The host's ordering is folders first, then case-insensitive name, then relative path as a total-order tie-break. The opaque cursor encodes that ordering key; clients must not parse or invent it.
+- An invalid cursor is a `CURSOR_INVALID` client error, never permission evidence and never a reason to restart silently at the top.
+- Omitting `limit` preserves the legacy complete response for already-paired older clients.
+- A partial listing may paint in the host's name order, but recent/size ordering, counts and “nothing matches” states are incomplete until the final page. Refreshing an already visible folder must not blank it while pages arrive.
+- This is incremental metadata loading only. It does not download document contents and does not make folder filtering share-wide.

@@ -29,6 +29,7 @@ import com.docworkspace.app.net.RecoverableDeleteDto
 import com.docworkspace.app.net.PROTO_VERSION
 import com.docworkspace.app.net.PurgeRecoveryResponse
 import com.docworkspace.app.net.RootDto
+import com.docworkspace.app.net.TreeResponse
 import com.docworkspace.app.net.VersionContentDto
 import com.docworkspace.app.net.VersionDto
 import com.docworkspace.app.sync.MirrorEngine
@@ -682,9 +683,14 @@ class Repository(
         }
     }
 
-    suspend fun tree(rootId: String, dir: String): Result<List<EntryDto>> = withContext(Dispatchers.IO) {
+    suspend fun tree(
+        rootId: String,
+        dir: String,
+        after: String? = null,
+        limit: Int? = null,
+    ): Result<TreeResponse> = withContext(Dispatchers.IO) {
         guarded("GET /v1/tree") {
-            val response = withRoute { client -> client.tree(rootId, dir) }
+            val response = withRoute { client -> client.tree(rootId, dir, after = after, limit = limit) }
             if (response.error != null) throw HostFailure(
                 kind = FailureKind.ACCESS,
                 title = "The PC could not open this folder",
@@ -693,7 +699,7 @@ class Repository(
                 canRetry = true,
             )
             reconcileLiveCacheEntries(response.entries.filter { !it.missing }.mapNotNull { it.fileId })
-            response.entries.sortedWith(compareByDescending<EntryDto> { it.isDir }.thenBy { it.name.lowercase() })
+            response
         }
     }
 

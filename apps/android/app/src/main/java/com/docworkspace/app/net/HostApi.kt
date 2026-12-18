@@ -135,13 +135,17 @@ class HostApi(
     fun roots(): List<RootDto> =
         ApiJson.decode("/v1/roots", get("/v1/roots"), gson, RootsResponse::class.java).roots
 
-    fun tree(rootId: String, dir: String): TreeResponse =
-        ApiJson.decode(
+    fun tree(rootId: String, dir: String, after: String? = null, limit: Int? = null): TreeResponse {
+        var uri = "/v1/tree?root_id=${encode(rootId)}&dir=${encode(dir)}"
+        if (after != null) uri += "&after=${encode(after)}"
+        if (limit != null) uri += "&limit=$limit"
+        return ApiJson.decode(
             "/v1/tree",
-            get("/v1/tree?root_id=${encode(rootId)}&dir=${encode(dir)}"),
+            get(uri),
             gson,
             TreeResponse::class.java,
         )
+    }
 
     /** Cheap indexed-state aggregate used to notice PC-side changes without refetching a folder blindly. */
     fun indexState(rootId: String, since: String? = null, waitMs: Long = 0): IndexStateDto {

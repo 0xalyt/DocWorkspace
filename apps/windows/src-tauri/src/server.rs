@@ -218,6 +218,13 @@ impl ApiError {
             detail: detail.to_string(),
         }
     }
+    fn bad_request(code: &'static str, detail: impl ToString) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            code,
+            detail: detail.to_string(),
+        }
+    }
     /// The resource exists but this device may not use it right now: paused,
     /// explicitly denied, or shared as View only for a write.
     fn unavailable(code: &'static str, detail: impl ToString) -> Self {
@@ -456,6 +463,39 @@ pub fn roots_body(roots: Vec<(String, String, String)>) -> serde_json::Value {
 struct TreeQuery {
     root_id: String,
     dir: Option<String>,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+const TREE_PAGE_MAX: usize = 1_000;
+type TreeSortKey = (u8, String, String);
+
+fn tree_sort_key(entry: &index::Entry) -> TreeSortKey {
+    (
+        if entry.kind == "folder" { 0 } else { 1 },
+        entry.name.to_lowercase(),
+        entry.rel_path.clone(),
+    )
+}
+
+fn encode_tree_cursor(entry: &index::Entry) -> String {
+    let key = tree_sort_key(entry);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(json!([key.0, key.1, key.2]).to_string())
+}
+
+fn decode_tree_cursor(cursor: &str) -> Option<TreeSortKey> {
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(cursor).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    let parts = value.as_array()?;
+    if parts.len() != 3 {
+        return None;
+    }
+    Some((
+        u8::try_from(parts[0].as_u64()?).ok()?,
+        parts[1].as_str()?.to_string(),
+        parts[2].as_str()?.to_string(),
+    ))
 }
 
 async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
@@ -471,12 +511,50 @@ async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
         .into_response();
     }
     match index::list_dir(&q.root_id, q.dir.as_deref().unwrap_or("")) {
-        Ok(entries) => Json(json!({
-            "root_id": q.root_id,
-            "dir": q.dir.unwrap_or_default(),
-            "entries": entries,
-        }))
-        .into_response(),
+        Ok(entries) => {
+            let total_count = entries.len();
+            let limit = q.limit.map(|value| value.clamp(1, TREE_PAGE_MAX));
+            let mut entries = entries;
+            let mut has_more = false;
+            let mut next_after: Option<String> = None;
+            if let Some(limit) = limit {
+                let start = match q.after.as_deref() {
+                    None => 0,
+                    Some(cursor) => match decode_tree_cursor(cursor) {
+                        Some(cursor_key) => entries
+                            .iter()
+                            .position(|entry| tree_sort_key(entry) > cursor_key)
+                            .unwrap_or(entries.len()),
+                        None => {
+                            return ApiError::bad_request(
+                                "CURSOR_INVALID",
+                                "that folder page cursor is not valid; start the folder again",
+                            )
+                            .into_response()
+                        }
+                    },
+                };
+                let end = (start + limit).min(entries.len());
+                has_more = end < entries.len();
+                if has_more {
+                    next_after = entries.get(end.saturating_sub(1)).map(encode_tree_cursor);
+                }
+                entries = entries.into_iter().skip(start).take(limit).collect();
+            }
+            let mut body = json!({
+                "root_id": q.root_id,
+                "dir": q.dir.unwrap_or_default(),
+                "entries": entries,
+            });
+            if limit.is_some() {
+                body["has_more"] = json!(has_more);
+                body["total_count"] = json!(total_count);
+                if let Some(cursor) = next_after {
+                    body["next_after"] = json!(cursor);
+                }
+            }
+            Json(body).into_response()
+        }
         // Directory errors can carry an absolute host path. The phone gets the
         // contract code, not the PC's filesystem layout.
         Err(_) => ApiError::not_allowed("that folder is unavailable or outside the approved share")

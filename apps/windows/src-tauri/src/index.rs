@@ -2439,6 +2439,7 @@ pub fn list_dir(root_id: &str, dir: &str) -> Result<Vec<Entry>> {
         kind_order(&a.kind)
             .cmp(&kind_order(&b.kind))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.rel_path.cmp(&b.rel_path))
     });
     Ok(entries)
 }

@@ -22,7 +22,7 @@ not independently.
 | GET | `/v1/health` | liveness + `proto_version` | unauthenticated |
 | POST | `/v1/pair` | redeem a one-time pairing code | single use, expires in 5 minutes |
 | GET | `/v1/roots` | approved roots | **object** `{ "roots": [...] }`, never a bare array |
-| GET | `/v1/tree` | folder listing | same envelope style as `/v1/roots` |
+| GET | `/v1/tree` | folder listing | optional `limit`/`after` page parameters; legacy calls still receive the complete listing |
 | GET | `/v1/file/:file_id` | document metadata | stable file identity, current revision |
 | GET | `/v1/file/:file_id/download-info` | large-download integrity metadata | streaming SHA-256/BLAKE3 proof, size and revision |
 | GET | `/v1/file/:file_id/content` | document bytes | hash and size accompany the body; absolute byte `Range` returns bounded streaming 206 chunks |
@@ -33,6 +33,14 @@ not independently.
 | DELETE | `/v1/uploads/:op_id` | cancel unfinished staging | refused once completion is in progress or complete |
 | POST | `/v1/ops/query` | resolve an operation | response includes `status`, and for `REJECTED`/`CONFLICT` the `error`/`detail` and current revision |
 | GET | `/v1/conflicts` | conflicts awaiting review | both versions are preserved |
+
+
+### Folder pagination
+
+- `/v1/tree` without `limit` is the legacy complete response. New clients may send `limit` (clamped to 1–1,000) and then follow opaque `after` cursors until `has_more` is false.
+- Paginated responses add `has_more` and `total_count`; `next_after` is present when another page exists. Clients must not parse or fabricate the cursor.
+- Ordering is folders first, case-insensitive name, then relative path. A partial listing is not a complete count, empty result or fully sorted custom ordering.
+- A malformed cursor is `400 CURSOR_INVALID`; start the folder again rather than silently repeating or skipping rows.
 
 ## Write semantics
 

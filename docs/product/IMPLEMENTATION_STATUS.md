@@ -33,7 +33,7 @@ Canonical architecture documents already present and still relevant:
 | Route management | **Verified locally** | Android keeps manual and PC-advertised routes, hides removed routes, probes routes before engine passes, and never treats an address/VPN as identity. |
 | Remote access away from home | **Partial** | Guided Tailscale/WireGuard setup, route QR handoff, authenticated private-route checks, network-transition reprobing, and honest PC-awake guidance exist. Real cross-network reachability is unproven here. |
 | Connection state | **Verified locally / inherently limited** | Android distinguishes connected/checking/not reachable/access refused/certificate refused and shows last authenticated contact when offline. It cannot know whether an unreachable PC is asleep versus powered off versus isolated. |
-| Browse authorized filesystem | **Verified locally** | Folder browsing, file shares, breadcrumbs, filters, sorting, missing-row explanations and last-location restoration exist. Single-folder listing is still unpaginated. |
+| Browse authorized filesystem | **Verified locally** | Folder browsing, file shares, breadcrumbs, filters, sorting, missing-row explanations and last-location restoration exist. Large single folders now load in bounded host pages without treating partial rows as complete. |
 | Search | **Verified locally** | Name/path plus UTF-8, PDF, DOCX, XLSX and PPTX content search with snippets, unreadable state and index-completeness truth. No OCR or legacy `.doc`. |
 | Create files/folders | **Verified locally** | Android and Windows creation are durable, collision-aware, permission-aware and recoverable. Office/PDF blanks are valid containers, not zero-byte impostors. |
 | Import/upload from phone | **Verified locally** | Files can be imported through Create → Import or Android share intake; bytes are privately staged, hashed, queued and resumable where large. |
@@ -68,14 +68,13 @@ The detailed synchronization contract lives in [SYNC_STATE_MACHINE.md](../engine
 Ordered by user value and risk, not by documentation convenience.
 
 1. **Prove and harden real remote access** on physical devices across real networks: Tailscale/WireGuard setup, sleeping-PC behavior, route failover time, battery cost and recovery wording.
-2. **Paginate or incrementally render large single folders** without breaking global sort/filter/count correctness.
-3. **Release hardening:** final versioning, signed Android artifact, Windows signing/notarization path, installer/update story, privacy policy/store assets, migration tests from real user databases.
-4. **Accessibility certification:** TalkBack/Narrator journeys, keyboard-complete Windows workflows, 200% text, focus order, localization readiness.
-5. **Physical Windows validation:** WebView2, tray/autostart/single instance, long paths, junctions, locked files, permission-denied folders, removable drives and real filesystem watcher behavior.
-6. **Backup beyond same-disk plaintext snapshots:** user-controlled backup location/export and documented restore drills before encryption or cloud claims.
-7. **Realtime architecture beyond foreground long-poll:** only if measurements show long-poll is insufficient; any event stream still needs replay/reconciliation and must not become a false background promise.
-8. **Binary efficiency:** delta/chunk deduplication for large opaque replacements, without weakening end-to-end hashes or conflict semantics.
-9. **Collaboration:** explicit multi-user/presence/merge design. Currently out of scope; conflicts are the correct honest behavior.
+2. **Release hardening:** final versioning, signed Android artifact, Windows signing/notarization path, installer/update story, privacy policy/store assets, migration tests from real user databases.
+3. **Accessibility certification:** TalkBack/Narrator journeys, keyboard-complete Windows workflows, 200% text, focus order, localization readiness.
+4. **Physical Windows validation:** WebView2, tray/autostart/single instance, long paths, junctions, locked files, permission-denied folders, removable drives and real filesystem watcher behavior.
+5. **Backup assurance:** documented off-device restore drills and clearer guidance about where automatic/manual workspace backups should live. Verified workspace backup export/restore already exists.
+6. **Realtime architecture beyond foreground long-poll:** only if measurements show long-poll is insufficient; any event stream still needs replay/reconciliation and must not become a false background promise.
+7. **Binary efficiency:** delta/chunk deduplication for large opaque replacements, without weakening end-to-end hashes or conflict semantics.
+8. **Collaboration:** explicit multi-user/presence/merge design. Currently out of scope; conflicts are the correct honest behavior.
 
 ## 5. Foundations fixed during the current continuation
 
