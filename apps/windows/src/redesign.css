@@ -1149,3 +1149,43 @@ h1 {
   background: color-mix(in srgb, var(--accent) 42%, transparent);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 54%, transparent);
 }
+
+
+/* Document actions: the primary write action stays first at narrow widths,
+   while secondary commands compact to icons instead of wrapping into a tall,
+   centred stack above the document. */
+@media (max-width: 900px) {
+  .doc-head-row {
+    align-items: stretch;
+  }
+
+  .doc-head-row > div:first-child {
+    width: 100%;
+  }
+
+  .doc-actions {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .doc-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .doc-actions .btn-primary {
+    order: -1;
+  }
+
+  .doc-actions .btn,
+  .doc-actions .segmented {
+    flex: 0 0 auto;
+  }
+
+  .doc-action-label {
+    display: none;
+  }
+}

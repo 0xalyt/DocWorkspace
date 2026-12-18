@@ -372,10 +372,6 @@ h3 {
   line-height: 1.2;
 }
 
-.editor {
-  line-height: 1.75;
-}
-
 /* Device facts: a quiet label and a readable value, not one grey sentence. */
 .device-fact-label {
   font-size: 10.5px;
