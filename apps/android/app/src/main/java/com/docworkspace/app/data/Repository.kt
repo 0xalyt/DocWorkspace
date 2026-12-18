@@ -1116,6 +1116,18 @@ class Repository(
         }
     }
 
+    /** Returns an already materialized derived preview without contacting the PC. */
+    suspend fun existingThumbnailFile(fileId: String, rev: Long, edge: Int = ThumbnailCache.ROW_EDGE): File? = withContext(Dispatchers.IO) {
+        if (fileId.isBlank() || rev <= 0) return@withContext null
+        val target = File(File(appContext.cacheDir, "thumbs"), ThumbnailCache.fileName(fileId, rev, edge))
+        if (target.isFile && target.length() > 0) {
+            target.setLastModified(System.currentTimeMillis())
+            target
+        } else {
+            null
+        }
+    }
+
     /**
      * Returns the revision/edge-scoped cached JPEG preview file, fetching it
      * from the PC when necessary. A null answer is deliberately non-fatal: rows
