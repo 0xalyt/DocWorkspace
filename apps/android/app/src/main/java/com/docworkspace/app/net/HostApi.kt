@@ -68,6 +68,55 @@ interface MetadataRefreshClient {
     ): HostApi.DownloadResult
 }
 
+/** Shared pinned clients so repeated API calls reuse TLS connections instead of paying a fresh handshake for every file row or sync step. */
+internal object HostApiClientFactory {
+    private data class Key(val fingerprint: String, val connectTimeoutMs: Long, val readTimeoutMs: Long)
+
+    private val clients = mutableMapOf<Key, OkHttpClient>()
+
+    fun client(fingerprint: String, connectTimeoutMs: Long, readTimeoutMs: Long): OkHttpClient {
+        val key = Key(fingerprint.replace(":", "").lowercase(), connectTimeoutMs, readTimeoutMs)
+        return synchronized(clients) {
+            clients.getOrPut(key) {
+                val trust = PinnedTrustManager(fingerprint)
+                val context = SSLContext.getInstance("TLS")
+                context.init(null, arrayOf<TrustManager>(trust), SecureRandom())
+                OkHttpClient.Builder()
+                    // Wraps the platform factory so every connection offers
+                    // X25519MLKEM768; the platform default does not (see PqSocketFactory).
+                    .sslSocketFactory(PqSocketFactory(context.socketFactory), trust)
+                    .connectionSpecs(
+                        listOf(
+                            // TLS 1.2 stays available: Android only gained a TLS 1.3
+                            // client in version 10, and this app runs on Android 8+.
+                            ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+                                .tlsVersions(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2)
+                                .build(),
+                        ),
+                    )
+                    // Identity here is the pinned certificate, not the name in the URL.
+                    // The PC's certificate is issued once, so its SAN list goes stale as
+                    // soon as the router hands the PC a new address. The trust manager
+                    // above already refuses every certificate except the paired one, so
+                    // a hostname check can only produce false rejections.
+                    .hostnameVerifier { _, _ -> true }
+                    .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
+                    .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+                    .writeTimeout(30, TimeUnit.SECONDS)
+                    .build()
+            }
+        }
+    }
+
+    /** Drops idle sockets at privacy boundaries. Configuration objects may stay cached; they contain no bearer token. */
+    fun evictConnections() {
+        val existing = synchronized(clients) { clients.values.toList() }
+        existing.forEach { it.connectionPool.evictAll() }
+    }
+
+    internal fun cachedCountForTest(): Int = synchronized(clients) { clients.size }
+}
+
 /**
  * Minimal HTTPS client: TLS 1.3/1.2, pinned to one certificate, Bearer token
  * auth. Every call is blocking; callers run it on Dispatchers.IO.
@@ -88,32 +137,7 @@ class HostApi(
     private val client: OkHttpClient
 
     init {
-        val trust = PinnedTrustManager(fingerprint)
-        val context = SSLContext.getInstance("TLS")
-        context.init(null, arrayOf<TrustManager>(trust), SecureRandom())
-        client = OkHttpClient.Builder()
-            // Wraps the platform factory so every connection offers
-            // X25519MLKEM768; the platform default does not (see PqSocketFactory).
-            .sslSocketFactory(PqSocketFactory(context.socketFactory), trust)
-            .connectionSpecs(
-                listOf(
-                    // TLS 1.2 stays available: Android only gained a TLS 1.3
-                    // client in version 10, and this app runs on Android 8+.
-                    ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
-                        .tlsVersions(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2)
-                        .build(),
-                ),
-            )
-            // Identity here is the pinned certificate, not the name in the URL.
-            // The PC's certificate is issued once, so its SAN list goes stale as
-            // soon as the router hands the PC a new address. The trust manager
-            // above already refuses every certificate except the paired one, so
-            // a hostname check can only produce false rejections.
-            .hostnameVerifier { _, _ -> true }
-            .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
+        client = HostApiClientFactory.client(fingerprint, connectTimeoutMs, readTimeoutMs)
     }
 
     class DownloadResult(val size: Long, val rev: Long, val contentHash: String, val sha256: String)
