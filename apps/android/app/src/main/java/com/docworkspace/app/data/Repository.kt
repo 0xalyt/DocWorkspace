@@ -810,10 +810,23 @@ class Repository(
     /** Documents opened most recently, for the Home continuation list. */
     suspend fun recentDocuments(limit: Int = 6): List<CacheEntry> =
         withContext(Dispatchers.IO) {
-            db.cacheDao().all()
-                .filter { !it.hostDeleted && File(it.localPath).isFile }
-                .sortedByDescending { it.lastAccess }
-                .take(limit)
+            if (limit <= 0) return@withContext emptyList()
+            // Home needs only a handful of rows. Read a small SQL-ordered window
+            // first, then widen it only when missing/deleted rows were filtered
+            // out; correctness is preserved without decoding a huge cache on
+            // every cold start.
+            var fetch = maxOf(limit, limit * 4)
+            while (true) {
+                val batch = db.cacheDao().recent(fetch)
+                val usable = batch
+                    .filter { !it.hostDeleted && File(it.localPath).isFile }
+                    .take(limit)
+                if (usable.size == limit || batch.size < fetch) return@withContext usable
+                val total = db.cacheDao().count()
+                if (fetch >= total) return@withContext usable
+                fetch = minOf(fetch.toLong() * 4, total.toLong()).toInt()
+            }
+            error("recentDocuments expansion always returns")
         }
 
     suspend fun stateFor(fileId: String, hostDeleted: Boolean = false): DocState {
@@ -838,7 +851,7 @@ class Repository(
     ): Map<String, DocState> = withContext(Dispatchers.IO) {
         val wanted = fileIds.toSet()
         if (wanted.isEmpty()) return@withContext emptyMap()
-        val sourceEntries = entryEvidence ?: db.cacheDao().all()
+        val sourceEntries = entryEvidence ?: db.cacheDao().findByIds(wanted)
         val entries = sourceEntries.filter { it.fileId in wanted }.associateBy { it.fileId }
         val drafts = db.draftDao().all().filter { it.fileId in wanted }.associateBy { it.fileId }
         val active = setOf("QUEUED", "SYNCING", "UNKNOWN", "ACKNOWLEDGED")

@@ -1485,3 +1485,16 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Storage accounting and integrity checks for the same bytes must share one filesystem pass. Presence of a zero-byte file is still evidence and must not be confused with absence.
 - A screen's initial load and “reload after sync” effect must not both perform the same expensive scan for the same already-known sync timestamp.
 - Performance claims for these screens need before/after runtime evidence on a large library, not merely a small fixture.
+
+---
+
+## A-69 — Local continuation must not wait for network evidence
+
+**Decision.** Android startup and Home must render local continuation evidence—cached shares, recent verified copies and their states—before waiting for live PC routes. Live folder evidence may replace cached share evidence when it arrives, but it must not delay local recovery/continuation.
+
+**Rules.**
+
+- Do not order a fast local read after a network call merely because both feed one screen.
+- Preserve truthful freshness wording: cached shares are shown as the last confirmed list until live roots arrive.
+- Overlapping reloads need generation protection so an older slow network answer cannot overwrite newer evidence.
+- Small continuation lists should use bounded SQL windows. If rows are filtered as missing/deleted, expand the window deterministically until enough rows are found or the cache is exhausted; never decode the whole cache in the common case.
