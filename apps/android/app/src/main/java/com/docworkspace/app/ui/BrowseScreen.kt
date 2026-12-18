@@ -2937,31 +2937,40 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     val copyTarget = copying
     if (copyTarget != null) {
-        TextEntryDialog(
+        val sourceDir = BatchOperations.parentDir(copyTarget.relPath, copyTarget.name)
+        DestinationPickerDialog(
             title = "Copy on the PC",
-            label = "Name for the copy",
-            initial = copyNameFor(copyTarget.name, copyTarget.isDir),
-            helper = "The PC makes the copy in the same folder. A copy never replaces the original.",
-            confirmLabel = "Copy",
-            selectInitial = true,
+            rootId = rootId ?: "",
+            repo = repo,
+            initialPath = sourceDir,
+            helper = "Open a folder to choose where the copy goes. In the same folder, the copy gets a new name.",
+            confirmLabel = "Copy here",
             onDismiss = { copying = null },
             onConfirm = { value ->
                 copying = null
-                val root = rootId ?: return@TextEntryDialog
+                val root = rootId ?: return@DestinationPickerDialog
+                val destination = value.trim().trim('/')
+                val targetName = BatchOperations.copyName(
+                    copyTarget.name,
+                    sourceDir,
+                    destination,
+                    isDir = copyTarget.isDir,
+                )
                 scope.launch {
                     changeBusy = "Copying on the PC…"
                     val result = withContext(Dispatchers.IO) {
                         repo.copyEntry(
                             root,
                             copyTarget.relPath.ifBlank { copyTarget.name },
-                            value.trim(),
-                            path.joinToString("/"),
+                            targetName,
+                            destination,
                         )
                     }
                     result.onSuccess {
-                        // The copy lands in this folder; reload it so the new
-                        // row appears without a manual sync.
-                        val reload = loadDir(root, EntryRefresh.reloadAfterCopy(path.joinToString("/")))
+                        // Refresh the folder on screen. When the copy landed
+                        // elsewhere this is a no-op visually, but it keeps the
+                        // source listing truthful after external index changes.
+                        val reload = loadDir(root, path.joinToString("/"))
                         reload.invokeOnCompletion { changeBusy = "" }
                         if (searchScope == "share") loadShareInventory(root, force = true)
                         controller.showTransient("Copied on the PC")
@@ -2978,9 +2987,6 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         )
     }
 }
-
-/** "report.pdf" becomes "report copy.pdf" so the copy never collides with the original. */
-private fun copyNameFor(name: String, isDir: Boolean): String = BatchOperations.copyName(name, "", "", isDir)
 
 private fun hasUnreconciledLocalWork(state: DocState?): Boolean = state in setOf(
     DocState.SAVED_LOCALLY,

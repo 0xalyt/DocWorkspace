@@ -100,6 +100,20 @@ async fn folder_copy_is_complete_or_absent() {
         }),
         "a successful copy leaves no hidden staging folder"
     );
+    let collision = match index::copy_entry(&root.root_id, "Source", "", "Copied") {
+        Ok(_) => panic!("copying over an occupied name must be refused"),
+        Err(error) => error,
+    };
+    assert_eq!(format!("{collision:#}"), "That name is already used in that folder.");
+    let into_itself = match index::copy_entry(&root.root_id, "Source", "Source", "Nested copy") {
+        Ok(_) => panic!("copying a folder into itself must be refused"),
+        Err(error) => error,
+    };
+    assert!(
+        format!("{into_itself:#}").contains("A folder cannot be copied into itself"),
+        "unexpected error: {into_itself:#}"
+    );
+    assert!(!root_dir.join("Source/Nested copy").exists());
 
     #[cfg(unix)]
     {

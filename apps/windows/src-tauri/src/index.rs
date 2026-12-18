@@ -1036,7 +1036,7 @@ pub fn copy_entry(
     }
     let target = dest.join(new_name);
     if target.exists() {
-        anyhow::bail!("A copy named {new_name} already exists in that folder.");
+        anyhow::bail!("That name is already used in that folder.");
     }
     if source.is_dir() {
         copy_dir_atomically(&source, &target)?;
