@@ -71,6 +71,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -1288,6 +1290,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                                 onValueChange = { onFieldChange(it) },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .semantics { contentDescription = "Document text in ${target.name}" }
                                     .focusRequester(focusRequester)
                                     .onFocusChanged { editorFocused = it.isFocused },
                                 textStyle = textStyle(capability),
@@ -1669,6 +1672,9 @@ private fun FindReplacePanel(
                 color = if (matchCase) DocColors.Accent else DocColors.Faint,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
+                    .semantics {
+                        contentDescription = if (matchCase) "Match case, on" else "Match case, off"
+                    }
                     .pressable(label = "Match case", onClick = { onMatchCase(!matchCase) })
                     .padding(horizontal = 7.dp, vertical = 8.dp),
             )
@@ -1735,7 +1741,9 @@ private fun EditorSearchField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = placeholder },
                 textStyle = MaterialTheme.typography.bodySmall.copy(color = DocColors.Foreground),
                 cursorBrush = SolidColor(DocColors.Accent),
                 keyboardOptions = KeyboardOptions(
