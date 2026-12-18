@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -550,8 +551,11 @@ fun SettingsScreen(controller: AppController) {
             }
 
             SectionLabel("This phone", modifier = Modifier.padding(start = 0.dp, top = 10.dp, bottom = 0.dp))
-            CardSurface(padding = 14, onClick = { controller.selectTab(Tab.STORAGE) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            CardSurface(padding = 0, flat = true, onClick = { controller.selectTab(Tab.STORAGE) }) {
+                Row(
+                    Modifier.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Box(
                         Modifier
                             .size(32.dp)
@@ -574,6 +578,7 @@ fun SettingsScreen(controller: AppController) {
                             color = DocColors.Muted,
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
                 }
             }
@@ -582,7 +587,9 @@ fun SettingsScreen(controller: AppController) {
             LaunchedEffect(controller.pendingCount, controller.syncing) {
                 controller.refreshSyncIssues()
             }
-            CardSurface(padding = 16, modifier = Modifier.bringIntoViewRequester(syncDetailsRequester)) {
+            DividerLine()
+
+            CardSurface(padding = 0, flat = true, modifier = Modifier.bringIntoViewRequester(syncDetailsRequester)) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -614,7 +621,7 @@ fun SettingsScreen(controller: AppController) {
                         DividerLine()
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "${issue.name} · base revision ${issue.baseRev}",
+                            issue.name,
                             style = MaterialTheme.typography.labelLarge,
                             color = DocColors.Foreground,
                         )
@@ -635,7 +642,7 @@ fun SettingsScreen(controller: AppController) {
                             )
                         }
                         Text(
-                            "attempt ${issue.attempts} · op ${issue.opId.take(8)}",
+                            "Attempt ${issue.attempts}",
                             style = MaterialTheme.typography.labelSmall,
                             color = DocColors.Faint,
                         )
@@ -643,7 +650,9 @@ fun SettingsScreen(controller: AppController) {
                 }
             }
 
-            CardSurface(padding = 0) {
+            DividerLine()
+
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     Row(
                         Modifier
@@ -652,7 +661,7 @@ fun SettingsScreen(controller: AppController) {
                                 label = if (showSecurity) "Hide security details" else "Show security details",
                                 onClick = { showSecurity = !showSecurity },
                             )
-                            .padding(16.dp),
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -677,14 +686,16 @@ fun SettingsScreen(controller: AppController) {
                                 color = DocColors.Muted,
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         DocIcon(
-                            if (showSecurity) DocIconKind.Back else DocIconKind.Chevron,
+                            DocIconKind.Chevron,
                             DocColors.Faint,
+                            modifier = Modifier.graphicsLayer { rotationZ = if (showSecurity) 90f else 0f },
                             size = 15.dp,
                         )
                     }
                     AnimatedVisibility(visible = showSecurity) {
-                        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                        Column(Modifier.padding(bottom = 10.dp)) {
                             DividerLine()
                             Spacer(Modifier.height(10.dp))
                             KeyValueRow("Address", host?.baseUrl ?: "—", mono = true)
@@ -717,7 +728,9 @@ fun SettingsScreen(controller: AppController) {
                 }
             }
 
-            CardSurface(padding = 16) {
+            DividerLine()
+
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     Text(
                         "Device",
@@ -733,7 +746,9 @@ fun SettingsScreen(controller: AppController) {
                 }
             }
 
-            CardSurface(padding = 16) {
+            DividerLine()
+
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     Text(
                         "Diagnostics",
@@ -742,7 +757,7 @@ fun SettingsScreen(controller: AppController) {
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Create a plain-text support report with recent sync and connection events, counts and route information. It never includes document contents, file or folder listings, device tokens or pairing codes. Text that looks like a user path is redacted; PC routes and this phone's model remain because connectivity cannot be diagnosed without them.",
+                        "Create a plain-text support report with recent sync and connection events. It never includes document contents, file or folder listings, device tokens or pairing codes. User paths are redacted.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DocColors.Muted,
                     )
@@ -778,7 +793,7 @@ fun SettingsScreen(controller: AppController) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Nothing is sent automatically. Review the report first; Android opens the share sheet only if you tap Share report.",
+                        "Nothing is sent automatically. Review the report before sharing it.",
                         style = MaterialTheme.typography.labelSmall,
                         color = DocColors.Faint,
                     )
@@ -876,7 +891,9 @@ fun SettingsScreen(controller: AppController) {
                 )
             }
 
-            CardSurface(padding = 16) {
+            DividerLine()
+
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     Text(
                         "Unpair this PC",
@@ -890,7 +907,7 @@ fun SettingsScreen(controller: AppController) {
                         color = DocColors.Muted,
                     )
                     Spacer(Modifier.height(12.dp))
-                    QuietButton("Unpair this PC", enabled = host != null && !busy) {
+                    QuietButton("Unpair this PC", enabled = host != null && !busy, destructive = true) {
                         confirmUnpair = true
                     }
                 }
