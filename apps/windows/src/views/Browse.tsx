@@ -128,7 +128,13 @@ function kindLabel(entry: Entry): string {
   return CAPABILITY_LABEL[entry.capability] ?? 'Document';
 }
 
-const rowThumbnailCache = new Map<string, string | null>();
+interface RowThumbnail {
+  url: string;
+  width: number;
+  height: number;
+}
+
+const rowThumbnailCache = new Map<string, RowThumbnail | null>();
 const ROW_THUMBNAIL_CACHE_MAX = 240;
 
 // One observer serves every row. Creating an observer per row would turn a
@@ -164,7 +170,7 @@ function observeRow(node: Element, onVisible: () => void) {
   return () => unobserveRow(node);
 }
 
-function cachedRowThumbnail(key: string): string | null | undefined {
+function cachedRowThumbnail(key: string): RowThumbnail | null | undefined {
   if (!rowThumbnailCache.has(key)) return undefined;
   const value = rowThumbnailCache.get(key) ?? null;
   rowThumbnailCache.delete(key);
@@ -172,7 +178,7 @@ function cachedRowThumbnail(key: string): string | null | undefined {
   return value;
 }
 
-function rememberRowThumbnail(key: string, value: string | null) {
+function rememberRowThumbnail(key: string, value: RowThumbnail | null) {
   rowThumbnailCache.delete(key);
   rowThumbnailCache.set(key, value);
   while (rowThumbnailCache.size > ROW_THUMBNAIL_CACHE_MAX) {
@@ -180,6 +186,52 @@ function rememberRowThumbnail(key: string, value: string | null) {
     if (!oldest) break;
     rowThumbnailCache.delete(oldest);
   }
+}
+
+/** Revision-scoped derived preview shared by rows and the selection pane. */
+function useImageThumbnail(entry: Entry, active: boolean): RowThumbnail | null {
+  const key = entry.file_id ? `${entry.file_id}:${entry.rev}` : null;
+  const [loaded, setLoaded] = useState<{ key: string | null; value: RowThumbnail | null }>(() => ({
+    key,
+    value: key ? cachedRowThumbnail(key) ?? null : null,
+  }));
+
+  useEffect(() => {
+    if (!key || !active || entry.capability !== 'image' || entry.missing) {
+      setLoaded({ key, value: null });
+      return;
+    }
+    const cached = cachedRowThumbnail(key);
+    if (cached !== undefined) {
+      setLoaded({ key, value: cached });
+      return;
+    }
+    setLoaded({ key, value: null });
+    let cancelled = false;
+    void api.imageThumbnail(entry.file_id!)
+      .then((rendered) => {
+        if (cancelled) return;
+        const value = {
+          url: `data:image/jpeg;base64,${rendered.jpeg_base64}`,
+          width: rendered.width,
+          height: rendered.height,
+        };
+        rememberRowThumbnail(key, value);
+        setLoaded({ key, value });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        rememberRowThumbnail(key, null);
+        setLoaded({ key, value: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, entry.capability, entry.file_id, entry.missing, key]);
+
+  // Never let the previous file's preview paint for the next selection while
+  // the new revision-scoped request is still being answered.
+  return loaded.key === key ? loaded.value : null;
 }
 
 /**
@@ -191,8 +243,7 @@ function rememberRowThumbnail(key: string, value: string | null) {
 function RowVisual({ entry }: { entry: Entry }) {
   const element = useRef<HTMLSpanElement>(null);
   const [nearViewport, setNearViewport] = useState(false);
-  const key = entry.file_id ? `${entry.file_id}:${entry.rev}` : null;
-  const [thumbnail, setThumbnail] = useState<string | null>(() => (key ? cachedRowThumbnail(key) ?? null : null));
+  const thumbnail = useImageThumbnail(entry, nearViewport);
 
   useEffect(() => {
     const node = element.current;
@@ -200,44 +251,26 @@ function RowVisual({ entry }: { entry: Entry }) {
     return observeRow(node, () => setNearViewport(true));
   }, [entry.capability, entry.missing]);
 
-  useEffect(() => {
-    if (!key || !nearViewport || entry.capability !== 'image' || entry.missing) {
-      setThumbnail(null);
-      return;
-    }
-    const cached = cachedRowThumbnail(key);
-    if (cached !== undefined) {
-      setThumbnail(cached);
-      return;
-    }
-    setThumbnail(null);
-    let cancelled = false;
-    void api.imageThumbnail(entry.file_id!)
-      .then((rendered) => {
-        if (cancelled) return;
-        const url = `data:image/jpeg;base64,${rendered.jpeg_base64}`;
-        rememberRowThumbnail(key, url);
-        setThumbnail(url);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        rememberRowThumbnail(key, null);
-        setThumbnail(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [entry.capability, entry.file_id, entry.missing, key, nearViewport]);
-
   const isImage = entry.kind === 'file' && entry.capability === 'image';
   return (
     <span ref={element} className={`icon-box ${entry.kind === 'folder' ? 'folder' : 'file'} ${isImage && thumbnail ? 'image-thumb' : ''}`}>
       {isImage && thumbnail ? (
-        <img src={thumbnail} alt="" aria-hidden />
+        <img src={thumbnail.url} alt="" aria-hidden />
       ) : (
         <Icon name={entry.kind === 'folder' ? 'folder' : 'file'} size={16} />
       )}
     </span>
+  );
+}
+
+/** A larger derived preview in details; the same bytes/cache as the row. */
+function DetailsImagePreview({ entry }: { entry: Entry }) {
+  const thumbnail = useImageThumbnail(entry, true);
+  if (!thumbnail) return null;
+  return (
+    <div className="details-image-preview" aria-hidden>
+      <img src={thumbnail.url} width={thumbnail.width} height={thumbnail.height} alt="" />
+    </div>
   );
 }
 
@@ -2138,6 +2171,10 @@ export function Browse({
                     <span className="small faint">{kindLabel(primaryEntry)}</span>
                   </div>
                 </div>
+
+                {primaryEntry.kind === 'file' && primaryEntry.capability === 'image' && !primaryEntry.missing ? (
+                  <DetailsImagePreview entry={primaryEntry} />
+                ) : null}
 
                 <dl className="detail-rows">
                   <div className="detail-row">

@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   restoreVersion: vi.fn(),
   purgeDeletedRecovery: vi.fn(),
   openExternal: vi.fn(),
+  imageThumbnail: vi.fn(),
   revealDocument: vi.fn(),
   renameEntry: vi.fn(),
   moveEntry: vi.fn(),
@@ -61,6 +62,29 @@ const folder: Entry = {
   capability: 'folder',
   mime: '',
   missing: false,
+};
+
+const photo: Entry = {
+  kind: 'file',
+  name: 'site-photo.png',
+  rel_path: 'site-photo.png',
+  file_id: 'file-photo-test',
+  size: 2400,
+  rev: 1,
+  content_hash: 'photohash',
+  mtime: Date.now() - 60_000,
+  editable: false,
+  capability: 'image',
+  mime: 'image/png',
+  missing: false,
+};
+
+const photoTwo: Entry = {
+  ...photo,
+  name: 'second-photo.png',
+  rel_path: 'second-photo.png',
+  file_id: 'file-photo-two-test',
+  rev: 2,
 };
 
 const report: Entry = {
@@ -513,6 +537,34 @@ describe('Files workspace', () => {
 
     await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith('version-live-1'));
     expect(notify).toHaveBeenCalledWith('report.txt restored from revision 2', 'success');
+  });
+
+  it('shows the verified image preview in selection details without leaking the previous image', async () => {
+    api.listDir.mockResolvedValue([photo, photoTwo]);
+    api.imageThumbnail.mockImplementation((fileId: string) => {
+      if (fileId === 'file-photo-test') {
+        return Promise.resolve({
+          rev: 1,
+          width: 192,
+          height: 128,
+          source_size: 2400,
+          jpeg_base64: 'dGh1bWJuYWls',
+        });
+      }
+      return new Promise(() => undefined);
+    });
+    renderBrowse();
+
+    fireEvent.click(await screen.findByRole('row', { name: /site-photo\.png/ }, FIND));
+    await waitFor(() => expect(api.imageThumbnail).toHaveBeenCalledWith('file-photo-test'));
+
+    const details = await screen.findByRole('complementary', { name: 'Selection details' }, FIND);
+    const preview = details.querySelector('.details-image-preview img') as HTMLImageElement | null;
+    expect(preview?.src).toContain('data:image/jpeg;base64,dGh1bWJuYWls');
+
+    fireEvent.click(screen.getByRole('row', { name: /second-photo\.png/ }));
+    const switched = details.querySelector('.details-image-preview img') as HTMLImageElement | null;
+    expect(switched?.src ?? '').not.toContain('dGh1bWJuYWls');
   });
 
   it('asks for confirmation before permanently removing a recovery copy', async () => {
