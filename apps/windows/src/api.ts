@@ -103,7 +103,7 @@ export const createEntry = (
 ) => invoke<CreateResult>('create_entry', { rootId, dirPath, name, kind });
 export const indexState = (rootId: string) => invoke<IndexState>('index_state', { rootId });
 export const shareFiles = (rootId: string) =>
-  invoke<{ root_id: string; total: number; total_bytes: number; truncated: boolean; files: Entry[] }>(
+  invoke<{ root_id: string; total: number; total_bytes: number; files: Entry[] }>(
     'share_files',
     { rootId },
   );

@@ -2992,11 +2992,7 @@ pub fn folder_stats(root_id: &str, dir: &str) -> Result<FolderStats> {
 /// file it does not know has no id and could not be fetched, so it is left out
 /// until a rescan registers it. `limit` bounds the reply; the caller reports
 /// truncation instead of quietly listing part of a share as if it were all.
-pub fn list_files_flat(root_id: &str, dir: &str, limit: usize) -> Result<Vec<FlatFile>> {
-    list_files_flat_after(root_id, dir, limit, None)
-}
-
-/// Cursor form of [`list_files_flat`]. The cursor is the last visible indexed
+/// Cursor form of the flat file inventory. The cursor is the last visible indexed
 /// path from the previous page, not an offset: inserting a file alphabetically
 /// before it cannot make a later page skip that file, and deleting it does not
 /// shift the page boundary. Hidden filler is excluded in SQL so a page limit

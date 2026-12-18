@@ -113,7 +113,7 @@ beforeEach(() => {
   api.listRoots.mockResolvedValue([root]);
   api.listDir.mockResolvedValue([folder, report]);
   api.indexState.mockResolvedValue({ root_id: 'root-1', files: 2, updated_at: 1, bytes: 24, revision_sum: 4, mtime_sum: 8 });
-  api.shareFiles.mockResolvedValue({ root_id: 'root-1', total: 1, total_bytes: 12, truncated: false, files: [] });
+  api.shareFiles.mockResolvedValue({ root_id: 'root-1', total: 1, total_bytes: 12, files: [] });
   api.searchShare.mockResolvedValue({
     root_id: 'root-1',
     query: '',
@@ -245,7 +245,6 @@ describe('Files workspace', () => {
       root_id: 'root-1',
       total: 1,
       total_bytes: 24,
-      truncated: false,
       files: [deep],
     });
     api.searchShare.mockResolvedValue({
@@ -281,12 +280,40 @@ describe('Files workspace', () => {
 
     const row = await screen.findByRole('row', { name: /Decisions\.md/ }, FIND);
     expect(row.textContent).toContain('Projects/Atlas');
-    expect(api.shareFiles).toHaveBeenCalledWith('root-1');
+    expect(api.shareFiles).not.toHaveBeenCalled();
 
     fireEvent.contextMenu(row);
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Show in folder' }, FIND));
     await waitFor(() => expect(api.listDir).toHaveBeenCalledWith('root-1', 'Projects/Atlas'));
     expect(screen.getByRole('button', { name: 'Folder' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('uses the complete filename inventory only when indexed search fails', async () => {
+    const deep: Entry = {
+      ...report,
+      name: 'Fallback.md',
+      rel_path: 'Projects/Atlas/Fallback.md',
+      file_id: 'file-fallback',
+      capability: 'markdown',
+      mime: 'text/markdown',
+    };
+    api.shareFiles.mockResolvedValue({
+      root_id: 'root-1',
+      total: 1,
+      total_bytes: 24,
+      files: [deep],
+    });
+    api.searchShare.mockRejectedValue(new Error('text index unavailable'));
+    renderBrowse();
+    await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Entire share' }));
+    fireEvent.change(screen.getByLabelText('Search this share'), { target: { value: 'atlas' } });
+
+    const row = await screen.findByRole('row', { name: /Fallback\.md/ }, FIND);
+    expect(row.textContent).toContain('Projects/Atlas');
+    await waitFor(() => expect(api.shareFiles).toHaveBeenCalledWith('root-1'));
+    expect(screen.getByText(/only file names and paths are being matched/)).toBeTruthy();
   });
 
   it('finds text inside documents and shows the matching snippet', async () => {

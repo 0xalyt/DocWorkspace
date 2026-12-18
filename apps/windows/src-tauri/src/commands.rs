@@ -393,21 +393,36 @@ pub fn index_state(root_id: String) -> Result<index::IndexState, String> {
 }
 
 /// Flat recursive inventory for searching one approved share inside the PC
-/// interface. The result is capped and carries `truncated`; a partial index is
-/// never presented as if it were the whole share.
+/// interface. Pages are followed to the end: filename search must not silently
+/// stop at an arbitrary first segment of a large approved share.
 #[tauri::command]
 pub fn share_files(root_id: String) -> Result<serde_json::Value, String> {
-    const MAX_LISTED_FILES: usize = 5_000;
-    let mut files = index::list_files_flat(&root_id, "", MAX_LISTED_FILES + 1)
+    const INVENTORY_PAGE: usize = 1_000;
+    let mut files = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = index::list_files_flat_after(
+            &root_id,
+            "",
+            INVENTORY_PAGE,
+            after.as_deref(),
+        )
         .map_err(|e| format!("{e:#}"))?;
-    let truncated = files.len() > MAX_LISTED_FILES;
-    files.truncate(MAX_LISTED_FILES);
+        if page.is_empty() {
+            break;
+        }
+        let complete_page = page.len() < INVENTORY_PAGE;
+        after = page.last().map(|file| file.rel_path.clone());
+        files.extend(page);
+        if complete_page {
+            break;
+        }
+    }
     let total_bytes: i64 = files.iter().map(|file| file.size.max(0)).sum();
     Ok(json!({
         "root_id": root_id,
         "total": files.len(),
         "total_bytes": total_bytes,
-        "truncated": truncated,
         "files": files.into_iter().map(|file| json!({
             "kind": "file",
             "file_id": file.file_id,
@@ -953,6 +968,60 @@ mod tests {
         let hash = crate::util::blake3_hex(bytes);
         // Same hash cannot be produced by a prefix, so guard the size too.
         assert!(!snapshot_matches(&bytes[..4], &hash, bytes.len() as i64));
+    }
+
+    #[test]
+    fn share_inventory_reads_past_the_legacy_first_segment() {
+        let base = std::env::temp_dir().join(format!(
+            "dw-share-inventory-test-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let shared = base.join("shared");
+        let holding = base.join("holding");
+        // Build the backing tree where no approved root points at it. While the
+        // rows are inserted the approved path is absent, so a concurrent scan
+        // errors before tombstoning them and never pays to reconcile 5,001 files.
+        std::fs::create_dir_all(holding.join("bulk")).unwrap();
+        let payload = base.join("payload.txt");
+        std::fs::write(&payload, b"x").unwrap();
+        for index in 0..5_001usize {
+            let backing = holding.join(format!("bulk/{index:05}.txt"));
+            if std::fs::hard_link(&payload, &backing).is_err() {
+                std::fs::copy(&payload, &backing).unwrap();
+            }
+        }
+        std::fs::create_dir_all(&shared).unwrap();
+        let root = crate::index::add_root(shared.to_str().unwrap()).unwrap();
+        std::fs::remove_dir(&shared).unwrap();
+        {
+            let mut conn = crate::db::db().conn();
+            let tx = conn.transaction().unwrap();
+            for index in 0..5_001usize {
+                let rel = format!("bulk/{index:05}.txt");
+                tx.execute(
+                    "INSERT OR IGNORE INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, 1, 1, '', 0, 0, 0)",
+                    rusqlite::params![
+                        uuid::Uuid::now_v7().to_string(),
+                        root.root_id,
+                        rel,
+                        format!("{index:05}.txt")
+                    ],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        std::fs::rename(&holding, &shared).unwrap();
+
+        let inventory = super::share_files(root.root_id.clone()).unwrap();
+        assert_eq!(inventory["total"], 5_001);
+        assert_eq!(inventory["total_bytes"], 5_001);
+        let files = inventory["files"].as_array().unwrap();
+        assert_eq!(files.len(), 5_001);
+        assert_eq!(files.first().unwrap()["rel_path"], "bulk/00000.txt");
+        assert_eq!(files.last().unwrap()["rel_path"], "bulk/05000.txt");
+        crate::index::remove_root(&root.root_id).unwrap();
     }
 
     #[test]
