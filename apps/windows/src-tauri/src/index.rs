@@ -1687,6 +1687,7 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
     // Resolve without requiring the shared file itself to exist: a vanished
     // file must be reconciled (and tombstoned), not turned into a scan error.
     let declared = PathBuf::from(&root.path);
+    let mut folder_rels: Vec<String> = Vec::new();
     let (_root_path, candidates): (PathBuf, Vec<(PathBuf, String)>) = if root.kind == "file" {
         let name = declared
             .file_name()
@@ -1733,6 +1734,14 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
                 // A single unreadable file must not abort the whole scan.
                 Err(_) => continue,
             };
+            if entry.file_type().is_dir() {
+                if entry.depth() > 0 {
+                    if let Ok(rel) = paths::rel_from_canonical_root(&canonical, entry.path()) {
+                        folder_rels.push(rel.replace('\\', "/"));
+                    }
+                }
+                continue;
+            }
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -1744,6 +1753,8 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
         }
         (canonical, list)
     };
+    folder_rels.sort();
+    folder_rels.dedup();
 
     // ---- cheap change detection -----------------------------------------
     //
@@ -1880,6 +1891,41 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
 
     let conn = db::db().conn();
     let tx = conn.unchecked_transaction()?;
+
+    // Files are indexed rows, but folders are read live from disk. Keep an
+    // exact set of the visible folder shape alongside the scan so a bare
+    // mkdir/rmdir/rename still advances the monotonic freshness epoch. Without
+    // this reconciliation a folder-only change could leave long-polling phones
+    // asleep even though Browse and folder statistics were stale.
+    let known_folders: std::collections::BTreeSet<String> = {
+        let mut stmt = tx.prepare(
+            "SELECT rel_path FROM folder_entries WHERE root_id = ?1",
+        )?;
+        let rows = stmt.query_map([&root.root_id], |row| row.get::<_, String>(0))?;
+        rows.filter_map(|row| row.ok()).collect()
+    };
+    let scanned_folders: std::collections::BTreeSet<String> =
+        folder_rels.iter().cloned().collect();
+    if known_folders != scanned_folders {
+        tx.execute(
+            "DELETE FROM folder_entries WHERE root_id = ?1",
+            [&root.root_id],
+        )?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO folder_entries (root_id, rel_path) VALUES (?1, ?2)",
+            )?;
+            for rel in &scanned_folders {
+                insert.execute(params![root.root_id, rel])?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO index_epochs (root_id, epoch) VALUES (?1, 1)
+             ON CONFLICT(root_id) DO UPDATE SET epoch = epoch + 1",
+            [&root.root_id],
+        )?;
+    }
+
     let mut seen: Vec<(String, String)> = Vec::new();
     let mut pending_extracts: Vec<PendingTextExtract> = Vec::new();
     // Unchanged files still count as present, so `files` keeps its meaning and

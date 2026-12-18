@@ -35,10 +35,21 @@ CREATE INDEX IF NOT EXISTS idx_files_root ON files(root_id);
 -- probabilistic fingerprints: two compensating changes can theoretically land
 -- on the same tuple. SQLite triggers make this counter advance for every files
 -- table mutation no matter which scan/operation/recovery path caused it, while
--- over-notifying remains safe and under-notifying is the data-loss case.
+-- scan reconciliation advances it once when the exact folder set below changes.
+-- Over-notifying remains safe and under-notifying is the data-loss case.
 CREATE TABLE IF NOT EXISTS index_epochs (
     root_id TEXT PRIMARY KEY REFERENCES roots(id) ON DELETE CASCADE,
     epoch   INTEGER NOT NULL DEFAULT 0
+);
+
+-- Exact visible-folder reconciliation state. Folders are not indexed files,
+-- but creating or removing one still changes what Browse and folder statistics
+-- show; comparing this set during a scan means the monotonic epoch cannot miss
+-- a folder-only filesystem change.
+CREATE TABLE IF NOT EXISTS folder_entries (
+    root_id   TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,
+    rel_path  TEXT NOT NULL,
+    PRIMARY KEY (root_id, rel_path)
 );
 DROP TRIGGER IF EXISTS files_epoch_insert;
 CREATE TRIGGER files_epoch_insert AFTER INSERT ON files BEGIN
