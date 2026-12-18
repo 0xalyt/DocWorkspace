@@ -189,9 +189,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var shareContentLoading by remember { mutableStateOf(false) }
     var shareContentError by remember { mutableStateOf<String?>(null) }
     var shareSearchRefresh by remember { mutableStateOf(0) }
-    // Multi-selection is deliberately document-only in this pass: folders can
-    // contain unseen descendants, while these batch actions need every affected
-    // byte to be visible in the list.
+    // Multi-selection covers files and folders. Document-only actions such as
+    // offline keeping still hide themselves when a folder is selected.
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectionMode by remember { mutableStateOf(false) }
     var batchKeepTargets by remember { mutableStateOf<List<EntryDto>?>(null) }
@@ -1643,7 +1642,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconAction(
                         icon = DocIconKind.Check,
-                        label = if (selectionMode) "Done selecting" else "Select documents",
+                        label = if (selectionMode) "Done selecting" else "Select items",
                         tint = if (selectionMode) DocColors.Accent else DocColors.Faint,
                         enabled = !singleFileRoot && error == null,
                         onClick = {
@@ -2747,27 +2746,36 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 }
 
                 Spacer(Modifier.height(14.dp))
-                KeyValueRow("Size", StoragePolicy.formatBytes(shown.size))
-                KeyValueRow("Workspace path", shown.relPath.ifBlank { shown.name })
-                KeyValueRow("Modified", versionTime(shown.mtime))
-                KeyValueRow(
-                    "On the PC",
-                    when {
-                        shown.missing -> "Missing from the folder"
-                        shown.rev > 0 -> "Revision ${shown.rev}"
-                        else -> "Not indexed yet"
-                    },
-                )
-                KeyValueRow(
-                    "On this phone",
-                    when {
-                        cached == null -> "Not downloaded"
-                        pinned -> "Available offline"
-                        else -> "Cached copy"
-                    },
-                )
-                val format = Capabilities.resolve(shown.capability, shown.name)
-                KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
+                if (shown.isDir) {
+                    KeyValueRow("Kind", "Folder")
+                    KeyValueRow("Workspace path", shown.relPath.ifBlank { shown.name })
+                    KeyValueRow(
+                        "On the PC",
+                        if (shown.missing) "Missing from the folder" else "Present in this share",
+                    )
+                } else {
+                    KeyValueRow("Size", StoragePolicy.formatBytes(shown.size))
+                    KeyValueRow("Workspace path", shown.relPath.ifBlank { shown.name })
+                    KeyValueRow("Modified", versionTime(shown.mtime))
+                    KeyValueRow(
+                        "On the PC",
+                        when {
+                            shown.missing -> "Missing from the folder"
+                            shown.rev > 0 -> "Revision ${shown.rev}"
+                            else -> "Not indexed yet"
+                        },
+                    )
+                    KeyValueRow(
+                        "On this phone",
+                        when {
+                            cached == null -> "Not downloaded"
+                            pinned -> "Available offline"
+                            else -> "Cached copy"
+                        },
+                    )
+                    val format = Capabilities.resolve(shown.capability, shown.name)
+                    KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
+                }
                 KeyValueRow("Access", if (currentRoot?.canEdit == true) "View and edit" else "View only")
                 if (!shown.isDir && shown.fileId != null) {
                     VersionHistorySection(
@@ -2781,7 +2789,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         message = versionMessage,
                         busy = versionBusy,
                         canWrite = currentRoot?.canEdit == true,
-                        canPreview = Capabilities.isText(format),
+                        canPreview = Capabilities.isText(Capabilities.resolve(shown.capability, shown.name)),
                         onPreview = { toggleVersionPreview(it) },
                         onRestore = { beginRestore(it) },
                     )
@@ -2893,6 +2901,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 }
             },
             confirmLabel = "Delete",
+            destructive = true,
             onConfirm = {
                 deleting = null
                 val root = rootId ?: return@ConfirmDialog
@@ -3413,8 +3422,6 @@ private fun BrowseRow(
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
 
-            entry.isDir -> DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
-
             entry.missing -> Text(
                 if (restoring) "Restoring…" else "Missing",
                 style = MaterialTheme.typography.labelSmall,
@@ -3447,7 +3454,7 @@ private fun BrowseRow(
                 // At very narrow widths the direct pin action would consume the
                 // whole metadata line. It remains available in Details, so the
                 // row stays readable instead of collapsing to one letter.
-                if (LocalConfiguration.current.screenWidthDp >= 320) {
+                if (!entry.isDir && LocalConfiguration.current.screenWidthDp >= 320) {
                     IconAction(
                         icon = DocIconKind.Cloud,
                         label = "Keep ${entry.name} for offline use",
@@ -3457,14 +3464,12 @@ private fun BrowseRow(
                 }
             }
         }
-        if (!entry.isDir) {
-            IconAction(
-                icon = DocIconKind.More,
-                label = "Details for ${entry.name}",
-                tint = DocColors.Faint,
-                onClick = onDetails,
-            )
-        }
+        IconAction(
+            icon = DocIconKind.More,
+            label = "Details for ${entry.name}",
+            tint = DocColors.Faint,
+            onClick = onDetails,
+        )
     }
 }
 
