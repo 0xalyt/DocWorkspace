@@ -514,6 +514,10 @@ export function Devices({ host }: Props) {
                   </li>
                 </ol>
 
+                <p className="small faint" style={{ marginTop: 10, maxWidth: '68ch' }}>
+                  Keep this PC awake and DocWorkspace running. Closing the DocWorkspace window is fine; sleep or shutdown stops every route.
+                </p>
+
                 {recommendedRemoteRoute ? (
                   <div className="pair-hand-row" style={{ marginTop: 10 }}>
                     <span className="pair-hand-label">Private route</span>
@@ -570,8 +574,7 @@ export function Devices({ host }: Props) {
 
                 <p className="small faint" style={{ marginTop: 10, maxWidth: '68ch' }}>
                   Already paired phones learn new routes automatically — they do not need to pair again. Routes are
-                  only addresses; identity stays the pinned certificate and device token. The PC must stay awake with
-                  DocWorkspace running.
+                  only addresses; identity stays the pinned certificate and device token.
                 </p>
               </div>
             </div>

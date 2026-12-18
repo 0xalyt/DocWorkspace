@@ -8,6 +8,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -93,6 +94,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun requestNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(networkConstraint())
+                // Network transitions are exactly the moment a remote route can
+                // become useful. Ask Android to run immediately when quota allows;
+                // the fallback remains ordinary deferrable work, never a fake
+                // realtime guarantee.
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
             // KEEP: a user tap must not cancel a push that is already in flight,

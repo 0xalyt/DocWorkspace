@@ -230,7 +230,7 @@ fun SettingsScreen(controller: AppController) {
                                 if (controller.syncPaused) {
                                     "Paused. Edits stay here until you resume."
                                 } else {
-                                    "Sends edits and checks the PC in the background."
+                                    "Sends edits and checks the PC periodically in the background."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Muted,
@@ -323,7 +323,7 @@ fun SettingsScreen(controller: AppController) {
                             RemoteAccessStep.ADD_PRIVATE_ROUTE ->
                                 "A VPN connection is active. On Windows open Devices → Remote access, then scan the route QR or copy the private-network address here if the phone has not learned it already."
                             RemoteAccessStep.CHECK_PRIVATE_ROUTE ->
-                                "A private-network address is saved but is not answering now. Make sure both devices are online on the same private network, then check it."
+                                "A private-network address is saved but is not answering now. Keep the PC awake with DocWorkspace running, make sure both devices are online on the same private network, then check it."
                         }
                         Text(stepTitle, style = MaterialTheme.typography.titleMedium, color = DocColors.Foreground)
                         Spacer(Modifier.height(4.dp))
