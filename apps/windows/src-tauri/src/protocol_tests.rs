@@ -3305,3 +3305,54 @@ async fn tree_pagination_keeps_global_order_without_repeats() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "CURSOR_INVALID");
 }
+
+#[tokio::test]
+async fn tree_continuation_uses_bounded_cursor_snapshot() {
+    let data_dir = test_data_dir("tree-snapshot");
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(&root_dir).unwrap();
+    for index in 0..120usize {
+        std::fs::write(root_dir.join(format!("alpha-{index:03}.txt")), b"x").unwrap();
+    }
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+
+    let token = format!("tree-snapshot-token-{}", uuid::Uuid::now_v7());
+    db::db().conn().execute(
+        "INSERT INTO devices (device_id, name, token_hash, paired_at, last_seen_at, revoked_at)
+         VALUES (?1, ?2, ?3, ?4, ?4, NULL)",
+        rusqlite::params![
+            format!("tree-snapshot-device-{}", uuid::Uuid::now_v7()),
+            "Tree snapshot test",
+            util::sha256_hex(token.as_bytes()),
+            db::now_ms(),
+        ],
+    ).unwrap();
+
+    let router = server::router(server::AppState { port: 47821 });
+    let first_uri = format!("/v1/tree?root_id={}&dir=&limit=60", root.root_id);
+    let (status, body) = send(&router, request("GET", &first_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let cursor = body["next_after"].as_str().unwrap().to_string();
+
+    // The file belongs on the next page. Deleting it after the cursor was
+    // issued must not shift rows underneath a client that is already walking
+    // the snapshot; continuation is explicitly consistent rather than live.
+    std::fs::remove_file(root_dir.join("alpha-060.txt")).unwrap();
+    let continuation_uri = format!(
+        "/v1/tree?root_id={}&dir=&limit=60&after={}",
+        root.root_id,
+        cursor,
+    );
+    let (status, body) = send(&router, request("GET", &continuation_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["entries"][0]["name"], "alpha-060.txt");
+    assert_eq!(body["total_count"], 120);
+
+    // Starting the folder again is a fresh read, not a snapshot continuation.
+    let (status, body) = send(&router, request("GET", &first_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total_count"], 119);
+    assert!(body["entries"].as_array().unwrap().iter().all(|entry| {
+        entry["name"] != "alpha-060.txt"
+    }));
+}

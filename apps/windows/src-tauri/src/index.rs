@@ -2873,12 +2873,15 @@ pub fn list_dir(root_id: &str, dir: &str) -> Result<Vec<Entry>> {
         });
     }
 
-    entries.sort_by(|a, b| {
-        let kind_order = |k: &str| if k == "folder" { 0 } else { 1 };
-        kind_order(&a.kind)
-            .cmp(&kind_order(&b.kind))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.rel_path.cmp(&b.rel_path))
+    // Lowercasing inside the comparator allocates twice for every comparison.
+    // Cache the exact same ordering key once per row; large folders otherwise
+    // repeat that allocation thousands of times while ordering one page.
+    entries.sort_by_cached_key(|entry| {
+        (
+            if entry.kind == "folder" { 0 } else { 1 },
+            entry.name.to_lowercase(),
+            entry.rel_path.clone(),
+        )
     });
     Ok(entries)
 }

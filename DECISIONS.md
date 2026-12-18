@@ -1567,3 +1567,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - The confirmation must show the new and previously trusted fingerprint evidence and tell the person to compare the PC's own pairing screen.
 - Approval is bound to the exact old/new fingerprint pair. Editing the fingerprint or contacting another workspace requires a new decision.
 - A successful renewal still updates the host row atomically and preserves cache entries, drafts, outbox rows, conflicts and routes exactly as same-certificate credential repair does.
+
+---
+
+## A-75 — Folder page continuations use bounded snapshots
+
+**Decision.** The first page of a paginated `/v1/tree` folder read scans the live directory and stores a bounded in-memory snapshot. Cursor continuations reuse that snapshot for up to 30 seconds; starting the folder again or using the legacy unpaginated API always reads live again. Snapshots are shared through `Arc`, bounded by folder count and total entries, keyed by share/path/edit capability, and never used for authorization or writes.
+
+**Why.** Android requests large folders in pages. Re-scanning, re-querying and re-sorting the whole directory for every cursor page multiplied host cost by the page count and also allowed rows to shift underneath an in-progress walk. A snapshot is the correct meaning of a cursor continuation; freshness belongs to starting the folder again.
+
+**Rules.**
+
+- A cache hit is snapshot-consistent, not live. A file created or deleted after the first page may appear or remain missing within that in-progress walk; if the snapshot expired or was replaced, the stable sort-key cursor still prevents numeric-position skipping or repeats. A fresh first page must reflect the live directory.
+- Snapshot reuse must never weaken access checks, path validation, write permission enforcement or content integrity. Those checks still happen on every request/operation.
+- Snapshots must remain bounded and expire quickly. Do not turn them into a persistent directory cache or a replacement for the scanner/index.
+- Any change that makes cursor ordering unstable invalidates the snapshot model and must be redesigned rather than hidden by client retries.

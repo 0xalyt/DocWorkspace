@@ -478,7 +478,84 @@ struct TreeQuery {
 }
 
 const TREE_PAGE_MAX: usize = 1_000;
+const TREE_SNAPSHOT_TTL: Duration = Duration::from_secs(30);
+const TREE_SNAPSHOT_MAX_FOLDERS: usize = 4;
+const TREE_SNAPSHOT_MAX_ENTRIES: usize = 100_000;
 type TreeSortKey = (u8, String, String);
+type TreeEntries = Arc<Vec<index::Entry>>;
+
+struct TreeSnapshot {
+    created: Instant,
+    entries: TreeEntries,
+}
+
+static TREE_SNAPSHOTS: OnceLock<
+    Mutex<HashMap<(String, String, bool), TreeSnapshot>>,
+> = OnceLock::new();
+
+fn tree_snapshots() -> &'static Mutex<HashMap<(String, String, bool), TreeSnapshot>> {
+    TREE_SNAPSHOTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn prune_tree_snapshots(guard: &mut HashMap<(String, String, bool), TreeSnapshot>) {
+    guard.retain(|_, snapshot| snapshot.created.elapsed() < TREE_SNAPSHOT_TTL);
+}
+
+fn cached_tree_entries(root_id: &str, dir: &str) -> Option<TreeEntries> {
+    let key = (
+        root_id.to_string(),
+        dir.to_string(),
+        index::root_edit_allowed(root_id),
+    );
+    let mut guard = tree_snapshots().lock().unwrap_or_else(|p| p.into_inner());
+    prune_tree_snapshots(&mut guard);
+    guard.get(&key).map(|snapshot| snapshot.entries.clone())
+}
+
+fn remember_tree_entries(root_id: &str, dir: &str, entries: &TreeEntries) {
+    if entries.len() > TREE_SNAPSHOT_MAX_ENTRIES {
+        return;
+    }
+    let key = (
+        root_id.to_string(),
+        dir.to_string(),
+        index::root_edit_allowed(root_id),
+    );
+    let mut guard = tree_snapshots().lock().unwrap_or_else(|p| p.into_inner());
+    prune_tree_snapshots(&mut guard);
+    guard.remove(&key);
+    loop {
+        let total = guard.values().map(|snapshot| snapshot.entries.len()).sum::<usize>();
+        if guard.len() < TREE_SNAPSHOT_MAX_FOLDERS
+            && total + entries.len() <= TREE_SNAPSHOT_MAX_ENTRIES
+        {
+            break;
+        }
+        let Some(oldest) = guard
+            .iter()
+            .min_by_key(|(_, snapshot)| snapshot.created)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        guard.remove(&oldest);
+    }
+    if guard.len() < TREE_SNAPSHOT_MAX_FOLDERS {
+        guard.insert(
+            key,
+            TreeSnapshot {
+                created: Instant::now(),
+                entries: entries.clone(),
+            },
+        );
+    }
+}
+
+fn read_tree_entries(root_id: &str, dir: &str) -> Result<TreeEntries> {
+    let entries: TreeEntries = Arc::new(index::list_dir(root_id, dir)?);
+    remember_tree_entries(root_id, dir, &entries);
+    Ok(entries)
+}
 
 fn tree_sort_key(entry: &index::Entry) -> TreeSortKey {
     (
@@ -520,28 +597,48 @@ async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
         )
         .into_response();
     }
-    match index::list_dir(&q.root_id, q.dir.as_deref().unwrap_or("")) {
+    let dir = q.dir.clone().unwrap_or_default();
+    let limit = q.limit.map(|value| value.clamp(1, TREE_PAGE_MAX));
+    let cursor_key = match (limit, q.after.as_deref()) {
+        (Some(_), Some(cursor)) => match decode_tree_cursor(cursor) {
+            Some(key) => Some(key),
+            None => {
+                return ApiError::bad_request(
+                    "CURSOR_INVALID",
+                    "that folder page cursor is not valid; start the folder again",
+                )
+                .into_response()
+            }
+        },
+        _ => None,
+    };
+    // A continuation can reuse the folder's recent bounded snapshot instead of
+    // rescanning and re-sorting the whole directory for every page. The cursor
+    // remains a stable sort key even if that snapshot expired or was refreshed;
+    // a first page or legacy unpaginated request always reads the live folder.
+    let listed = if limit.is_some() && q.after.is_some() {
+        cached_tree_entries(&q.root_id, &dir)
+            .map(Ok)
+            .unwrap_or_else(|| read_tree_entries(&q.root_id, &dir))
+    } else {
+        read_tree_entries(&q.root_id, &dir)
+    };
+    match listed {
         Ok(entries) => {
             let total_count = entries.len();
-            let limit = q.limit.map(|value| value.clamp(1, TREE_PAGE_MAX));
-            let mut entries = entries;
+            let mut page_entries: Vec<&index::Entry> = entries.iter().collect();
             let mut has_more = false;
             let mut next_after: Option<String> = None;
             if let Some(limit) = limit {
-                let start = match q.after.as_deref() {
+                let start = match cursor_key {
                     None => 0,
-                    Some(cursor) => match decode_tree_cursor(cursor) {
-                        Some(cursor_key) => entries
-                            .iter()
-                            .position(|entry| tree_sort_key(entry) > cursor_key)
-                            .unwrap_or(entries.len()),
-                        None => {
-                            return ApiError::bad_request(
-                                "CURSOR_INVALID",
-                                "that folder page cursor is not valid; start the folder again",
-                            )
-                            .into_response()
-                        }
+                    Some(cursor_key) => match entries
+                        .binary_search_by(|entry| tree_sort_key(entry).cmp(&cursor_key))
+                    {
+                        // Rows after the cursor, whether the exact boundary row
+                        // still exists or the insertion point is the next row.
+                        Ok(position) => position + 1,
+                        Err(position) => position,
                     },
                 };
                 let end = (start + limit).min(entries.len());
@@ -549,12 +646,12 @@ async fn tree(headers: HeaderMap, Query(q): Query<TreeQuery>) -> Response {
                 if has_more {
                     next_after = entries.get(end.saturating_sub(1)).map(encode_tree_cursor);
                 }
-                entries = entries.into_iter().skip(start).take(limit).collect();
+                page_entries = entries[start..end].iter().collect();
             }
             let mut body = json!({
                 "root_id": q.root_id,
-                "dir": q.dir.unwrap_or_default(),
-                "entries": entries,
+                "dir": dir,
+                "entries": page_entries,
             });
             if limit.is_some() {
                 body["has_more"] = json!(has_more);
