@@ -4056,10 +4056,15 @@ private fun DestinationPickerDialog(
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var reloadToken by remember { mutableStateOf(0) }
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var creatingFolder by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(currentPath, rootId, reloadToken) {
         loading = true
         loadError = null
+        actionError = null
         folders = emptyList()
         val collected = mutableListOf<EntryDto>()
         var after: String? = null
@@ -4207,6 +4212,37 @@ private fun DestinationPickerDialog(
                         }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .pressable(
+                            enabled = !loading && loadError == null && !creatingFolder,
+                            label = "Create a new folder here",
+                        ) { showCreateFolder = true }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DocIcon(
+                        DocIconKind.Plus,
+                        if (loading || loadError != null || creatingFolder) DocColors.Faint else DocColors.Accent,
+                        size = 15.dp,
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        if (creatingFolder) "Creating folder…" else "New folder",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (loading || loadError != null || creatingFolder) DocColors.Faint else DocColors.Accent,
+                    )
+                }
+                actionError?.let { message ->
+                    Text(
+                        message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Danger,
+                        modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -4234,6 +4270,32 @@ private fun DestinationPickerDialog(
             )
         },
     )
+
+    if (showCreateFolder) {
+        TextEntryDialog(
+            title = "New folder",
+            label = "Folder name",
+            initial = "",
+            helper = "Created inside ${currentPath.ifBlank { "the share root" }}. The PC checks the name before anything changes.",
+            confirmLabel = "Create",
+            onDismiss = { showCreateFolder = false },
+            onConfirm = { name ->
+                showCreateFolder = false
+                creatingFolder = true
+                actionError = null
+                val parentAtStart = currentPath
+                scope.launch {
+                    val result = repo.createFolderNow(rootId, parentAtStart, name)
+                    creatingFolder = false
+                    result.onSuccess { newPath ->
+                        if (currentPath == parentAtStart) currentPath = newPath
+                    }.onFailure { error ->
+                        actionError = error.message ?: "The PC refused to create that folder."
+                    }
+                }
+            },
+        )
+    }
 }
 
 /** One text value, checked by the PC before anything changes on disk. */
