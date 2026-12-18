@@ -244,6 +244,21 @@ class HostContractTest {
     }
 
     @Test
+    fun treePaginationMetadataDefaultsToACompleteOlderHostPage() {
+        val legacy = tree("""{"root_id":"r","dir":"","entries":[]}""")
+        assertFalse(legacy.hasMore)
+        assertNull(legacy.nextAfter)
+        assertNull(legacy.totalCount)
+
+        val paged = tree(
+            """{"root_id":"r","dir":"","entries":[],"has_more":true,"next_after":"cursor-1","total_count":900}""",
+        )
+        assertTrue(paged.hasMore)
+        assertEquals("cursor-1", paged.nextAfter)
+        assertEquals(900, paged.totalCount)
+    }
+
+    @Test
     fun nullTreeEntriesDegradeToAnEmptyList() {
         assertTrue(tree("""{"root_id":"r","dir":"","entries":null}""").entries.isEmpty())
     }

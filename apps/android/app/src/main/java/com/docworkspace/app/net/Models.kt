@@ -163,6 +163,10 @@ data class TreeResponse(
     @SerializedName("dir") val dir: String = "",
     @SerializedName("entries") private val entriesRaw: List<EntryDto>? = null,
     @SerializedName("error") val error: String? = null,
+    /** Present only on hosts new enough to page large folders. */
+    @SerializedName("has_more") val hasMore: Boolean = false,
+    @SerializedName("next_after") val nextAfter: String? = null,
+    @SerializedName("total_count") val totalCount: Int? = null,
 ) {
     val entries: List<EntryDto> get() = entriesRaw ?: emptyList()
 }

@@ -35,7 +35,7 @@ machine. Nothing is described as working without a pointer to evidence.
 | GET | `/v1/health` | app, proto_version, host_name, host_id, port, fingerprint |
 | POST | `/v1/pair` | 6-digit code → device token (SHA-256 stored) |
 | GET | `/v1/roots` | authorized shares (file or folder, EDIT/VIEW, paused) |
-| GET | `/v1/tree?root_id&dir` | one folder's entries (live) |
+| GET | `/v1/tree?root_id&dir` | one folder's entries (live); optional `limit`/`after` pagination for new clients |
 | GET | `/v1/index-state?root_id[&since&wait_ms]` | tiny share freshness aggregate plus monotonic epoch; optional bounded long-poll |
 | GET | `/v1/files?root_id&dir[&after]` | flattened file list in stable path-cursor pages |
 | GET | `/v1/file/:id` | metadata |
@@ -107,6 +107,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Failed creates are recoverable on Android: before any confirmed upload bytes exist, renaming produces a fresh operation id while preserving and revalidating the unsent payload.
 - Android creation preflights visible duplicate names, refreshes share permissions during ordinary sync, hides impossible create affordances in View-only/single-file shares, stores host refusal codes for failure-specific recovery, and creates `.docx`/`.xlsx`/`.pptx`/`.pdf` as valid blank document containers rather than zero-byte impostors. Unknown extensions remain empty files with truthful wording.
 - Whole-share inventory is cursor-paginated: `/v1/files` returns at most 5,000 visible indexed files plus `has_more`/`next_after`, and Android follows the path cursor before mirror planning or share-wide fallback search. Older/invalid incomplete responses still surface as truncated rather than pretending a partial share is complete.
+- Single-folder browsing is incrementally paginated when the client opts in: `/v1/tree` pages are bounded at 1,000 entries, Android requests 800-entry pages, and partial rows cannot masquerade as complete counts, empty results or fully sorted custom orderings. Omitting `limit` preserves the legacy complete response for old clients.
 - Whole-share mirroring batches consecutive small files into bounded verified content bundles instead of paying one HTTPS round trip per tiny document. Large files remain on the streaming single-file/ranged paths, and every batched member is independently authorized, BLAKE3-checked against the host index, SHA-256-checked on the phone, fsynced to staging and promoted before its cache row claims it.
 - Android has an in-workspace PDF/image viewer for verified cached copies, with bounded rendering, page navigation, zoom, integrity refusal, and explicit external handoff; it does not pretend those formats are editable in place.
 - Android also plays audio/video in place through Media3 ExoPlayer after the same verified-cache integrity checks. Playback is read-only, starts paused, survives rotation at the correct offset, pauses in the background, and reports unsupported codecs truthfully instead of pretending success.
@@ -131,6 +132,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Small-file mirror throughput | 1,200 tiny files on emulator/host test data: 88 files/s before batching, 176 files/s after; post-change copy bytes SHA-256 matched the PC fixture exactly |
 | Warm host rescan | 1,501-file probe: 756.74 ms before the text-index scan fix, 22.86 ms after; cold first scan remained about 2.04 s because it must read, hash, snapshot and extract new files |
 | JSON metadata transport | authenticated inventory response on the isolated host: 13,283 bytes uncompressed, 3,421 bytes gzip-encoded (3.88× smaller); gzip decoding matched the uncompressed bytes exactly, while document content remained uncompressed `application/octet-stream` |
+| Large-folder browsing | authenticated 905-file folder probe: first page exactly 800 entries with `has_more`, second page exactly 105 without repeats; unpaginated compatibility response still returned all 905 without pagination metadata. First-page JSON was 263,392 bytes before gzip and 53,705 bytes gzip-encoded (4.90× smaller) |
 | Index epoch migration | existing emulator-host DB gained `index_epochs` plus three triggers on open; a new external file advanced the epoch sum 0 → 1, and the already-open editor adopted a PC edit in 2.19 s |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |
 

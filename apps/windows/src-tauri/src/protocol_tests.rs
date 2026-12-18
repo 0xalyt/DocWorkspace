@@ -2765,3 +2765,103 @@ async fn json_responses_use_gzip_when_the_client_accepts_it() {
     assert!(headers.get(header::CONTENT_ENCODING).is_none());
     assert!(bytes.starts_with(b"{"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tree_pagination_keeps_global_order_without_repeats() {
+    let data_dir = test_data_dir("tree-pagination");
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(root_dir.join("a-folder")).unwrap();
+    std::fs::create_dir_all(root_dir.join("z-folder")).unwrap();
+    for index in 0..150usize {
+        std::fs::write(root_dir.join(format!("alpha-{index:03}.txt")), b"x").unwrap();
+    }
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+
+    let token = format!("tree-page-token-{}", uuid::Uuid::now_v7());
+    db::db().conn().execute(
+        "INSERT INTO devices (device_id, name, token_hash, paired_at, last_seen_at, revoked_at)
+         VALUES (?1, ?2, ?3, ?4, ?4, NULL)",
+        rusqlite::params![
+            format!("tree-page-device-{}", uuid::Uuid::now_v7()),
+            "Tree page test",
+            util::sha256_hex(token.as_bytes()),
+            db::now_ms(),
+        ],
+    ).unwrap();
+
+    let router = server::router(server::AppState { port: 47821 });
+    let mut after: Option<String> = None;
+    let mut first_cursor: Option<String> = None;
+    let mut first_boundary_name: Option<String> = None;
+    let mut seen: Vec<(String, String)> = Vec::new();
+    let mut total_count = 0usize;
+    for _ in 0..8 {
+        let mut uri = format!("/v1/tree?root_id={}&dir=&limit=60", root.root_id);
+        if let Some(cursor) = &after {
+            uri.push_str("&after=");
+            uri.push_str(cursor);
+        }
+        let (status, body) = send(&router, request("GET", &uri, Some(&token), None)).await;
+        assert_eq!(status, StatusCode::OK);
+        total_count = body["total_count"].as_u64().unwrap() as usize;
+        let entries = body["entries"].as_array().unwrap();
+        assert!(entries.len() <= 60);
+        seen.extend(entries.iter().map(|entry| {
+            (
+                entry["kind"].as_str().unwrap().to_string(),
+                entry["name"].as_str().unwrap().to_string(),
+            )
+        }));
+        if body["has_more"].as_bool().unwrap() {
+            let cursor = body["next_after"].as_str().unwrap().to_string();
+            if first_cursor.is_none() {
+                first_cursor = Some(cursor.clone());
+                first_boundary_name = entries.last().map(|entry| entry["name"].as_str().unwrap().to_string());
+            }
+            after = Some(cursor);
+        } else {
+            break;
+        }
+    }
+
+    assert_eq!(total_count, 152);
+    assert_eq!(seen.len(), 152, "every page together must cover the folder exactly once");
+    assert_eq!(seen.iter().collect::<std::collections::HashSet<_>>().len(), 152);
+    let mut sorted = seen.clone();
+    sorted.sort_by_key(|(kind, name)| {
+        (if kind == "folder" { 0 } else { 1 }, name.to_lowercase())
+    });
+    assert_eq!(seen, sorted, "pages must preserve the same global folder/order the client shows");
+
+    // Deleting the exact boundary row must not restart the folder or skip the
+    // next row: the cursor is the ordering key, not a numeric position.
+    let boundary = first_boundary_name.unwrap();
+    std::fs::remove_file(root_dir.join(&boundary)).unwrap();
+    let (status, body) = send(
+        &router,
+        request(
+            "GET",
+            &format!(
+                "/v1/tree?root_id={}&dir=&limit=60&after={}",
+                root.root_id,
+                first_cursor.unwrap(),
+            ),
+            Some(&token),
+            None,
+        ),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["entries"][0]["name"], "alpha-058.txt");
+
+    let (status, body) = send(
+        &router,
+        request(
+            "GET",
+            &format!("/v1/tree?root_id={}&dir=&limit=60&after=not-a-cursor", root.root_id),
+            Some(&token),
+            None,
+        ),
+    ).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "CURSOR_INVALID");
+}

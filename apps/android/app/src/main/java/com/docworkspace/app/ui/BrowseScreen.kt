@@ -55,7 +55,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -97,6 +99,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+private const val TREE_PAGE_SIZE = 800
+
 private data class PendingExport(
     val entry: EntryDto,
     val localPath: String?,
@@ -121,6 +125,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         mutableStateOf(controller.browsePath.split('/').filter { it.isNotBlank() })
     }
     var entries by remember { mutableStateOf<List<EntryDto>>(emptyList()) }
+    // False while a large folder is still arriving in pages. Partial rows may
+    // be shown, but counts and empty states must wait for completeness.
+    var listingComplete by remember { mutableStateOf(true) }
+    var folderTotalCount by remember { mutableStateOf<Int?>(null) }
     // One generation per requested folder load. A slow answer for the folder
     // the person just left must never overwrite the folder they are looking
     // at now, which is how a deleted row used to reappear after a refresh.
@@ -369,20 +377,59 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         val generation = ++loadGeneration
         if (showLoading) loading = true
         error = null
+        if (showLoading) entries = emptyList()
+        listingComplete = false
+        folderTotalCount = null
         return scope.launch {
-            val result = withContext(Dispatchers.IO) { repo.tree(id, dir) }
-            // A newer load has superseded this one, or the person navigated
-            // away meanwhile: drop the stale answer instead of showing it.
-            if (generation != loadGeneration) return@launch
-            if (rootId != id || path.joinToString("/") != dir) return@launch
-            loading = false
-            result.onSuccess {
-                entries = it
-                loadStates(it)
-            }.onFailure {
-                error = HostFailure.from(it)
-                entries = emptyList()
+            val collected = mutableListOf<EntryDto>()
+            val seenPaths = mutableSetOf<String>()
+            var after: String? = null
+            var firstPage = true
+            while (true) {
+                val result = withContext(Dispatchers.IO) {
+                    repo.tree(id, dir, after = after, limit = TREE_PAGE_SIZE)
+                }
+                // A newer load has superseded this one, or the person navigated
+                // away meanwhile: drop the stale answer instead of showing it.
+                if (generation != loadGeneration) return@launch
+                if (rootId != id || path.joinToString("/") != dir) return@launch
+                val page = result.getOrElse {
+                    error = HostFailure.from(it)
+                    entries = emptyList()
+                    loading = false
+                    listingComplete = true
+                    return@launch
+                }
+                folderTotalCount = page.totalCount
+                val fresh = page.entries.filter { seenPaths.add(it.relPath) }
+                collected.addAll(fresh)
+                // Show the first page as soon as it is verified. The host owns
+                // the global order, so appending pages cannot scramble a row
+                // the person is already reading.
+                if (showLoading) entries = collected.toList()
+                loadStates(fresh)
+                if (firstPage) {
+                    loading = false
+                    firstPage = false
+                }
+                if (!page.hasMore) break
+                after = page.nextAfter
+                if (after == null) {
+                    error = HostFailure(
+                        kind = FailureKind.CONTRACT,
+                        title = "The PC stopped the folder listing early",
+                        detail = "It said more rows exist but did not say where to continue. Nothing was changed on the PC or this phone.",
+                        action = "Refresh this folder. If it happens again, export diagnostics from Settings.",
+                        canRetry = true,
+                    )
+                    loading = false
+                    listingComplete = true
+                    return@launch
+                }
             }
+            entries = collected.toList()
+            loading = false
+            listingComplete = true
         }
     }
 
@@ -1386,14 +1433,20 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     // Recompute only when the folder, search, type or order changes; a progress
     // tick or a state refresh must not re-sort 1,000 rows on every frame.
-    val visibleEntries = remember(entries, query, typeFilter, sort, shareSearchActive, shareSearch) {
+    val visibleEntries = remember(entries, query, typeFilter, sort, shareSearchActive, shareSearch, listingComplete) {
         if (shareSearchActive) {
             shareSearch?.first ?: emptyList()
         } else {
-            entries
+            val filtered = entries
                 .filter { needle.isEmpty() || it.name.lowercase().contains(needle) }
                 .filter { it.isDir || matchesType(it) }
-                .sortedWith(
+            if (!listingComplete) {
+                // A partial page is already in the host's global name order.
+                // Applying a recent/size ordering here would be briefly but
+                // visibly wrong because the winning rows may not have arrived.
+                filtered
+            } else {
+                filtered.sortedWith(
                     when (sort) {
                         "recent" -> compareBy<EntryDto> { !it.isDir }.thenByDescending { it.mtime }
                             .thenBy { it.name.lowercase() }
@@ -1402,6 +1455,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         else -> compareBy<EntryDto> { !it.isDir }.thenBy { it.name.lowercase() }
                     },
                 )
+            }
         }
     }
 
@@ -1768,7 +1822,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 onAction = { loadAll() },
             )
 
-            visibleEntries.isEmpty() && sharedShown.isEmpty() && pendingCreates.isEmpty() -> EmptyState(
+            listingComplete && visibleEntries.isEmpty() && sharedShown.isEmpty() && pendingCreates.isEmpty() -> EmptyState(
                 icon = DocIconKind.Folder,
                 title = if (query.isNotBlank() || typeFilter != "all") "Nothing matches" else "This folder is empty",
                 body = if (query.isNotBlank() || typeFilter != "all") {
@@ -1877,16 +1931,26 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                             .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            buildString {
-                                val folders = presentEntries.count { it.isDir }
-                                val files = presentEntries.size - folders
-                                if (folders > 0) append("$folders folder${if (folders == 1) "" else "s"}")
-                                if (folders > 0 && files > 0) append(" · ")
-                                if (files > 0) append("$files document${if (files == 1) "" else "s"}")
+                            if (!listingComplete) {
+                                val total = folderTotalCount
+                                if (total != null && total > entries.size) {
+                                    "Loading folder · ${entries.size} of $total"
+                                } else {
+                                    "Loading folder…"
+                                }
+                            } else {
+                                buildString {
+                                    val folders = presentEntries.count { it.isDir }
+                                    val files = presentEntries.size - folders
+                                    if (folders > 0) append("$folders folder${if (folders == 1) "" else "s"}")
+                                    if (folders > 0 && files > 0) append(" · ")
+                                    if (files > 0) append("$files document${if (files == 1) "" else "s"}")
+                                }
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = DocColors.Faint,
@@ -2009,7 +2073,24 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         }
                     }
                 }
-                    item(key = "footer") { Spacer(Modifier.height(12.dp)) }
+                if (!listingComplete && entries.isNotEmpty()) {
+                    item(key = "listing-progress") {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                "Loading the rest of this folder…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DocColors.Faint,
+                            )
+                        }
+                    }
+                }
+                item(key = "footer") { Spacer(Modifier.height(12.dp)) }
                 }
                 if (pullState.isRefreshing || pullState.progress > 0f) {
                     PullToRefreshContainer(
