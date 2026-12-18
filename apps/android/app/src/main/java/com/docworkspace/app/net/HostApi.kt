@@ -113,8 +113,6 @@ internal object HostApiClientFactory {
         val existing = synchronized(clients) { clients.values.toList() }
         existing.forEach { it.connectionPool.evictAll() }
     }
-
-    internal fun cachedCountForTest(): Int = synchronized(clients) { clients.size }
 }
 
 /**
