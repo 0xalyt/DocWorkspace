@@ -716,6 +716,7 @@ class Repository(
         files.clearAll()
         File(appContext.cacheDir, "thumbs").deleteRecursively()
         ThumbnailMemory.clear()
+        com.docworkspace.app.net.HostApiClientFactory.evictConnections()
     }
 
     suspend fun roots(): Result<List<RootDto>> {
