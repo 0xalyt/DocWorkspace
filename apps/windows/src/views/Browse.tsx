@@ -215,9 +215,7 @@ export function Browse({
   const [shareInventory, setShareInventory] = useState<{
     rootId: string;
     files: Entry[];
-    truncated: boolean;
   } | null>(null);
-  const [shareInventoryLoading, setShareInventoryLoading] = useState(false);
   const [shareInventoryError, setShareInventoryError] = useState<string | null>(null);
   const [shareContentSearch, setShareContentSearch] = useState<{
     rootId: string;
@@ -386,9 +384,11 @@ export function Browse({
   const shareSearching = searchScope === 'share' && query.trim().length > 0;
 
   useEffect(() => {
-    if (!shareSearching || !rootId || shareInventory?.rootId === rootId) return;
+    // Indexed search already matches names and paths. The flat inventory is
+    // only a fallback when that indexed pass cannot run, so ordinary typing
+    // does not first pay for copying every indexed row into the interface.
+    if (!shareSearching || !rootId || shareInventory?.rootId === rootId || !shareContentError) return;
     let cancelled = false;
-    setShareInventoryLoading(true);
     api
       .shareFiles(rootId)
       .then((inventory) => {
@@ -396,21 +396,17 @@ export function Browse({
           setShareInventory({
             rootId,
             files: inventory.files,
-            truncated: inventory.truncated,
           });
           setShareInventoryError(null);
         }
       })
       .catch((e) => {
         if (!cancelled) setShareInventoryError(api.errorText(e));
-      })
-      .finally(() => {
-        if (!cancelled) setShareInventoryLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [rootId, shareInventory?.rootId, shareSearching]);
+  }, [rootId, shareInventory?.rootId, shareSearching, shareContentError]);
 
   // Content search is deliberately debounced: one bounded indexed request after
   // typing pauses, never one filesystem scan per keystroke. Results are keyed by
@@ -422,6 +418,10 @@ export function Browse({
       return;
     }
     const needle = query.trim();
+    // An indexed-search failure belongs to the query that produced it. Clear it
+    // while the next debounced attempt is pending so stale failure evidence does
+    // not start the expensive filename-inventory fallback for a newer query.
+    setShareContentError(null);
     let cancelled = false;
     const timer = window.setTimeout(() => {
       api
@@ -1564,11 +1564,6 @@ export function Browse({
           {shareSearching && activeContentSearch?.truncated ? (
             <Banner tone="warning">
               Many documents match. Showing the first {activeContentSearch.entries.length}; make the search more specific.
-            </Banner>
-          ) : null}
-          {shareSearching && !contentSearchActive && !shareInventoryLoading && shareInventory?.truncated ? (
-            <Banner tone="warning">
-              This share is large, so search is limited to the first {plural(shareInventory.files.length, 'indexed file')}.
             </Banner>
           ) : null}
 

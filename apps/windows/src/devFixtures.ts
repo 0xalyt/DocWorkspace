@@ -706,7 +706,6 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         root_id: String(args.rootId),
         total: files.length,
         total_bytes: files.reduce((sum, entry) => sum + entry.size, 0),
-        truncated: false,
         files,
       };
     }
