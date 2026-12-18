@@ -1614,18 +1614,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 
 ---
 
-## A-78 — Image row thumbnails are derived previews, never document bytes
+## A-78 — Image thumbnails and viewer previews are derived data, never document bytes
 
-**Decision.** The Windows host may render bounded JPEG image previews for approved image files so Windows and Android browsing can scan mixed folders visually without opening originals merely to paint rows. A thumbnail is derived presentation evidence only: it is revision-scoped, hash-checked against the indexed source before rendering, and never treated as the document's authoritative bytes.
+**Decision.** The Windows host may render bounded JPEG image previews for approved image files so Windows and Android can scan mixed folders visually, and Android can look at an image full-screen, without downloading originals merely to paint or inspect them. A thumbnail or viewer preview is derived presentation evidence only: it is revision-scoped, hash-checked against the indexed source before rendering, and never treated as the document's authoritative bytes.
 
 **Why.** The filesystem vision requires browsing without unnecessary download. Fetching every multi-megabyte image just to show a row would make visual browsing expensive, while downloading thumbnails blindly would weaken the product's byte-truth discipline. Host-side rendering is the correct split because the PC already owns the source file and can prove it still matches the index before decoding it.
 
 **Rules.**
 
 - Only image formats the host actually decodes may produce a preview; unsupported, corrupt or over-limit files fall back to the normal type icon without pretending a preview exists.
-- Source bytes, pixel dimensions, output edge and concurrent decode work must remain bounded. Rows use the small thumbnail edge; a single local viewer may use a larger bounded edge. Preview rendering must never become an unbounded memory or CPU surface for a paired device or the local interface.
+- Source bytes, pixel dimensions, output edge and concurrent decode work must remain bounded. Rows use the small thumbnail edge; a single-image viewer may use a larger bounded edge on the local interface or a paired device. Preview rendering must never become an unbounded memory or CPU surface for a paired device or the local interface.
 - The source file is hash-checked against the workspace index before decoding. A mismatch is external-modification evidence, not a thumbnail.
-- Preview cache keys include file id and revision. A preview may be cached because it is derived, but opening, editing, sharing and integrity verification still use the original document path.
+- Preview cache keys include file id, revision and output edge. A preview may be cached because it is derived, but opening externally, editing, sharing and integrity verification still use the original document path. A derived preview shown in a viewer must be labelled as a PC preview rather than a cached copy of the document.
 - Transparency is flattened deliberately onto the workspace paper color before JPEG encoding; transparent pixels must not become black or imply content the source did not have. EXIF orientation is applied before resizing so a preview does not present a rotated version of the source.
 - A verified offline copy may paint its own sampled preview when the PC is unreachable. That local preview is still presentation only and does not relax the original copy's byte verification.
 

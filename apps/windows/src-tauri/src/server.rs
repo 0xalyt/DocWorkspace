@@ -1355,7 +1355,11 @@ enum ThumbRenderFailure {
 /// index before decoding, symlinks stay inside the share, dimensions/bytes are
 /// bounded, and one decode at a time prevents a paired client from turning a
 /// preview pass into a host memory spike.
-async fn file_thumbnail(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {
+async fn file_thumbnail(
+    headers: HeaderMap,
+    AxumPath(file_id): AxumPath<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let device = match authorize(&headers) {
         Ok(id) => id,
         Err(e) => return e.into_response(),
@@ -1392,13 +1396,21 @@ async fn file_thumbnail(headers: HeaderMap, AxumPath(file_id): AxumPath<String>)
         return ApiError::not_allowed("file is outside the approved share").into_response();
     };
 
+    // Rows omit `edge` and keep the small transfer size; a single-image viewer
+    // may request a larger but still bounded derivative. The value is clamped
+    // on the host so a paired client cannot turn this into unbounded work.
+    let edge = q
+        .get("edge")
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(thumbs::THUMBNAIL_EDGE)
+        .clamp(thumbs::MIN_PREVIEW_EDGE, thumbs::MAX_PREVIEW_EDGE);
     let _permit = match thumbs::render_permits().acquire().await {
         Ok(permit) => permit,
         Err(_) => return ApiError::internal("thumbnail rendering is unavailable").into_response(),
     };
     let expected_hash = file.content_hash.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        match thumbs::render_thumbnail(&path) {
+        match thumbs::render_preview(&path, edge) {
             Ok(rendered) if rendered.source_hash == expected_hash => Ok(rendered),
             Ok(rendered) => Err(ThumbRenderFailure::Modified(rendered.source_hash)),
             Err(error) => Err(ThumbRenderFailure::Render(error)),
@@ -1455,6 +1467,10 @@ async fn file_thumbnail(headers: HeaderMap, AxumPath(file_id): AxumPath<String>)
     h.insert(
         "x-content-hash",
         HeaderValue::from_str(&file.content_hash).unwrap_or(HeaderValue::from_static("")),
+    );
+    h.insert(
+        "x-thumbnail-edge",
+        HeaderValue::from_str(&edge.to_string()).unwrap_or(HeaderValue::from_static("0")),
     );
     h.insert(
         "x-thumbnail-width",

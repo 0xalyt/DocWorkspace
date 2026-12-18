@@ -142,6 +142,8 @@ fun HomeScreen(controller: AppController) {
                     rootId = entry.rootId,
                     relPath = entry.relPath,
                     capability = capability,
+                    size = entry.size,
+                    rev = entry.rev,
                 ),
             )
         } else {

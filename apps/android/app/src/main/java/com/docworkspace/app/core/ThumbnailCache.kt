@@ -5,11 +5,17 @@ import java.io.File
 /** Disk layout and bounded retention for derived image thumbnails. */
 object ThumbnailCache {
     const val MAX_BYTES: Long = 24L * 1024 * 1024
+    const val ROW_EDGE: Int = 192
+    const val VIEWER_EDGE: Int = 1280
 
-    fun fileName(fileId: String, rev: Long): String {
+    fun fileName(fileId: String, rev: Long, edge: Int = ROW_EDGE): String {
         val safeId = fileId.map { if (it.isLetterOrDigit() || it == '-') it else '_' }.joinToString("")
-        return "t-$safeId-r$rev.jpg"
+        return "t-$safeId-r$rev-e$edge.jpg"
     }
+
+    /** Compressed previews stay bounded even when a viewer asks for a large edge. */
+    fun maxTransferBytes(edge: Int): Long =
+        if (edge <= ROW_EDGE) 512L * 1024 else 3L * 1024 * 1024
 
     /** Removes least-recently-used thumbnails until the directory is within budget. */
     fun prune(dir: File, maxBytes: Long = MAX_BYTES, nowMs: Long = System.currentTimeMillis()): Int {
