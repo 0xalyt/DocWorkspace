@@ -216,6 +216,7 @@ pub fn run() {
             commands::create_entry,
             commands::index_state,
             commands::share_files,
+            commands::image_thumbnail,
             commands::read_document,
             commands::save_document,
             commands::write_editor_journal,

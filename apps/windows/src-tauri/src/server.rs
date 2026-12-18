@@ -1350,11 +1350,6 @@ enum ThumbRenderFailure {
     Render(thumbs::ThumbError),
 }
 
-fn thumbnail_permits() -> &'static tokio::sync::Semaphore {
-    static PERMITS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
-    PERMITS.get_or_init(|| tokio::sync::Semaphore::new(1))
-}
-
 /// Small derived previews let Android browse image folders without downloading
 /// originals merely to paint rows. The source is still hash-checked against the
 /// index before decoding, symlinks stay inside the share, dimensions/bytes are
@@ -1397,7 +1392,7 @@ async fn file_thumbnail(headers: HeaderMap, AxumPath(file_id): AxumPath<String>)
         return ApiError::not_allowed("file is outside the approved share").into_response();
     };
 
-    let _permit = match thumbnail_permits().acquire().await {
+    let _permit = match thumbs::render_permits().acquire().await {
         Ok(permit) => permit,
         Err(_) => return ApiError::internal("thumbnail rendering is unavailable").into_response(),
     };

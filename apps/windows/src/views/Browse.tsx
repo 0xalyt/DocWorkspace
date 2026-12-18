@@ -128,6 +128,119 @@ function kindLabel(entry: Entry): string {
   return CAPABILITY_LABEL[entry.capability] ?? 'Document';
 }
 
+const rowThumbnailCache = new Map<string, string | null>();
+const ROW_THUMBNAIL_CACHE_MAX = 240;
+
+// One observer serves every row. Creating an observer per row would turn a
+// large image folder into hundreds of browser objects before any image loads.
+const rowVisibilityCallbacks = new WeakMap<Element, () => void>();
+let sharedRowObserver: IntersectionObserver | null = null;
+
+function unobserveRow(node: Element) {
+  rowVisibilityCallbacks.delete(node);
+  sharedRowObserver?.unobserve(node);
+}
+
+function observeRow(node: Element, onVisible: () => void) {
+  if (!('IntersectionObserver' in window)) {
+    onVisible();
+    return () => undefined;
+  }
+  if (!sharedRowObserver) {
+    sharedRowObserver = new IntersectionObserver(
+      (entries) => {
+        for (const item of entries) {
+          if (!item.isIntersecting) continue;
+          const callback = rowVisibilityCallbacks.get(item.target);
+          unobserveRow(item.target);
+          callback?.();
+        }
+      },
+      { rootMargin: '240px' },
+    );
+  }
+  rowVisibilityCallbacks.set(node, onVisible);
+  sharedRowObserver.observe(node);
+  return () => unobserveRow(node);
+}
+
+function cachedRowThumbnail(key: string): string | null | undefined {
+  if (!rowThumbnailCache.has(key)) return undefined;
+  const value = rowThumbnailCache.get(key) ?? null;
+  rowThumbnailCache.delete(key);
+  rowThumbnailCache.set(key, value);
+  return value;
+}
+
+function rememberRowThumbnail(key: string, value: string | null) {
+  rowThumbnailCache.delete(key);
+  rowThumbnailCache.set(key, value);
+  while (rowThumbnailCache.size > ROW_THUMBNAIL_CACHE_MAX) {
+    const oldest = rowThumbnailCache.keys().next().value;
+    if (!oldest) break;
+    rowThumbnailCache.delete(oldest);
+  }
+}
+
+/**
+ * Derived host-rendered image preview. It loads only when the row approaches
+ * the viewport, because a large folder must not decode hundreds of images just
+ * because they exist in the list. Failure falls back to the quiet type glyph;
+ * the preview is never document evidence.
+ */
+function RowVisual({ entry }: { entry: Entry }) {
+  const element = useRef<HTMLSpanElement>(null);
+  const [nearViewport, setNearViewport] = useState(false);
+  const key = entry.file_id ? `${entry.file_id}:${entry.rev}` : null;
+  const [thumbnail, setThumbnail] = useState<string | null>(() => (key ? cachedRowThumbnail(key) ?? null : null));
+
+  useEffect(() => {
+    const node = element.current;
+    if (!node || entry.capability !== 'image' || entry.missing) return;
+    return observeRow(node, () => setNearViewport(true));
+  }, [entry.capability, entry.missing]);
+
+  useEffect(() => {
+    if (!key || !nearViewport || entry.capability !== 'image' || entry.missing) {
+      setThumbnail(null);
+      return;
+    }
+    const cached = cachedRowThumbnail(key);
+    if (cached !== undefined) {
+      setThumbnail(cached);
+      return;
+    }
+    setThumbnail(null);
+    let cancelled = false;
+    void api.imageThumbnail(entry.file_id!)
+      .then((rendered) => {
+        if (cancelled) return;
+        const url = `data:image/jpeg;base64,${rendered.jpeg_base64}`;
+        rememberRowThumbnail(key, url);
+        setThumbnail(url);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        rememberRowThumbnail(key, null);
+        setThumbnail(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.capability, entry.file_id, entry.missing, key, nearViewport]);
+
+  const isImage = entry.kind === 'file' && entry.capability === 'image';
+  return (
+    <span ref={element} className={`icon-box ${entry.kind === 'folder' ? 'folder' : 'file'} ${isImage && thumbnail ? 'image-thumb' : ''}`}>
+      {isImage && thumbnail ? (
+        <img src={thumbnail} alt="" aria-hidden />
+      ) : (
+        <Icon name={entry.kind === 'folder' ? 'folder' : 'file'} size={16} />
+      )}
+    </span>
+  );
+}
+
 function parentOf(relPath: string): string {
   return relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '';
 }
@@ -1902,9 +2015,7 @@ export function Browse({
                       <span className={`row-check ${isSelected ? 'is-on' : ''}`} aria-hidden>
                         {isSelected ? <Icon name="check" size={10} strokeWidth={2.4} /> : null}
                       </span>
-                      <span className={`icon-box ${entry.kind === 'folder' ? 'folder' : 'file'}`}>
-                        <Icon name={entry.kind === 'folder' ? 'folder' : 'file'} size={16} />
-                      </span>
+                      <RowVisual entry={entry} />
                       <span className="item-main">
                         <span className="item-title">{entry.name}</span>
                         {entry.missing ? (
