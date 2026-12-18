@@ -43,6 +43,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.EntryRefresh
 import com.docworkspace.app.core.ExternalEditPolicy
+import com.docworkspace.app.core.FolderPaging
 import com.docworkspace.app.core.FolderStatsFormat
 import com.docworkspace.app.core.LivePollTiming
 import com.docworkspace.app.core.ShareSearch
@@ -116,6 +118,13 @@ private data class PendingExport(
     val expectedSha256: String,
 )
 
+private data class ScrollRestore(
+    val rootId: String,
+    val dir: String,
+    val index: Int,
+    val offset: Int,
+)
+
 /**
  * The daily screen. It always separates two things: what the PC is offering
  * right now, and what this phone can already open without the PC. A failed
@@ -137,6 +146,14 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // be shown, but counts and empty states must wait for completeness.
     var listingComplete by remember { mutableStateOf(true) }
     var folderTotalCount by remember { mutableStateOf<Int?>(null) }
+    var nextPageAfter by remember { mutableStateOf<String?>(null) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var continuationError by remember { mutableStateOf<HostFailure?>(null) }
+    var minimumLoadedCount by remember { mutableStateOf(0) }
+    var loadedLocation by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingScrollRestore by remember { mutableStateOf<ScrollRestore?>(null) }
+    val seenListingPaths = remember { mutableSetOf<String>() }
+    val folderListState = rememberLazyListState()
     // One generation per requested folder load. A slow answer for the folder
     // the person just left must never overwrite the folder they are looking
     // at now, which is how a deleted row used to reappear after a refresh.
@@ -418,64 +435,161 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
     }
 
+    fun needsCompleteListing(): Boolean =
+        FolderPaging.requiresCompleteListing(query, typeFilter, sort, searchScope == "share" && query.isNotBlank())
+
+    fun failListing(generation: Int, failure: HostFailure, preserveLoadedRows: Boolean = false) {
+        if (generation != loadGeneration) return
+        if (preserveLoadedRows) {
+            continuationError = failure
+            loadingMore = false
+            return
+        }
+        error = failure
+        entries = emptyList()
+        loading = false
+        loadingMore = false
+        listingComplete = true
+        nextPageAfter = null
+        pendingScrollRestore = null
+    }
+
+    fun continueListing(id: String, dir: String) {
+        if (loadingMore || listingComplete) return
+        val generation = loadGeneration
+        loadingMore = true
+        scope.launch {
+            while (generation == loadGeneration && !listingComplete) {
+                if (rootId != id || path.joinToString("/") != dir) break
+                val after = nextPageAfter
+                if (after == null) {
+                    failListing(
+                        generation,
+                        HostFailure(
+                            kind = FailureKind.CONTRACT,
+                            title = "The PC stopped the folder listing early",
+                            detail = "It said more rows exist but did not say where to continue. Nothing was changed on the PC or this phone.",
+                            action = "Refresh this folder. If it happens again, export diagnostics from Settings.",
+                            canRetry = true,
+                        ),
+                        preserveLoadedRows = true,
+                    )
+                    break
+                }
+                val result = withContext(Dispatchers.IO) {
+                    repo.tree(id, dir, after = after, limit = TREE_PAGE_SIZE)
+                }
+                if (generation != loadGeneration) break
+                if (rootId != id || path.joinToString("/") != dir) break
+                val page = result.getOrElse {
+                    failListing(generation, HostFailure.from(it), preserveLoadedRows = true)
+                    return@launch
+                }
+                folderTotalCount = page.totalCount
+                val fresh = page.entries.filter { seenListingPaths.add(it.relPath) }
+                entries = entries + fresh
+                continuationError = null
+                loadStates(fresh)
+                if (!page.hasMore) {
+                    listingComplete = true
+                    nextPageAfter = null
+                } else {
+                    nextPageAfter = page.nextAfter
+                }
+                // Ordinary Name browsing fetches exactly the next visible page.
+                // Filters and Recent/Size ordering need complete evidence, while
+                // a refresh first restores however many pages were already on
+                // screen so a deep reader is not thrown back to the first page.
+                if (!needsCompleteListing() && entries.size >= minimumLoadedCount) break
+            }
+            if (generation == loadGeneration) loadingMore = false
+        }
+    }
+
     fun loadDir(id: String, dir: String, showLoading: Boolean = true): kotlinx.coroutines.Job {
         val generation = ++loadGeneration
+        val sameListing = loadedLocation == (id to dir)
+        val previouslyLoaded = if (sameListing) entries.size else 0
+        pendingScrollRestore = if (sameListing && entries.isNotEmpty()) {
+            ScrollRestore(
+                rootId = id,
+                dir = dir,
+                index = folderListState.firstVisibleItemIndex,
+                offset = folderListState.firstVisibleItemScrollOffset,
+            )
+        } else {
+            null
+        }
         if (showLoading) loading = true
         error = null
         if (showLoading) entries = emptyList()
         listingComplete = false
         folderTotalCount = null
+        nextPageAfter = null
+        continuationError = null
+        // The first page is in flight too. A deep-scroll continuation must not
+        // race ahead of it and mistake the missing cursor for a broken contract.
+        loadingMore = true
+        minimumLoadedCount = previouslyLoaded
+        seenListingPaths.clear()
         return scope.launch {
-            val collected = mutableListOf<EntryDto>()
-            val seenPaths = mutableSetOf<String>()
-            var after: String? = null
-            var firstPage = true
-            while (true) {
-                val result = withContext(Dispatchers.IO) {
-                    repo.tree(id, dir, after = after, limit = TREE_PAGE_SIZE)
-                }
-                // A newer load has superseded this one, or the person navigated
-                // away meanwhile: drop the stale answer instead of showing it.
-                if (generation != loadGeneration) return@launch
-                if (rootId != id || path.joinToString("/") != dir) return@launch
-                val page = result.getOrElse {
-                    error = HostFailure.from(it)
-                    entries = emptyList()
-                    loading = false
-                    listingComplete = true
-                    return@launch
-                }
-                folderTotalCount = page.totalCount
-                val fresh = page.entries.filter { seenPaths.add(it.relPath) }
-                collected.addAll(fresh)
-                // Show the first page as soon as it is verified. The host owns
-                // the global order, so appending pages cannot scramble a row
-                // the person is already reading.
-                if (showLoading) entries = collected.toList()
-                loadStates(fresh)
-                if (firstPage) {
-                    loading = false
-                    firstPage = false
-                }
-                if (!page.hasMore) break
-                after = page.nextAfter
-                if (after == null) {
-                    error = HostFailure(
-                        kind = FailureKind.CONTRACT,
-                        title = "The PC stopped the folder listing early",
-                        detail = "It said more rows exist but did not say where to continue. Nothing was changed on the PC or this phone.",
-                        action = "Refresh this folder. If it happens again, export diagnostics from Settings.",
-                        canRetry = true,
-                    )
-                    loading = false
-                    listingComplete = true
-                    return@launch
-                }
+            val result = withContext(Dispatchers.IO) {
+                repo.tree(id, dir, after = null, limit = TREE_PAGE_SIZE)
             }
-            entries = collected.toList()
+            // A newer load has superseded this one, or the person navigated
+            // away meanwhile: drop the stale answer instead of showing it.
+            if (generation != loadGeneration) return@launch
+            if (rootId != id || path.joinToString("/") != dir) return@launch
+            val page = result.getOrElse {
+                failListing(generation, HostFailure.from(it))
+                return@launch
+            }
+            folderTotalCount = page.totalCount
+            val fresh = page.entries.filter { seenListingPaths.add(it.relPath) }
+            entries = fresh
+            loadedLocation = id to dir
+            loadStates(fresh)
             loading = false
-            listingComplete = true
+            loadingMore = false
+            if (!page.hasMore) {
+                listingComplete = true
+                nextPageAfter = null
+            } else {
+                nextPageAfter = page.nextAfter
+                if (needsCompleteListing() || minimumLoadedCount > fresh.size) continueListing(id, dir)
+            }
         }
+    }
+
+    // Name order is already the host's global page order, so it can be lazy.
+    // Once the person asks for a local filter or an ordering the host does not
+    // own, truthful results require the rest of the folder; load it then rather
+    // than making every casual browse pay that cost.
+    LaunchedEffect(query, typeFilter, sort, listingComplete, rootId, path) {
+        val id = rootId
+        if (id != null && needsCompleteListing() && !listingComplete) {
+            continueListing(id, path.joinToString("/"))
+        }
+    }
+
+    // Reloading for a live change must not throw a deep reader back to the end
+    // of the first page. Wait until the previously loaded depth is present and
+    // composed, then restore the exact lazy-list position captured before reload.
+    LaunchedEffect(entries.size, minimumLoadedCount, listingComplete, loadingMore) {
+        val restore = pendingScrollRestore ?: return@LaunchedEffect
+        // While any page is in flight the visible list still contains the old
+        // evidence. Restoring then would consume the saved position before the
+        // shortened first page had even arrived.
+        if (loadingMore) return@LaunchedEffect
+        if (entries.size < minimumLoadedCount && !listingComplete) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        if (restore.rootId == rootId && restore.dir == path.joinToString("/") &&
+            restore.index < folderListState.layoutInfo.totalItemsCount
+        ) {
+            folderListState.scrollToItem(restore.index, restore.offset)
+        }
+        pendingScrollRestore = null
     }
 
     fun loadAll() {
@@ -2134,6 +2248,19 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         pullState.endRefresh()
                     }
                 }
+                val nearListingEnd by remember {
+                    derivedStateOf {
+                        val layoutInfo = folderListState.layoutInfo
+                        val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        layoutInfo.totalItemsCount > 0 && lastVisible >= layoutInfo.totalItemsCount - FolderPaging.PREFETCH_REMAINING_ITEMS
+                    }
+                }
+                LaunchedEffect(nearListingEnd, listingComplete, nextPageAfter, query, typeFilter, sort, rootId, path) {
+                    val id = rootId
+                    if (nearListingEnd && id != null && !listingComplete) {
+                        continueListing(id, path.joinToString("/"))
+                    }
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -2141,6 +2268,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 ) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
+                    state = folderListState,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                 if (pendingCreates.isNotEmpty()) {
@@ -2213,9 +2341,15 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             if (!listingComplete) {
                                 val total = folderTotalCount
                                 if (total != null && total > entries.size) {
-                                    "Loading folder · ${entries.size} of $total"
-                                } else {
+                                    if (loadingMore || needsCompleteListing()) {
+                                        "Loading folder · ${entries.size} of $total"
+                                    } else {
+                                        "${entries.size} of $total shown"
+                                    }
+                                } else if (loadingMore || needsCompleteListing()) {
                                     "Loading folder…"
+                                } else {
+                                    "More of this folder is available"
                                 }
                             } else {
                                 buildString {
@@ -2349,18 +2483,42 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 }
                 if (!listingComplete && entries.isNotEmpty()) {
                     item(key = "listing-progress") {
-                        Row(
+                        val pageFailure = continuationError
+                        Column(
                             Modifier
                                 .fillMaxWidth()
                                 .semantics { liveRegion = LiveRegionMode.Polite }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(
-                                "Loading the rest of this folder…",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DocColors.Faint,
-                            )
+                            if (pageFailure != null) {
+                                Text(
+                                    "The rest of this folder could not load.",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DocColors.Warning,
+                                )
+                                Text(
+                                    pageFailure.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DocColors.Faint,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                QuietButton("Try again") {
+                                    continuationError = null
+                                    rootId?.let { continueListing(it, path.joinToString("/")) }
+                                }
+                            } else {
+                                Text(
+                                    if (loadingMore || needsCompleteListing()) {
+                                        "Loading more of this folder…"
+                                    } else {
+                                        "More rows load as you reach them"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DocColors.Faint,
+                                )
+                            }
                         }
                     }
                 }

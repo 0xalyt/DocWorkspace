@@ -478,7 +478,7 @@ struct TreeQuery {
 }
 
 const TREE_PAGE_MAX: usize = 1_000;
-const TREE_SNAPSHOT_TTL: Duration = Duration::from_secs(30);
+const TREE_SNAPSHOT_TTL: Duration = Duration::from_secs(300);
 const TREE_SNAPSHOT_MAX_FOLDERS: usize = 4;
 const TREE_SNAPSHOT_MAX_ENTRIES: usize = 100_000;
 type TreeSortKey = (u8, String, String);
