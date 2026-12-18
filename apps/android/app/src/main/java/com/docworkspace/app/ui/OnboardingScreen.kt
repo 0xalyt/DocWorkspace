@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -76,10 +77,21 @@ import kotlinx.coroutines.withContext
  * every move, so an interrupted setup resumes where it stopped.
  */
 @Composable
-fun OnboardingScreen(controller: AppController) {
+fun OnboardingScreen(controller: AppController, pairingRecovery: Boolean = false) {
+    if (pairingRecovery) {
+        BackHandler { controller.cancelPairingRecovery() }
+    }
     val start = remember { controller.onboardingStep() }
     var step by remember {
-        mutableStateOf(if (start == OnboardingStep.DONE) OnboardingStep.READY else start)
+        mutableStateOf(
+            if (pairingRecovery) {
+                OnboardingStep.CONNECT
+            } else if (start == OnboardingStep.DONE) {
+                OnboardingStep.READY
+            } else {
+                start
+            },
+        )
     }
     var pairedHost by remember { mutableStateOf(controller.host) }
     var startWithManual by remember { mutableStateOf(false) }
@@ -111,6 +123,8 @@ fun OnboardingScreen(controller: AppController) {
                     OnboardingStep.CONNECT -> PairPage(
                         controller = controller,
                         startWithManual = startWithManual,
+                        pairingRecovery = pairingRecovery,
+                        onCancel = if (pairingRecovery) controller::cancelPairingRecovery else null,
                         onPaired = { host ->
                             pairedHost = host
                             go(OnboardingStep.READY)
@@ -120,7 +134,10 @@ fun OnboardingScreen(controller: AppController) {
                     OnboardingStep.READY, OnboardingStep.DONE -> ReadyPage(
                         controller = controller,
                         host = pairedHost ?: controller.host,
-                        onOpen = { controller.completeIntro() },
+                        pairingRecovery = pairingRecovery,
+                        onOpen = {
+                            if (pairingRecovery) controller.finishPairingRecovery() else controller.completeIntro()
+                        },
                     )
                 }
             }
@@ -322,6 +339,8 @@ private fun PrepLine(icon: DocIconKind, text: String) {
 private fun PairPage(
     controller: AppController,
     startWithManual: Boolean = false,
+    pairingRecovery: Boolean = false,
+    onCancel: (() -> Unit)? = null,
     onPaired: (HostEntity) -> Unit,
 ) {
     val context = LocalContext.current
@@ -435,14 +454,18 @@ private fun PairPage(
         BrandLockup()
         Spacer(Modifier.height(22.dp))
         Text(
-            "Pair with your PC",
+            if (pairingRecovery) "Pair again with your PC" else "Pair with your PC",
             style = MaterialTheme.typography.displaySmall,
             color = DocColors.Foreground,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "Your files stay on the PC. Pairing links this phone to that one machine — " +
-                "no DocWorkspace account or cloud copy.",
+            if (pairingRecovery) {
+                "Only the key the PC uses to trust this phone is replaced. Offline copies, drafts and saved routes stay here."
+            } else {
+                "Your files stay on the PC. Pairing links this phone to that one machine — " +
+                    "no DocWorkspace account or cloud copy."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = DocColors.Muted,
         )
@@ -696,6 +719,12 @@ private fun PairPage(
                 color = DocColors.Faint,
             )
         }
+        if (onCancel != null) {
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                QuietButton("Not now", enabled = !busy, onClick = onCancel)
+            }
+        }
         Spacer(Modifier.height(12.dp))
     }
 
@@ -747,7 +776,12 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-private fun ReadyPage(controller: AppController, host: HostEntity?, onOpen: () -> Unit) {
+private fun ReadyPage(
+    controller: AppController,
+    host: HostEntity?,
+    pairingRecovery: Boolean,
+    onOpen: () -> Unit,
+) {
     var sharedFolders by remember(host?.id) { mutableStateOf<Int?>(null) }
     var foldersChecked by remember(host?.id) { mutableStateOf(false) }
 
@@ -784,8 +818,12 @@ private fun ReadyPage(controller: AppController, host: HostEntity?, onOpen: () -
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "This phone is paired. Home shows the connection, your recent documents and " +
-                "anything waiting to sync.",
+            if (pairingRecovery) {
+                "This phone is paired again. Offline copies, drafts and saved routes were kept."
+            } else {
+                "This phone is paired. Home shows the connection, your recent documents and " +
+                    "anything waiting to sync."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = DocColors.Muted,
         )
@@ -858,7 +896,11 @@ private fun ReadyPage(controller: AppController, host: HostEntity?, onOpen: () -
         }
 
         Spacer(Modifier.height(20.dp))
-        PrimaryButton("Open my workspace", Modifier.fillMaxWidth(), onClick = onOpen)
+        PrimaryButton(
+            if (pairingRecovery) "Back to my workspace" else "Open my workspace",
+            Modifier.fillMaxWidth(),
+            onClick = onOpen,
+        )
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.Top) {
             DocIcon(DocIconKind.Shield, DocColors.Faint, size = 14.dp)

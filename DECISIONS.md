@@ -1537,3 +1537,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Detection happens after the verified local copy exists; the file listing does not download every unknown file just to classify it.
 - A successful detection may open the native text editor with the share's real edit permission; it does not mutate bytes or change host metadata by itself.
 - UTF-16, malformed UTF-8 and control-bearing binary content remain external-edit formats. That is a truthful limitation, not a failed parse hidden from the person.
+
+---
+
+## A-73 — Credential repair must not destroy or redirect offline work
+
+**Decision.** Android may re-pair a revoked credential only with the same host id and the same pinned certificate already associated with its preserved cache, drafts, routes and conflicts. The pairing row is replaced atomically; it is never cleared first. A different workspace or changed certificate is refused instead of silently inheriting local work.
+
+**Why.** Access refusal previously pushed the person toward unpairing, which deliberately deleted offline documents, drafts and copies. That made a recoverable credential problem destructive and could strand unsent work. At the same time, preserving bytes must not weaken identity: a scan of another PC or a changed certificate is not proof that old local work now belongs to that endpoint.
+
+**Rules.**
+
+- Validate the unauthenticated health identity before spending the one-time pairing code; a wrong PC or changed certificate must not consume a valid code.
+- Re-pairing may replace only the device credential for the same pinned workspace. It must not wipe cache entries, drafts, outbox rows, conflicts, saved routes or manual route evidence.
+- Manual routes, hidden routes and interface metadata survive credential repair; fresh PC-reported routes merge into them without resurrecting hidden routes.
+- A different host id is not a repair. A changed certificate is a new trust decision and must not be silently trusted merely because the host id matches.

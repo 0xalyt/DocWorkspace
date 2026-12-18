@@ -110,6 +110,9 @@ class AppController(
 
     var host by mutableStateOf<HostEntity?>(null)
         private set
+    /** Focused re-pairing flow for a revoked credential. Local copies stay in place underneath it. */
+    var pairingRecovery by mutableStateOf(false)
+        private set
     /** False only until the first durable pairing lookup has finished; a null host before then is unknown, not proof of a new phone. */
     var hostLoaded by mutableStateOf(false)
         private set
@@ -325,6 +328,20 @@ class AppController(
 
     fun rememberOnboardingStep(step: OnboardingStep) {
         prefs.edit().putString(OnboardingFlow.STEP_KEY, OnboardingFlow.storedValue(step)).apply()
+    }
+
+    fun startPairingRecovery() {
+        pairingRecovery = true
+    }
+
+    fun cancelPairingRecovery() {
+        pairingRecovery = false
+    }
+
+    fun finishPairingRecovery() {
+        pairingRecovery = false
+        completeIntro()
+        showTransient("Paired again — phone copies kept")
     }
 
     /** Called only after the PC issued a token and the workspace is usable. */
