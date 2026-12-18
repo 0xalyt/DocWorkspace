@@ -1626,7 +1626,7 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Only image formats the host actually decodes may produce a preview; unsupported, corrupt or over-limit files fall back to the normal type icon without pretending a preview exists.
 - Source bytes, pixel dimensions, output edge and concurrent decode work must remain bounded. Rows use the small thumbnail edge; a single-image viewer may use a larger bounded edge on the local interface or a paired device. Preview rendering must never become an unbounded memory or CPU surface for a paired device or the local interface.
 - The source file is hash-checked against the workspace index before decoding. A mismatch is external-modification evidence, not a thumbnail.
-- Preview cache keys include file id, revision and output edge. A preview may be cached because it is derived, but opening externally, editing, sharing and integrity verification still use the original document path. A derived preview shown in a viewer must be labelled as a PC preview rather than a cached copy of the document.
+- Android preview cache keys include file id, revision and output edge; host rendering cache keys are defined in A-81. A preview may be cached because it is derived, but opening externally, editing, sharing and integrity verification still use the original document path. A derived preview shown in a viewer must be labelled as a PC preview rather than a cached copy of the document.
 - A viewer may paint an already materialized smaller revision-scoped preview while the larger edge is prepared, but it must say when detail is still being prepared and must never treat that quick derivative as original bytes.
 - Transparency is flattened deliberately onto the workspace paper color before JPEG encoding; transparent pixels must not become black or imply content the source did not have. EXIF orientation is applied before resizing so a preview does not present a rotated version of the source.
 - A verified offline copy may paint its own sampled preview when the PC is unreachable. That local preview is still presentation only and does not relax the original copy's byte verification.
@@ -1659,3 +1659,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Do not reintroduce unrelated amber folds, gradients, stock document icons or one-off platform marks. If the mark evolves, change the shared generator and regenerate every platform asset together.
 - The mark must remain legible as a silhouette at 16 px and under Android adaptive circular masks; fine lines, text and photographic texture do not belong in it.
 - Android's unavoidable platform launch surface is not a product splash screen. Do not add a second branded waiting screen; use product-shaped loading skeletons that preserve the shell layout when data is genuinely unknown.
+
+---
+
+## A-81 — Host image derivatives are keyed by exact source bytes and die with live sources
+
+**Decision.** The Windows host may persist bounded JPEG derivatives in its application data directory, keyed by renderer version, exact BLAKE3 source hash and output edge. Writes use unique staging plus atomic promotion, the cache is bounded at 96 MiB with FIFO eviction, and entries whose hashes are no longer live in any approved share are pruned after scans that observe changes or removals, and when roots are removed.
+
+**Why.** Large image decoding is expensive and the same file is naturally shown as a row thumbnail, details preview and full viewer preview. Re-rendering it on every paint makes both the Windows interface and paired Android devices feel slow. Exact source bytes, not path/name/revision alone, are the correct cache identity because the derivative depends on those bytes; when identical bytes return, the identical derivative is still truthful. Live-source pruning prevents a hidden cache lifetime for image bytes after the user deletes the source.
+
+**Rules.**
+
+- A cache lookup must never replace the live-source hash check. Production rendering still reads the current source bytes, hashes them, and only then may use a derivative stored under that exact hash.
+- Cache hits must be validated as bounded JPEG dimensions; corrupt cache entries are deleted and rendered again rather than becoming user-facing failures.
+- Renderer-versioned keys are mandatory when visual output changes materially. Do not silently reuse bytes produced by a different orientation, alpha, resizing or encoding pipeline.
+- Cache pruning and eviction failures are non-fatal to scanning or preview rendering, but the cache must never be allowed to grow without a bound.
+- Cached derivatives remain presentation data only. They must not be used for editing, export, external handoff or integrity evidence.

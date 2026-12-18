@@ -13,6 +13,10 @@ pub const MIN_PREVIEW_EDGE: u32 = 32;
 pub const MAX_PREVIEW_EDGE: u32 = 1600;
 pub const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_SOURCE_PIXELS: u64 = 64_000_000;
+pub const PREVIEW_CACHE_MAX_BYTES: u64 = 96 * 1024 * 1024;
+// Derived bytes depend on the renderer as well as the source and edge. Bump
+// this when resizing, orientation, alpha or JPEG encoding changes materially.
+const PREVIEW_CACHE_VERSION: u8 = 1;
 
 /// Host decode work is serialized across the phone API and the local Windows
 /// interface. A folder full of large images must not turn preview rendering
@@ -206,10 +210,7 @@ fn reader_for_bytes<'a>(
     Ok(reader)
 }
 
-/// Decode, resize and encode one immutable source snapshot. The returned
-/// `source_hash` is the hash of the exact bytes that were decoded, so the
-/// caller can prove the preview still matches the workspace index.
-pub fn render_preview(path: &Path, edge: u32) -> Result<RenderedThumb, ThumbError> {
+fn read_source(path: &Path) -> Result<(Vec<u8>, String), ThumbError> {
     let metadata = std::fs::metadata(path).map_err(|_| ThumbError::ReadFailed)?;
     if metadata.len() == 0 || metadata.len() > MAX_SOURCE_BYTES {
         return Err(ThumbError::TooLarge);
@@ -222,7 +223,213 @@ pub fn render_preview(path: &Path, edge: u32) -> Result<RenderedThumb, ThumbErro
         return Err(ThumbError::TooLarge);
     }
     let source_hash = crate::util::blake3_hex(&source_bytes);
+    Ok((source_bytes, source_hash))
+}
 
+fn cache_dir() -> std::path::PathBuf {
+    crate::db::data_dir().join("preview-cache")
+}
+
+fn cache_file(source_hash: &str, edge: u32) -> std::path::PathBuf {
+    cache_dir().join(format!(
+        "v{PREVIEW_CACHE_VERSION}-{source_hash}-e{edge}.jpg"
+    ))
+}
+
+fn cached_preview(source_hash: &str, edge: u32) -> Option<RenderedThumb> {
+    let path = cache_file(source_hash, edge);
+    let bytes = std::fs::read(&path).ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > 4 * 1024 * 1024 {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes.as_slice()))
+        .with_guessed_format()
+        .ok()?;
+    if reader.format() != Some(image::ImageFormat::Jpeg) {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    let (width, height) = reader.into_dimensions().ok()?;
+    if width == 0 || height == 0 || width > edge || height > edge {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    Some(RenderedThumb {
+        bytes,
+        width,
+        height,
+        source_hash: source_hash.to_string(),
+    })
+}
+
+fn store_cached_preview(source_hash: &str, edge: u32, bytes: &[u8]) {
+    let dir = cache_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let target = cache_file(source_hash, edge);
+    let staging = dir.join(format!(
+        ".{}.{}.tmp",
+        target.file_name().unwrap_or_default().to_string_lossy(),
+        uuid::Uuid::now_v7()
+    ));
+    if std::fs::write(&staging, bytes).is_err() {
+        let _ = std::fs::remove_file(&staging);
+        return;
+    }
+    if std::fs::rename(&staging, &target).is_err() {
+        let _ = std::fs::remove_file(&staging);
+        return;
+    }
+
+    // Bounded FIFO eviction. Hits do not rewrite timestamps; correctness does
+    // not depend on which derivative survives, only on the cache never becoming
+    // unbounded derived data beneath the host profile. A crashed process can
+    // leave a hidden staging fragment; old fragments are never evidence.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.filter_map(|entry| entry.ok()) {
+            let name = entry.file_name();
+            let is_stale_staging = name.to_string_lossy().contains(".tmp")
+                && entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .map(|modified| {
+                        modified
+                            .elapsed()
+                            .map(|age| age > std::time::Duration::from_secs(10 * 60))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+            if is_stale_staging {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let mut files: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    if path.extension().and_then(|value| value.to_str()) != Some("jpg") {
+                        return None;
+                    }
+                    let metadata = entry.metadata().ok()?;
+                    Some((
+                        path,
+                        metadata.len(),
+                        metadata
+                            .modified()
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by_key(|(_, _, modified)| *modified);
+    let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
+    for (path, len, _) in files {
+        if total <= PREVIEW_CACHE_MAX_BYTES {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+fn cache_hash_from_file_name(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".jpg")?;
+    let mut parts = stem.split('-');
+    if parts.next()? != format!("v{PREVIEW_CACHE_VERSION}") {
+        return None;
+    }
+    let hash = parts.next()?;
+    let edge = parts.next()?.strip_prefix('e')?;
+    if parts.next().is_some()
+        || edge.is_empty()
+        || !edge.bytes().all(|byte| byte.is_ascii_digit())
+        || hash.len() != 64
+        || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(hash)
+}
+
+/// Removes derived previews whose source bytes are no longer live in any
+/// approved share. Cache bytes must never become a second, hidden lifetime for
+/// a deleted image; re-rendering a restored file is cheap compared with that.
+pub fn prune_cache_to_live_sources() {
+    let Some(db) = crate::db::try_db() else {
+        return;
+    };
+    let live: std::collections::HashSet<String> = {
+        let conn = db.conn();
+        let Ok(mut statement) = conn.prepare(
+            "SELECT DISTINCT content_hash FROM files WHERE deleted = 0 AND content_hash <> ''",
+        ) else {
+            return;
+        };
+        let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) else {
+            return;
+        };
+        rows.filter_map(|row| row.ok()).collect()
+    };
+    prune_cache_dir_to_live_sources(&cache_dir(), &live);
+}
+
+fn prune_cache_dir_to_live_sources(dir: &Path, live: &std::collections::HashSet<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        // This directory is dedicated to renderer output. A JPEG whose name is
+        // not a current-version cache key is stale implementation residue, not
+        // user data, so it does not get to stay behind merely because it is
+        // unparsable.
+        let keep = cache_hash_from_file_name(name)
+            .map(|hash| live.contains(hash))
+            .unwrap_or(false);
+        if !keep {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Decode, resize and encode one immutable source snapshot without consulting
+/// the derivative cache. Tests use this as the uncached baseline; production
+/// callers use `render_preview_cached`.
+#[cfg(test)]
+pub fn render_preview(path: &Path, edge: u32) -> Result<RenderedThumb, ThumbError> {
+    let (source_bytes, source_hash) = read_source(path)?;
+    render_preview_bytes(path, source_bytes, source_hash, edge)
+}
+
+/// Returns a derivative for the exact indexed source hash when one has already
+/// been rendered. Cache validation is cheap header parsing only; the BLAKE3 key
+/// is the correctness boundary, and a corrupt hit is deleted and rendered again.
+pub fn render_preview_cached(path: &Path, edge: u32) -> Result<RenderedThumb, ThumbError> {
+    let (source_bytes, source_hash) = read_source(path)?;
+    if let Some(cached) = cached_preview(&source_hash, edge) {
+        return Ok(cached);
+    }
+    let rendered = render_preview_bytes(path, source_bytes, source_hash.clone(), edge)?;
+    store_cached_preview(&source_hash, edge, &rendered.bytes);
+    Ok(rendered)
+}
+
+fn render_preview_bytes(
+    path: &Path,
+    source_bytes: Vec<u8>,
+    source_hash: String,
+    edge: u32,
+) -> Result<RenderedThumb, ThumbError> {
     let dimensions_reader = reader_for_bytes(source_bytes.as_slice(), path)?;
     if !supported_format(dimensions_reader.format()) {
         return Err(ThumbError::Unsupported);
@@ -377,6 +584,121 @@ mod tests {
             .unwrap();
         let rendered = render_preview(&path, 384).unwrap();
         assert_eq!((rendered.width, rendered.height), (384, 192));
+    }
+
+    #[test]
+    fn cache_file_names_expose_only_the_current_versioned_hash_key() {
+        let hash = "a".repeat(64);
+        assert_eq!(
+            cache_hash_from_file_name(&format!("v{PREVIEW_CACHE_VERSION}-{hash}-e192.jpg")),
+            Some(hash.as_str())
+        );
+        assert_eq!(cache_hash_from_file_name("v0-aaaaaaaa-e192.jpg"), None);
+        assert_eq!(cache_hash_from_file_name("preview.jpg"), None);
+        assert_eq!(
+            cache_hash_from_file_name(&format!("v{PREVIEW_CACHE_VERSION}-{hash}-e192-extra.jpg")),
+            None
+        );
+    }
+
+    #[test]
+    fn deleted_source_hashes_do_not_keep_derived_cache_lifetime() {
+        let dir = test_dir("cache-prune");
+        let live_hash = "b".repeat(64);
+        let deleted_hash = "c".repeat(64);
+        for hash in [&live_hash, &deleted_hash] {
+            std::fs::write(
+                dir.join(format!("v{PREVIEW_CACHE_VERSION}-{hash}-e192.jpg")),
+                b"jpeg",
+            )
+            .unwrap();
+        }
+        std::fs::write(dir.join("stale-preview.jpg"), b"jpeg").unwrap();
+        let live = std::collections::HashSet::from([live_hash.clone()]);
+        prune_cache_dir_to_live_sources(&dir, &live);
+        assert!(dir
+            .join(format!("v{PREVIEW_CACHE_VERSION}-{live_hash}-e192.jpg"))
+            .is_file());
+        assert!(!dir
+            .join(format!("v{PREVIEW_CACHE_VERSION}-{deleted_hash}-e192.jpg"))
+            .exists());
+        assert!(!dir.join("stale-preview.jpg").exists());
+    }
+
+    #[test]
+    fn cached_preview_is_hash_and_edge_scoped() {
+        let dir = test_dir("cache-scoped");
+        let path = dir.join("scoped.png");
+        image::RgbImage::from_pixel(320, 160, image::Rgb([41, 92, 143]))
+            .save(&path)
+            .unwrap();
+        let first = render_preview_cached(&path, THUMBNAIL_EDGE).unwrap();
+        let small_cache = cache_file(&first.source_hash, THUMBNAIL_EDGE);
+        assert!(small_cache.is_file());
+        let second = render_preview_cached(&path, THUMBNAIL_EDGE).unwrap();
+        assert_eq!(first.bytes, second.bytes);
+
+        let large = render_preview_cached(&path, 384).unwrap();
+        assert_eq!((large.width, large.height), (384, 192));
+        assert!(cache_file(&first.source_hash, 384).is_file());
+        assert_ne!(small_cache, cache_file(&first.source_hash, 384));
+    }
+
+    #[test]
+    fn corrupt_cached_preview_is_deleted_and_rendered_again() {
+        let dir = test_dir("cache-corrupt");
+        let path = dir.join("corrupt-cache.png");
+        image::RgbImage::from_pixel(300, 180, image::Rgb([120, 40, 90]))
+            .save(&path)
+            .unwrap();
+        let first = render_preview_cached(&path, THUMBNAIL_EDGE).unwrap();
+        let target = cache_file(&first.source_hash, THUMBNAIL_EDGE);
+        std::fs::write(&target, b"not a jpeg").unwrap();
+        let repaired = render_preview_cached(&path, THUMBNAIL_EDGE).unwrap();
+        assert_eq!(first.bytes, repaired.bytes);
+        assert_eq!(&std::fs::read(&target).unwrap()[..2], &[0xff, 0xd8]);
+    }
+
+    #[test]
+    #[ignore = "wall-clock probe: run explicitly with --ignored --nocapture"]
+    fn preview_cache_probe() {
+        let dir = test_dir("cache-probe");
+        let path = dir.join("large-photo.png");
+        // High-frequency deterministic pixels keep the PNG photograph-sized;
+        // a flat or smoothly repeating fixture would make the cache-hit hash
+        // cost look unrealistically small.
+        let image = image::RgbImage::from_fn(2400, 1600, |x, y| {
+            let seed = x
+                .wrapping_mul(2_654_435_761)
+                .wrapping_add(y.wrapping_mul(2_246_822_519))
+                .wrapping_add(3_266_489_917);
+            image::Rgb([
+                (seed & 0xff) as u8,
+                ((seed >> 8) & 0xff) as u8,
+                ((seed >> 16) & 0xff) as u8,
+            ])
+        });
+        image.save(&path).unwrap();
+        let source_hash = crate::util::blake3_hex(&std::fs::read(&path).unwrap());
+        let _ = std::fs::remove_file(cache_file(&source_hash, 1280));
+
+        let time = |mut f: Box<dyn FnMut() -> usize>| -> Vec<f64> {
+            (0..5)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    let bytes = f();
+                    assert!(bytes > 1000);
+                    start.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect()
+        };
+        let uncached = time(Box::new(|| render_preview(&path, 1280).unwrap().bytes.len()));
+        let miss = render_preview_cached(&path, 1280).unwrap().bytes.len();
+        assert!(miss > 1000);
+        let hits = time(Box::new(|| render_preview_cached(&path, 1280).unwrap().bytes.len()));
+        println!(
+            "preview cache probe: uncached_ms={uncached:?} cached_hit_ms={hits:?}",
+        );
     }
 
     #[test]

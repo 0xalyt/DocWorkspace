@@ -1410,7 +1410,7 @@ async fn file_thumbnail(
     };
     let expected_hash = file.content_hash.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        match thumbs::render_preview(&path, edge) {
+        match thumbs::render_preview_cached(&path, edge) {
             Ok(rendered) if rendered.source_hash == expected_hash => Ok(rendered),
             Ok(rendered) => Err(ThumbRenderFailure::Modified(rendered.source_hash)),
             Err(error) => Err(ThumbRenderFailure::Render(error)),
