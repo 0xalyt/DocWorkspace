@@ -116,6 +116,41 @@ describe('Windows editor autosave', () => {
     await expect(resultPromise).resolves.toBe(false);
     await waitFor(() => expect(screen.getByText('Will save automatically')).toBeTruthy());
   });
+
+  it('marks ordinary dirty text as autosave-safe rather than a close decision', async () => {
+    const onDirtyChange = vi.fn();
+    render(
+      <Editor doc={documentView} onUpdate={vi.fn()} onDirtyChange={onDirtyChange} notify={vi.fn()} onClose={vi.fn()} />,
+    );
+
+    const area = screen.getByLabelText('Contents of notes.txt') as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: 'alpha\nordinary' } });
+
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true, false));
+  });
+
+  it('marks a conflicted dirty edit as needing a close decision', async () => {
+    api.saveDocument.mockResolvedValue({
+      status: 'CONFLICT',
+      conflict_name: 'notes (conflict).txt',
+      reason: 'base revision changed',
+      current_rev: 4,
+    });
+    const onDirtyChange = vi.fn();
+    const ref = createRef<EditorHandle>();
+    render(
+      <Editor ref={ref} doc={documentView} onUpdate={vi.fn()} onDirtyChange={onDirtyChange} notify={vi.fn()} onClose={vi.fn()} />,
+    );
+
+    const area = screen.getByLabelText('Contents of notes.txt') as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: 'alpha\nconflicted' } });
+    await act(async () => {
+      await ref.current!.save();
+    });
+
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true, true));
+  });
+
   it('saves and closes without a farewell confirmation while autosave is available', async () => {
     api.saveDocument.mockResolvedValue(saveResult());
     const onClose = vi.fn();

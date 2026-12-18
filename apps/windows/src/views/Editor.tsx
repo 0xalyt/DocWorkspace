@@ -38,7 +38,7 @@ const AUTOSAVE_IDLE_MS = 1800;
 interface Props {
   doc: DocumentView | null;
   onUpdate: (doc: DocumentView) => void;
-  onDirtyChange: (dirty: boolean) => void;
+  onDirtyChange: (dirty: boolean, needsDecision: boolean) => void;
   notify: (text: string, tone?: 'success' | 'warning' | 'danger') => void;
   onClose: () => void;
 }
@@ -265,8 +265,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   }, [dirty, docId, journalBlocked, journalReady, readOnly, rev, text, tooLarge, writeJournal]);
 
   useEffect(() => {
-    onDirtyChange(dirty);
-  }, [dirty, onDirtyChange]);
+    // Ordinary dirty text is already moving toward the PC through autosave;
+    // hiding the window must not interrupt the person for it. Conflicts,
+    // explicit recovery and rejected saves are different: they need a decision.
+    const needsDecision = dirty && Boolean(conflict || recoveredJournal || autosaveBlockedText === text);
+    onDirtyChange(dirty, needsDecision);
+  }, [autosaveBlockedText, conflict, dirty, onDirtyChange, recoveredJournal, text]);
 
   // The text area is controlled by `text`, so keystrokes stay urgent. Counting
   // waits for React to have spare time; a 200k-character document no longer
@@ -768,7 +772,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
                   onClick={() => {
                     setConfirmClose(false);
                     void clearJournal();
-                    onDirtyChange(false);
+                    onDirtyChange(false, false);
                     onClose();
                   }}
                   disabled={closing}

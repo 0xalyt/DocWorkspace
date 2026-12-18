@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import * as api from './api';
 import brandMark from './assets/brand-256.png';
@@ -58,6 +58,7 @@ export default function App() {
   const [deviceCount, setDeviceCount] = useState<number | null>(null);
   const [doc, setDoc] = useState<DocumentView | null>(null);
   const [docDirty, setDocDirty] = useState(false);
+  const [docNeedsDecision, setDocNeedsDecision] = useState(false);
   const [guard, setGuard] = useState<Guard | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [toastLeaving, setToastLeaving] = useState(false);
@@ -70,6 +71,8 @@ export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   const docDirtyRef = useRef(false);
   docDirtyRef.current = docDirty;
+  const docNeedsDecisionRef = useRef(false);
+  docNeedsDecisionRef.current = docNeedsDecision;
 
   const tabRef = useRef(tab);
   tabRef.current = tab;
@@ -203,6 +206,7 @@ export default function App() {
   const closeDoc = useCallback(() => {
     setDoc(null);
     setDocDirty(false);
+    setDocNeedsDecision(false);
   }, []);
 
   const navigate = useCallback(
@@ -240,6 +244,7 @@ export default function App() {
         const next = await api.readDocument(fileId);
         setDoc(next);
         setDocDirty(false);
+        setDocNeedsDecision(false);
         go('browse');
       } catch (e) {
         notify(api.errorText(e), 'danger');
@@ -280,10 +285,9 @@ export default function App() {
       }
       setGuard(null);
       setDocDirty(false);
+      setDocNeedsDecision(false);
       if (pending.kind === 'close') {
-        if (isTauri()) {
-          void getCurrentWindow().hide().catch(() => undefined);
-        }
+        void getCurrentWindow().hide().catch(() => undefined);
       } else if (pending.kind === 'tab') {
         closeDoc();
         go(pending.tab);
@@ -294,25 +298,22 @@ export default function App() {
     [closeDoc, go, guard, guardSaving, loadFile, notify],
   );
 
-  // Closing the native window is the same decision as leaving the editor. The
-  // ref keeps this single listener current without registering it per keystroke.
+  // Closing the native window is the same decision as leaving the editor. Rust
+  // suppresses and hides clean closes itself; closes with journal evidence are
+  // emitted here so a decision-needing edit cannot be hidden behind the tray.
   useEffect(() => {
-    if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
     let disposed = false;
-    void getCurrentWindow()
-      .onCloseRequested((event) => {
-        // Closing the window is not quitting: the host keeps serving the
-        // workspace to paired phones until Quit is chosen from the tray. An
-        // unsaved edit still gets its dialog, because hiding a window is not a
-        // reason to lose text.
-        event.preventDefault();
-        if (docDirtyRef.current) {
-          setGuard({ kind: 'close' });
-          return;
-        }
+    void listen('docworkspace-close-guarded', () => {
+      if (docDirtyRef.current && docNeedsDecisionRef.current) {
+        setGuard({ kind: 'close' });
+      } else {
+        // Ordinary dirty text is journaled and autosaving; hiding the window is
+        // not a data-loss boundary and should be invisible. Clean closes use
+        // the same tray behavior.
         void getCurrentWindow().hide().catch(() => undefined);
-      })
+      }
+    })
       .then((stop) => {
         if (disposed) stop();
         else unlisten = stop;
@@ -418,7 +419,10 @@ export default function App() {
             ref={editorRef}
             doc={doc}
             onUpdate={setDoc}
-            onDirtyChange={setDocDirty}
+            onDirtyChange={(dirty, needsDecision) => {
+              setDocDirty(dirty);
+              setDocNeedsDecision(needsDecision);
+            }}
             notify={notify}
             onClose={closeDoc}
           />
@@ -499,7 +503,7 @@ export default function App() {
                 disabled={guardSaving}
                 onClick={() => void resolveGuard('discard')}
               >
-                {closingApp ? 'Close without saving' : 'Discard and leave'}
+                {closingApp ? 'Keep draft and close' : 'Keep draft and leave'}
               </button>
             </div>
           </div>

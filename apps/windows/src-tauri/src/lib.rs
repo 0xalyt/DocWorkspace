@@ -246,13 +246,33 @@ pub fn run() {
             commands::set_autostart,
         ])
         .on_window_event(|window, event| {
-            // Closing the window is not quitting. The frontend intercepts the
-            // same event to keep an unsaved edit dialog on screen; if the window
-            // is closed with nothing unsaved, it is hidden and the host keeps
-            // serving. Quit lives in the tray menu.
+            // Closing the window is not quitting. Rust owns the unconditional
+            // prevent/hide fallback because the host must keep serving phones;
+            // journal evidence forwards the close to the frontend instead of
+            // hiding a decision behind the tray.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                // The durable journal is the authority here, not a best-effort
+                // renderer-to-host dirty bit. If a journal cannot even be read,
+                // fail toward asking rather than hiding evidence of an edit.
+                let guarded = match editor_journal::inventory() {
+                    Ok(inventory) => !inventory.active.is_empty() || !inventory.damaged.is_empty(),
+                    Err(_) => true,
+                };
+                crate::diagnostics::record(
+                    "close_guard",
+                    if guarded {
+                        "close requested while editor journal evidence needs attention"
+                    } else {
+                        "close requested with no active or damaged editor journal"
+                    },
+                );
+                if guarded {
+                    use tauri::Emitter;
+                    let _ = window.emit("docworkspace-close-guarded", ());
+                } else {
+                    let _ = window.hide();
+                }
             }
         })
         .run(tauri::generate_context!())
