@@ -1552,3 +1552,42 @@ h1 {
     margin-top: 7px;
   }
 }
+
+/* `redesign.css` loads after the older responsive layer, so its desktop
+   baseline `align-items: flex-end` was accidentally winning inside narrow
+   column headers too. Restore left alignment for stacked headers; pages that
+   intentionally move actions onto the title row override this with a more
+   specific rule below. */
+@media (max-width: 900px) {
+  .page-head {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Device counts belong with the Paired devices heading rather than alone on
+     a line between the explanation and the first phone. */
+  .devices-page .section-head {
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+
+  .devices-page .section-head > div:first-child {
+    display: contents;
+  }
+
+  .devices-page .section-head h2 {
+    order: 1;
+  }
+
+  .devices-page .section-head > .badge {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .devices-page .section-head > div:first-child > .small {
+    order: 3;
+    flex: 1 1 100%;
+  }
+}
