@@ -1423,25 +1423,21 @@ pub fn create(op: CreateOp) -> Result<serde_json::Value> {
         params![db::now_ms(), op.op_id],
     )?;
 
-    // Anything already at that name is somebody's file. Adopt it only when it
-    // holds exactly the intended bytes (a previous attempt of this same op);
-    // otherwise refuse rather than overwrite.
+    // Anything already at that name is somebody's file or folder. Adopt it
+    // only while replaying the same durable intent; otherwise refuse rather
+    // than overwriting or falsely claiming a fresh create succeeded.
     if target.symlink_metadata().is_ok() {
         if op.kind == "create_folder" {
-            if target.is_dir() {
+            let detail = if target.is_dir() {
+                "That name is already used by a folder here."
+            } else {
+                "That name is already used by a file here."
+            };
+            if target.is_dir() && retrying_intent {
                 return commit_folder(&conn, &op.op_id, &dir, 0, &op.name);
             }
-            reject_op(
-                &conn,
-                &op.op_id,
-                "NAME_TAKEN",
-                "a file with that name already exists",
-            );
-            return Ok(create_rejected(
-                &op.op_id,
-                "NAME_TAKEN",
-                "a file with that name already exists in the folder",
-            ));
+            reject_op(&conn, &op.op_id, "NAME_TAKEN", detail);
+            return Ok(create_rejected(&op.op_id, "NAME_TAKEN", detail));
         }
         let same = target.is_file()
             && util::blake3_file(&target).ok().as_deref() == Some(op.content_hash.as_str());
@@ -1468,20 +1464,16 @@ pub fn create(op: CreateOp) -> Result<serde_json::Value> {
                 commit_folder(&conn, &op.op_id, &dir, 0, &op.name)
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if target.is_dir() {
+                if target.is_dir() && retrying_intent {
                     commit_folder(&conn, &op.op_id, &dir, 0, &op.name)
                 } else {
-                    reject_op(
-                        &conn,
-                        &op.op_id,
-                        "NAME_TAKEN",
-                        "a file with that name exists",
-                    );
-                    Ok(create_rejected(
-                        &op.op_id,
-                        "NAME_TAKEN",
-                        "a file with that name exists",
-                    ))
+                    let detail = if target.is_dir() {
+                        "That name is already used by a folder here."
+                    } else {
+                        "That name is already used by a file here."
+                    };
+                    reject_op(&conn, &op.op_id, "NAME_TAKEN", detail);
+                    Ok(create_rejected(&op.op_id, "NAME_TAKEN", detail))
                 }
             }
             Err(e) => {

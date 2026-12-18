@@ -2001,6 +2001,70 @@ class Repository(
         }
 
     /**
+     * Create one folder directly while a connected picker is open. Unlike the
+     * durable create-outbox path this is synchronous because the destination
+     * must exist before a move/copy can target it; the op id and query
+     * recovery still prevent a lost reply from becoming a duplicate or a
+     * falsely reported outcome.
+     */
+    suspend fun createFolderNow(rootId: String, dirPath: String, name: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (db.hostDao().first() == null) {
+                return@withContext Result.failure(
+                    IllegalStateException("Connect to your PC to create a folder."),
+                )
+            }
+            val cleanDir = dirPath.trim('/')
+            val cleanName = name.trim()
+            val relPath = if (cleanDir.isBlank()) cleanName else "$cleanDir/$cleanName"
+            val opId = UUID.randomUUID().toString()
+            val request = OpPushRequest(
+                opId = opId,
+                fileId = "",
+                baseRev = 0,
+                kind = "create_folder",
+                contentB64 = "",
+                rootId = rootId,
+                dirPath = cleanDir,
+                name = cleanName,
+            )
+            fun outcome(result: OpResult): Result<String> =
+                if (result.status == "APPLIED") {
+                    Result.success(relPath)
+                } else {
+                    Result.failure(
+                        IllegalStateException(
+                            result.detail?.takeIf { it.isNotBlank() }
+                                ?: "The PC refused to create that folder.",
+                        ),
+                    )
+                }
+
+            try {
+                outcome(withRoute { client -> client.pushOp(request) })
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val settled = try {
+                    withRoute { client -> client.queryOp(opId) }
+                } catch (alsoLost: Exception) {
+                    null
+                }
+                when {
+                    settled == null -> Result.failure(error)
+                    settled.status == "IN_PROGRESS" || settled.status == "UNKNOWN_RECOVERY" ->
+                        Result.failure(
+                            IllegalStateException(
+                                "The PC received this folder but has not confirmed it yet. " +
+                                    "Refresh in a moment to see the result.",
+                            ),
+                        )
+                    else -> outcome(settled)
+                }
+            }
+        }
+
+    /**
      * Rename, move and delete act on the PC straight away. The PC keeps the op
      * ledger, so a retry with the same id can never act twice; the phone shows
      * only what the PC says happened, including the resulting path.

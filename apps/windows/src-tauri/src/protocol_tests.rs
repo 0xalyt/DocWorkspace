@@ -1337,6 +1337,37 @@ async fn host_protocol_end_to_end() {
         "a replayed mkdir is idempotent"
     );
 
+    // A fresh operation cannot silently adopt somebody's existing folder.
+    // Only replaying the same durable intent may treat that folder as proof
+    // of an interrupted create.
+    let (_, mkdir_collision) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops",
+            Some(&token),
+            Some(json!({
+                "op_id": "op-mkdir-collision",
+                "kind": "create_folder",
+                "root_id": root.root_id.clone(),
+                "dir_path": "",
+                "name": "Phone uploads",
+                "base_rev": 0,
+                "content_b64": "",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(mkdir_collision["status"], "REJECTED", "{mkdir_collision}");
+    assert_eq!(mkdir_collision["error"], "NAME_TAKEN");
+    assert!(
+        mkdir_collision["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("already used by a folder"),
+        "unexpected detail: {mkdir_collision}"
+    );
+
     let pdf_bytes: &[u8] = b"%PDF-1.4\n% created on the phone\n";
     let create_body = json!({
         "op_id": "op-create-1",
