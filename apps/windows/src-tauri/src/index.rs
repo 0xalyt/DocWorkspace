@@ -2453,6 +2453,20 @@ pub struct FlatFile {
 /// until a rescan registers it. `limit` bounds the reply; the caller reports
 /// truncation instead of quietly listing part of a share as if it were all.
 pub fn list_files_flat(root_id: &str, dir: &str, limit: usize) -> Result<Vec<FlatFile>> {
+    list_files_flat_after(root_id, dir, limit, None)
+}
+
+/// Cursor form of [`list_files_flat`]. The cursor is the last visible indexed
+/// path from the previous page, not an offset: inserting a file alphabetically
+/// before it cannot make a later page skip that file, and deleting it does not
+/// shift the page boundary. Hidden filler is excluded in SQL so a page limit
+/// counts files the caller can actually use.
+pub fn list_files_flat_after(
+    root_id: &str,
+    dir: &str,
+    limit: usize,
+    after: Option<&str>,
+) -> Result<Vec<FlatFile>> {
     let root = root_path(root_id)?;
     let can_edit = root_edit_allowed(root_id);
     let dir_rel = if root_is_file(root_id) {
@@ -2473,30 +2487,34 @@ pub fn list_files_flat(root_id: &str, dir: &str, limit: usize) -> Result<Vec<Fla
         "SELECT id, rel_path, name, size, rev, content_hash, mtime FROM files
          WHERE root_id = ?1 AND deleted = 0
            AND (?2 = '' OR substr(rel_path, 1, length(?3)) = ?3)
+           AND rel_path > ?4
+           AND rel_path NOT GLOB '.*'
+           AND rel_path NOT GLOB '*/.**'
+           AND rel_path <> 'node_modules'
+           AND rel_path NOT GLOB 'node_modules/*'
+           AND rel_path NOT GLOB '*/node_modules'
+           AND rel_path NOT GLOB '*/node_modules/*'
          ORDER BY rel_path
-         LIMIT ?4",
+         LIMIT ?5",
     )?;
-    let rows = stmt.query_map(params![root_id, &dir_rel, &prefix, limit as i64], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, i64>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, i64>(6)?,
-        ))
-    })?;
+    let rows = stmt.query_map(
+        params![root_id, &dir_rel, &prefix, after.unwrap_or(""), limit as i64],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, i64>(6)?,
+            ))
+        },
+    )?;
     let mut files = Vec::new();
     for row in rows {
         let (file_id, rel_path, name, size, rev, content_hash, mtime) = row?;
         let rel_path = rel_path.replace('\\', "/");
-        let hidden = rel_path
-            .split('/')
-            .any(|part| part.starts_with('.') || part == "node_modules");
-        if hidden {
-            continue;
-        }
         let editable = can_edit && is_text_editable(&rel_path, size);
         files.push(FlatFile {
             file_id,

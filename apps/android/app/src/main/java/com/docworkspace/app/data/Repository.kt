@@ -720,7 +720,7 @@ class Repository(
     suspend fun shareFiles(rootId: String, dir: String = ""): Result<AllFilesResponse> =
         withContext(Dispatchers.IO) {
             guarded("GET /v1/files") {
-                val response = withRoute { client -> client.allFiles(rootId, dir) }
+                val response = withRoute { client -> client.allFilesComplete(rootId, dir) }
                 reconcileLiveCacheEntries(response.files.filter { !it.missing }.mapNotNull { it.fileId })
                 response
             }

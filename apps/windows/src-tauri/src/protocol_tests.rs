@@ -81,6 +81,92 @@ async fn send_bytes(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn files_inventory_follows_a_stable_path_cursor() {
+    let data_dir = test_data_dir("inventory-pagination");
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(root_dir.join("bulk")).unwrap();
+    // Other integration tests scan every root in the shared test database.
+    // The rows must therefore be backed by real files, or a concurrent scan
+    // correctly tombstones them as vanished before the cursor assertions run.
+    for index in 0..=9usize {
+        std::fs::write(root_dir.join(format!("bulk/{index:05}.txt")), b"x").unwrap();
+    }
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+
+    {
+        let mut conn = db::db().conn();
+        let tx = conn.transaction().unwrap();
+        for index in 0..=9usize {
+            let rel = format!("bulk/{index:05}.txt");
+            tx.execute(
+                "INSERT OR IGNORE INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, 1, 'hash', 0, 0, 0)",
+                rusqlite::params![uuid::Uuid::now_v7().to_string(), root.root_id, rel, format!("{index:05}.txt")],
+            )
+            .unwrap();
+        }
+        for rel in [".hidden.txt", "bulk/.hidden.txt", "bulk/node_modules/package.json", "bulk/visible/node_modules"] {
+            tx.execute(
+                "INSERT INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, 1, 'hash', 0, 0, 0)",
+                rusqlite::params![uuid::Uuid::now_v7().to_string(), root.root_id, rel, "hidden"],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+
+    let code = "515151";
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO pairing_sessions (id, code, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![uuid::Uuid::now_v7().to_string(), code, db::now_ms() + 60_000, db::now_ms()],
+        )
+        .unwrap();
+    let router = server::router(server::AppState { port: 47821 });
+    let (status, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({ "code": code, "device_id": "device-pagination", "device_name": "Pixel", "proto_version": "1.0.0" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = body["token"].as_str().unwrap().to_string();
+
+    let first_uri = format!("/v1/files?root_id={}&dir=bulk", root.root_id);
+    let (status, first) = send(&router, request("GET", &first_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["total"], 8);
+    assert_eq!(first["truncated"], true);
+    assert_eq!(first["has_more"], true);
+    assert_eq!(first["next_after"], "bulk/00007.txt");
+    assert_eq!(first["files"].as_array().unwrap().len(), 8);
+
+    let second_uri = format!("{first_uri}&after=bulk/00007.txt");
+    let (status, second) = send(&router, request("GET", &second_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["total"], 2);
+    assert_eq!(second["truncated"], false);
+    assert_eq!(second["has_more"], false);
+    assert_eq!(second["files"][0]["rel_path"], "bulk/00008.txt");
+
+    let names: Vec<String> = first["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["files"].as_array().unwrap().iter())
+        .filter_map(|file| file["rel_path"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(names.len(), 10);
+    assert!(names.iter().all(|path| !path.contains(".hidden") && !path.contains("node_modules")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn host_protocol_end_to_end() {
     // Isolated data dir: no user state is touched.
     let data_dir = test_data_dir("e2e");

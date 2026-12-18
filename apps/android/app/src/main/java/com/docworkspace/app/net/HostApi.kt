@@ -161,12 +161,20 @@ class HostApi(
      * folder, which is what makes "keep everything" feel like a download and
      * not a crawl.
      */
-    fun allFiles(rootId: String, dir: String): AllFilesResponse = ApiJson.decode(
-        "/v1/files",
-        get("/v1/files?root_id=${encode(rootId)}&dir=${encode(dir)}"),
-        gson,
-        AllFilesResponse::class.java,
-    )
+    fun allFiles(rootId: String, dir: String, after: String? = null): AllFilesResponse {
+        var uri = "/v1/files?root_id=${encode(rootId)}&dir=${encode(dir)}"
+        if (!after.isNullOrBlank()) uri += "&after=${encode(after)}"
+        return ApiJson.decode(
+            "/v1/files",
+            get(uri),
+            gson,
+            AllFilesResponse::class.java,
+        )
+    }
+
+    /** Complete cursor-followed inventory; `truncated` means completeness was not proven. */
+    fun allFilesComplete(rootId: String, dir: String): AllFilesResponse =
+        ShareInventoryPager.collect { after -> allFiles(rootId, dir, after) }
 
     /** Combined name/path and UTF-8 content search inside one approved share. */
     fun searchShare(rootId: String, query: String): SearchResponse = ApiJson.decode(
