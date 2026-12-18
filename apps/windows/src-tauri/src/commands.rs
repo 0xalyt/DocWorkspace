@@ -461,7 +461,7 @@ pub async fn image_thumbnail(file_id: String, edge: Option<u32>) -> Result<serde
     let expected_hash = file.content_hash.clone();
     // The local interface may ask for a large single-image preview, never an
     // unbounded one. Rows omit the argument and keep the small phone-sized edge.
-    let edge = edge.unwrap_or(thumbs::THUMBNAIL_EDGE).clamp(32, 1600);
+    let edge = edge.unwrap_or(thumbs::THUMBNAIL_EDGE).clamp(thumbs::MIN_PREVIEW_EDGE, thumbs::MAX_PREVIEW_EDGE);
     let rendered = tauri::async_runtime::spawn_blocking(move || thumbs::render_preview(&path, edge))
         .await
         .map_err(|error| format!("Thumbnail rendering stopped: {error}"))?

@@ -131,7 +131,7 @@ device. The Android UI also hides denied items, but the host is the control.
 | --- | --- | --- |
 | Token | Until unpair/revoke | `unpair()` removes it; host revoke makes it unusable |
 | Cache copies | Until the user clears them or the entry is replaced | The storage quota refuses new downloads; Storage screen "clear cached files" evicts least-recently-used unpinned copies. There is no automatic age-based eviction. |
-| Derived image thumbnails | Until revision replacement, cache pressure, unpair, uninstall or OS cache clearing | Bounded at 24 MiB; cleanup can evict them; unpair deletes them explicitly |
+| Derived image thumbnails/viewer previews | Until revision replacement, cache pressure, unpair, uninstall or OS cache clearing | Bounded at 24 MiB; cleanup can evict them; unpair deletes them explicitly |
 | Offline/pinned copies | Until unpinned or unpaired | Explicit unpin; `clearAll()` on unpair |
 | Journals | Until saved/discarded or unpaired | Cleared on successful save/unpair |
 | Outbox | Until applied/rejected/discarded | Cleared on unpair |
@@ -139,7 +139,7 @@ device. The Android UI also hides denied items, but the host is the control.
 | Room rows | Until unpair/uninstall | `unpair()` clears host, cache, drafts, outbox and conflict rows |
 
 Unpair is the in-app privacy boundary: it removes the token and every
-app-private document copy, derived thumbnail, journal and partial file. It does not and cannot remove
+app-private document copy, derived thumbnail/viewer preview, journal and partial file. It does not and cannot remove
 files the user previously exported to another app, nor files in a third-party
 viewer's cache.
 
@@ -172,7 +172,7 @@ viewer's cache.
 | Revoke a device | Token hash cleared; that device gets 401 on every route |
 | Remove a share | Removes the grant/index; documents remain on disk |
 | Unpair (phone) | Deletes token and all app-private copies; server-side device row remains until revoked/removed |
-| Clear cached files (phone) | Evicts derived thumbnails and least-recently-used non-pinned cached copies; keeps offline pins, drafts and queued edits. |
+| Clear cached files (phone) | Evicts derived thumbnails/viewer previews and least-recently-used non-pinned cached copies; keeps offline pins, drafts and queued edits. |
 | Delete a document | Host records a version (≤ 8 MiB) where possible; the file is removed from the share |
 
 ## 8. What is deliberately absent

@@ -1100,16 +1100,16 @@ class Repository(
     }
 
     /**
-     * Returns the revision-scoped cached JPEG thumbnail file, fetching it from
-     * the PC when necessary. A null answer is deliberately non-fatal: rows fall
-     * back to the file-type icon, while the original document download path
-     * remains the only source of authoritative bytes.
+     * Returns the revision/edge-scoped cached JPEG preview file, fetching it
+     * from the PC when necessary. A null answer is deliberately non-fatal: rows
+     * fall back to the file-type icon and viewers may fall back to authoritative
+     * bytes. Derived previews are never the original document.
      */
-    suspend fun thumbnailFile(fileId: String, rev: Long): File? = withContext(Dispatchers.IO) {
+    suspend fun thumbnailFile(fileId: String, rev: Long, edge: Int = ThumbnailCache.ROW_EDGE): File? = withContext(Dispatchers.IO) {
         if (fileId.isBlank() || rev <= 0) return@withContext null
         val dir = File(appContext.cacheDir, "thumbs")
         dir.mkdirs()
-        val target = File(dir, ThumbnailCache.fileName(fileId, rev))
+        val target = File(dir, ThumbnailCache.fileName(fileId, rev, edge))
         if (target.isFile && target.length() > 0) {
             target.setLastModified(System.currentTimeMillis())
             return@withContext target
@@ -1121,7 +1121,7 @@ class Repository(
                 target.setLastModified(System.currentTimeMillis())
                 return@withContext target
             }
-            val negativeKey = "$fileId:$rev"
+            val negativeKey = "$fileId:$rev:$edge"
             val now = System.currentTimeMillis()
             val negativeUntil = synchronized(thumbnailNoPreview) { thumbnailNoPreview[negativeKey] ?: 0L }
             if (negativeUntil > now) return@withContext null
@@ -1129,7 +1129,7 @@ class Repository(
             tmp.delete()
             var transportFailed = false
             val fetched = try {
-                withRoute { client -> client.thumbnailTo(fileId, rev, tmp) }
+                withRoute { client -> client.thumbnailTo(fileId, rev, tmp, edge) }
             } catch (_: Throwable) {
                 transportFailed = true
                 null

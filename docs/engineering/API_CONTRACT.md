@@ -30,7 +30,7 @@ not independently.
 | GET | `/v1/folder-stats` | recursive folder metadata counts | links are counted separately and never followed; bounded partial results are lower bounds |
 | GET | `/v1/file/:file_id` | document metadata | stable file identity, current revision |
 | GET | `/v1/file/:file_id/download-info` | large-download integrity metadata | streaming SHA-256/BLAKE3 proof, size and revision |
-| GET | `/v1/file/:file_id/thumbnail` | derived JPEG row preview for a supported image | bounded decode; revision/size headers; never authoritative document bytes |
+| GET | `/v1/file/:file_id/thumbnail` | derived JPEG row or single-image preview for a supported image | optional bounded `edge`; revision/size headers; never authoritative document bytes |
 | GET | `/v1/file/:file_id/content` | document bytes | hash and size accompany the body; absolute byte `Range` returns bounded streaming 206 chunks |
 | POST | `/v1/ops` | submit a write or a creation | `replace_content` carries `op_id` + `file_id` + `base_rev`; `create_file`/`create_folder` carry `root_id`, `dir_path`, `name` |
 | POST | `/v1/uploads` | start/resume a large binary create | same immutable `op_id`; returns host-confirmed `received` bytes |
@@ -95,9 +95,10 @@ not independently.
 
 ### Image thumbnails
 
-- `/v1/file/:file_id/thumbnail` is only a derived preview. It returns JPEG bytes with `x-file-rev`, `x-thumbnail-width`, `x-thumbnail-height`, `x-thumbnail-source-size` and the indexed BLAKE3 hash of the exact immutable byte snapshot that was decoded.
-- The host bounds source bytes, source pixels and concurrent decode work; unsupported/corrupt/over-limit images are explicit `415`/`422`/`413` answers so clients can fall back to type icons without retry storms.
-- Previews are revision-scoped presentation data. They must not be used as the original document, edit source, export bytes or integrity proof.
+- `/v1/file/:file_id/thumbnail` is only a derived preview. It returns JPEG bytes with `x-file-rev`, `x-thumbnail-edge`, `x-thumbnail-width`, `x-thumbnail-height`, `x-thumbnail-source-size` and the indexed BLAKE3 hash of the exact immutable byte snapshot that was decoded.
+- Omitting `edge` keeps the small row-preview size. A single-image viewer may ask for a larger edge; the host clamps it to the same bounded 32–1600 range as the local interface, so the parameter cannot become an unbounded render request.
+- The host bounds source bytes, source pixels and concurrent decode work; unsupported/corrupt/over-limit images are explicit `415`/`422`/`413` answers so clients can fall back to type icons or authoritative bytes without retry storms.
+- Previews are revision-scoped presentation data. They must not be used as the original document, edit source, export bytes or integrity proof; external opening must download verified original bytes explicitly.
 - Transparency is composited onto the workspace paper color before JPEG encoding; EXIF orientation is applied before resizing.
 
 ### Ranged large download

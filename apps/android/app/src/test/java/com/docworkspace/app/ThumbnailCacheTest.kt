@@ -12,13 +12,22 @@ class ThumbnailCacheTest {
     @Test
     fun fileNamesAreRevisionScopedAndFilesystemSafe() {
         assertEquals(
-            "t-01abc-def-r12.jpg",
+            "t-01abc-def-r12-e192.jpg",
             ThumbnailCache.fileName("01abc-def", 12),
         )
         assertEquals(
-            "t-a_b_c-r3.jpg",
+            "t-a_b_c-r3-e192.jpg",
             ThumbnailCache.fileName("a/b\\c", 3),
         )
+    }
+
+    @Test
+    fun fileNamesSeparateLargePreviewsFromRowThumbnails() {
+        assertEquals(
+            "t-01abc-def-r12-e1280.jpg",
+            ThumbnailCache.fileName("01abc-def", 12, ThumbnailCache.VIEWER_EDGE),
+        )
+        assertTrue(ThumbnailCache.maxTransferBytes(ThumbnailCache.VIEWER_EDGE) > ThumbnailCache.maxTransferBytes(ThumbnailCache.ROW_EDGE))
     }
 
     @Test

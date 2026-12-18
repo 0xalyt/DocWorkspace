@@ -74,6 +74,17 @@ data class EditTarget(
     val capability: String = "text",
 )
 
+data class ViewerSequenceItem(
+    val fileId: String,
+    val name: String,
+    val rootId: String,
+    val relPath: String,
+    val capability: String,
+    val mime: String,
+    val size: Long,
+    val rev: Long,
+)
+
 data class ViewerTarget(
     val fileId: String,
     val name: String,
@@ -82,6 +93,11 @@ data class ViewerTarget(
     /** pdf or image. Other formats still belong to a suitable external app. */
     val capability: String,
     val mime: String = "",
+    val size: Long = -1,
+    val rev: Long = 0,
+    /** Visible-image order owned by the browsing view; never a claim about the whole folder. */
+    val imageSequence: List<ViewerSequenceItem> = emptyList(),
+    val imageSequenceIndex: Int = -1,
 )
 
 data class Notice(

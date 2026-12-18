@@ -1706,7 +1706,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
     }
 
-    fun open(entry: EntryDto, ownerRootId: String = rootId ?: "") {
+    fun open(entry: EntryDto, ownerRootId: String = rootId ?: "", imageSequenceEntries: List<EntryDto> = emptyList()) {
         if (entry.missing) {
             restoreMissing(entry)
             return
@@ -1723,18 +1723,58 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 return
             }
             if (Capabilities.canViewInApp(capability)) {
-                scope.launch {
-                    val cached = ensureLocal(entry, ownerRootId) ?: return@launch
+                if (capability == "image") {
+                    // Viewing a photo must not require downloading the original
+                    // merely to look at it. The viewer first uses a verified local
+                    // original when one exists, otherwise a revision-scoped derived
+                    // PC preview; explicit external opening still downloads bytes.
+                    val source = imageSequenceEntries.ifEmpty { listOf(entry) }
+                    val sequence = source.mapNotNull { candidate ->
+                        val candidateId = candidate.fileId ?: return@mapNotNull null
+                        if (candidate.isDir || candidate.missing || Capabilities.resolve(candidate.capability, candidate.name) != "image") {
+                            return@mapNotNull null
+                        }
+                        ViewerSequenceItem(
+                            fileId = candidateId,
+                            name = candidate.name,
+                            rootId = ownerRootId,
+                            relPath = candidate.relPath,
+                            capability = "image",
+                            mime = candidate.mime,
+                            size = candidate.size,
+                            rev = candidate.rev,
+                        )
+                    }
                     controller.openViewer(
                         ViewerTarget(
-                            fileId = cached.fileId,
+                            fileId = entry.fileId ?: return,
                             name = entry.name,
                             rootId = ownerRootId,
                             relPath = entry.relPath,
                             capability = capability,
                             mime = entry.mime,
+                            size = entry.size,
+                            rev = entry.rev,
+                            imageSequence = sequence,
+                            imageSequenceIndex = sequence.indexOfFirst { it.fileId == entry.fileId },
                         ),
                     )
+                } else {
+                    scope.launch {
+                        val cached = ensureLocal(entry, ownerRootId) ?: return@launch
+                        controller.openViewer(
+                            ViewerTarget(
+                                fileId = cached.fileId,
+                                name = entry.name,
+                                rootId = ownerRootId,
+                                relPath = entry.relPath,
+                                capability = capability,
+                                mime = entry.mime,
+                                size = entry.size,
+                                rev = entry.rev,
+                            ),
+                        )
+                    }
                 }
             } else {
                 val ownerCanEdit = roots.firstOrNull { it.rootId == ownerRootId }?.canEdit == true
@@ -1902,6 +1942,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     },
                 )
             }
+        }
+    }
+
+    val visibleImageEntries = remember(visibleEntries) {
+        visibleEntries.filter {
+            !it.isDir && !it.missing && it.fileId != null && Capabilities.resolve(it.capability, it.name) == "image"
         }
     }
 
@@ -2587,7 +2633,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 path = path + entry.name
                                 rootId?.let { loadDir(it, path.joinToString("/")) }
                             } else {
-                                open(entry)
+                                open(entry, imageSequenceEntries = visibleImageEntries)
                             }
                         },
                         onKeep = { pendingKeep = entry },
@@ -2735,7 +2781,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 onClose = { detail = null },
                 onOpen = {
                     detail = null
-                    open(it)
+                    open(it, imageSequenceEntries = visibleImageEntries)
                 },
                 onEditExternally = {
                     val owner = rootId ?: ""
@@ -3146,7 +3192,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 ) {
                     PrimaryButton(if (shown.missing) "Restore" else "Open", Modifier.weight(1f)) {
                         detail = null
-                        open(shown)
+                        open(shown, imageSequenceEntries = visibleImageEntries)
                     }
                     if (pinned) {
                         QuietButton("Remove offline copy") {

@@ -9,6 +9,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 pub const THUMBNAIL_EDGE: u32 = 192;
+pub const MIN_PREVIEW_EDGE: u32 = 32;
+pub const MAX_PREVIEW_EDGE: u32 = 1600;
 pub const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_SOURCE_PIXELS: u64 = 64_000_000;
 
@@ -204,11 +206,6 @@ fn reader_for_bytes<'a>(
     Ok(reader)
 }
 
-/// Decode, resize and encode one immutable source snapshot at the row size.
-pub fn render_thumbnail(path: &Path) -> Result<RenderedThumb, ThumbError> {
-    render_preview(path, THUMBNAIL_EDGE)
-}
-
 /// Decode, resize and encode one immutable source snapshot. The returned
 /// `source_hash` is the hash of the exact bytes that were decoded, so the
 /// caller can prove the preview still matches the workspace index.
@@ -308,7 +305,7 @@ mod tests {
         let path = dir.join("wide.png");
         let image = image::RgbImage::from_pixel(640, 320, image::Rgb([20, 80, 160]));
         image.save(&path).unwrap();
-        let rendered = render_thumbnail(&path).unwrap();
+        let rendered = render_preview(&path, THUMBNAIL_EDGE).unwrap();
         assert_eq!(rendered.width, THUMBNAIL_EDGE);
         assert_eq!(rendered.height, THUMBNAIL_EDGE / 2);
         assert!(rendered.bytes.len() > 100);
@@ -321,7 +318,7 @@ mod tests {
         let path = dir.join("alpha.png");
         let image = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 0, 0]));
         image.save(&path).unwrap();
-        let rendered = render_thumbnail(&path).unwrap();
+        let rendered = render_preview(&path, THUMBNAIL_EDGE).unwrap();
         let decoded = image::load_from_memory(&rendered.bytes).unwrap().to_rgb8();
         let pixel = decoded.get_pixel(5, 5);
         assert!(pixel[0] > 220 && pixel[1] > 215 && pixel[2] > 200);
@@ -333,7 +330,7 @@ mod tests {
         let path = dir.join("large-alpha.png");
         let image = image::RgbaImage::from_pixel(500, 300, image::Rgba([0, 0, 0, 0]));
         image.save(&path).unwrap();
-        let rendered = render_thumbnail(&path).unwrap();
+        let rendered = render_preview(&path, THUMBNAIL_EDGE).unwrap();
         let decoded = image::load_from_memory(&rendered.bytes).unwrap().to_rgb8();
         let pixel = decoded.get_pixel(5, 5);
         assert!(pixel[0] > 220 && pixel[1] > 215 && pixel[2] > 200);
@@ -366,7 +363,7 @@ mod tests {
                 .unwrap();
         }
         std::fs::write(&path, bytes).unwrap();
-        let rendered = render_thumbnail(&path).unwrap();
+        let rendered = render_preview(&path, THUMBNAIL_EDGE).unwrap();
         assert_eq!(rendered.width, 96);
         assert_eq!(rendered.height, THUMBNAIL_EDGE);
     }
@@ -387,7 +384,7 @@ mod tests {
         let dir = test_dir("corrupt");
         let path = dir.join("broken.png");
         std::fs::write(&path, b"not an image").unwrap();
-        assert_eq!(render_thumbnail(&path).unwrap_err(), ThumbError::DecodeFailed);
+        assert_eq!(render_preview(&path, THUMBNAIL_EDGE).unwrap_err(), ThumbError::DecodeFailed);
     }
 
     #[test]

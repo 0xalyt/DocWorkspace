@@ -459,6 +459,7 @@ async fn image_thumbnail_is_derived_small_and_authorized() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "image/jpeg");
+    assert_eq!(response.headers()["x-thumbnail-edge"], "192");
     assert_eq!(response.headers()["x-thumbnail-width"], "192");
     assert_eq!(response.headers()["x-thumbnail-height"], "96");
     assert_eq!(response.headers()["x-file-rev"], "1");
@@ -470,6 +471,23 @@ async fn image_thumbnail_is_derived_small_and_authorized() {
     let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     assert_eq!(&bytes[..2], &[0xff, 0xd8]);
     assert!(bytes.len() < 40_000, "a 640x320 flat test image should compress to a small thumbnail");
+
+    let large_response = router
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/file/{image_id}/thumbnail?edge=384"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(large_response.status(), StatusCode::OK);
+    assert_eq!(large_response.headers()["x-thumbnail-edge"], "384");
+    assert_eq!(large_response.headers()["x-thumbnail-width"], "384");
+    assert_eq!(large_response.headers()["x-thumbnail-height"], "192");
+    let large_bytes = axum::body::to_bytes(large_response.into_body(), 1024 * 1024).await.unwrap();
+    assert_eq!(&large_bytes[..2], &[0xff, 0xd8]);
 
     // The local Windows interface uses the same immutable byte snapshot and
     // index-hash proof, just returned as base64 for the WebView rather than as

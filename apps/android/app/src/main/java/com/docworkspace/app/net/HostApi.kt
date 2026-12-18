@@ -3,6 +3,7 @@ package com.docworkspace.app.net
 import com.google.gson.Gson
 import com.docworkspace.app.core.DownloadProgressCodec
 import com.docworkspace.app.core.LargeDownloadProgress
+import com.docworkspace.app.core.ThumbnailCache
 import okhttp3.ConnectionSpec
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -139,7 +140,7 @@ class HostApi(
     }
 
     class DownloadResult(val size: Long, val rev: Long, val contentHash: String, val sha256: String)
-    class ThumbnailResult(val size: Long, val rev: Long, val width: Int, val height: Int)
+    class ThumbnailResult(val size: Long, val rev: Long, val width: Int, val height: Int, val edge: Int)
 
     companion object {
         /** Above this size a document must use ranged, resumable download rather than one response. */
@@ -341,8 +342,8 @@ class HostApi(
      * transport/authorization failures still throw so connectivity truth is
      * owned by the normal repository path.
      */
-    fun thumbnailTo(fileId: String, rev: Long, target: File): ThumbnailResult? {
-        val request = authorized("/v1/file/$fileId/thumbnail")
+    fun thumbnailTo(fileId: String, rev: Long, target: File, edge: Int = ThumbnailCache.ROW_EDGE): ThumbnailResult? {
+        val request = authorized("/v1/file/$fileId/thumbnail?edge=$edge")
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 if (response.code in listOf(404, 409, 410, 413, 415, 422)) return null
@@ -350,6 +351,14 @@ class HostApi(
             }
             val responseRev = response.header("x-file-rev")?.toLongOrNull() ?: return null
             if (responseRev != rev) {
+                target.delete()
+                return null
+            }
+            // An older host can ignore the query and answer a row thumbnail.
+            // That is acceptable for rows, but a viewer must not mistake it for
+            // the large derivative it asked for; it falls back to original bytes.
+            val responseEdge = response.header("x-thumbnail-edge")?.toIntOrNull()
+            if (edge != ThumbnailCache.ROW_EDGE && responseEdge != edge) {
                 target.delete()
                 return null
             }
@@ -368,7 +377,7 @@ class HostApi(
                         val read = input.read(buffer)
                         if (read < 0) break
                         written += read
-                        if (written > 512 * 1024) {
+                        if (written > ThumbnailCache.maxTransferBytes(edge)) {
                             target.delete()
                             throw IOException("The PC sent an oversized thumbnail")
                         }
@@ -387,6 +396,7 @@ class HostApi(
                 rev = responseRev,
                 width = response.header("x-thumbnail-width")?.toIntOrNull() ?: 0,
                 height = response.header("x-thumbnail-height")?.toIntOrNull() ?: 0,
+                edge = responseEdge ?: ThumbnailCache.ROW_EDGE,
             )
         }
     }

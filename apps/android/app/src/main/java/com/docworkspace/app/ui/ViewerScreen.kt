@@ -30,6 +30,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,10 +55,13 @@ import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.core.ViewerPolicy
+import com.docworkspace.app.core.ThumbnailCache
+import com.docworkspace.app.data.CacheEntry
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class ImagePage(val bitmap: Bitmap, val width: Int, val height: Int)
@@ -109,6 +114,27 @@ private fun renderPdfPage(file: File, pageIndex: Int, widthPx: Int): PdfPage? {
         runCatching { renderer?.close() }
         runCatching { descriptor?.close() }
     }
+}
+
+/** Validates the only bytes that may be presented or handed over as the original. */
+private suspend fun verifiedOriginalFile(entry: CacheEntry?): Pair<File?, String?> {
+    if (entry == null) {
+        return null to "The verified copy is no longer on this phone. Go back and download it again; nothing was guessed from another file."
+    }
+    val file = File(entry.localPath)
+    if (!file.isFile) {
+        return null to "The verified copy is no longer on this phone. Go back and download it again; nothing was guessed from another file."
+    }
+    if (entry.size >= 0 && file.length() != entry.size) {
+        return null to "The copy on this phone no longer has the byte count verified from the PC. DocWorkspace will not present it as the original."
+    }
+    if (entry.localSha256.length == 64) {
+        val actual = withContext(Dispatchers.IO) { sha256File(file) }
+        if (!actual.equals(entry.localSha256, ignoreCase = true)) {
+            return null to "The copy on this phone no longer matches the bytes verified from the PC. DocWorkspace will not present it as the original."
+        }
+    }
+    return file to null
 }
 
 /** Pinch/pan is shared by images and PDF pages without pretending either is editable. */
@@ -185,7 +211,12 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     BackHandler { controller.closeViewer() }
     val context = LocalContext.current
     val repo = controller.repo
+    val scope = rememberCoroutineScope()
     val capability = Capabilities.resolve(target.capability, target.name)
+    // Event handlers can outlive one composition while the viewer moves from
+    // image to image. Always read the latest target inside them; otherwise a
+    // skipped button composition can hand the previous image to another app.
+    val currentTarget by rememberUpdatedState(target)
     var loading by remember(target.fileId) { mutableStateOf(true) }
     var problem by remember(target.fileId) { mutableStateOf<String?>(null) }
     var localFile by remember(target.fileId) { mutableStateOf<File?>(null) }
@@ -193,6 +224,8 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var entryRev by remember(target.fileId) { mutableStateOf(0L) }
     var entryPinned by remember(target.fileId) { mutableStateOf(false) }
     var image by remember(target.fileId) { mutableStateOf<ImagePage?>(null) }
+    var derivedPreview by remember(target.fileId) { mutableStateOf(false) }
+    var openingOutside by remember(target.fileId) { mutableStateOf(false) }
     var pdfPageIndex by rememberSaveable(target.fileId) { mutableStateOf(0) }
     var mediaPosition by rememberSaveable(target.fileId) { mutableStateOf(0) }
     var pdfPage by remember(target.fileId) { mutableStateOf<PdfPage?>(null) }
@@ -208,39 +241,104 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     LaunchedEffect(target.fileId) {
         loading = true
         problem = null
-        val entry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
-        val file = entry?.localPath?.let(::File)
-        if (entry == null || file == null || !file.isFile) {
-            problem = "The verified copy is no longer on this phone. Go back and download it again; nothing was guessed from another file."
-            loading = false
-            return@LaunchedEffect
-        }
-        entrySize = entry.size
-        entryRev = entry.rev
-        entryPinned = entry.pinned
-        if (entry.size >= 0 && file.length() != entry.size) {
-            problem = "The copy on this phone no longer has the byte count verified from the PC. Go back and download it again; DocWorkspace will not present it as the original."
-            loading = false
-            return@LaunchedEffect
-        }
-        if (entry.localSha256.length == 64) {
-            val actual = withContext(Dispatchers.IO) { sha256File(file) }
-            if (!actual.equals(entry.localSha256, ignoreCase = true)) {
-                problem = "The copy on this phone no longer matches the bytes verified from the PC. Go back and download it again; DocWorkspace will not present it as the original."
+        image = null
+        localFile = null
+        derivedPreview = false
+        var currentEntry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+        var verified = verifiedOriginalFile(currentEntry)
+
+        if (capability == "image") {
+            var imageFile = verified.first
+            if (imageFile == null) {
+                // A full-screen look should not cost the original bytes. The PC
+                // proves the derivative against its indexed source hash before
+                // sending it; it remains presentation data, never the document.
+                val previewFile = if (target.rev > 0) {
+                    withContext(Dispatchers.IO) {
+                        repo.thumbnailFile(target.fileId, target.rev, ThumbnailCache.VIEWER_EDGE)
+                    }
+                } else {
+                    null
+                }
+                if (previewFile != null) {
+                    val decodedPreview = withContext(Dispatchers.Default) { decodeImage(previewFile, 2048) }
+                    if (decodedPreview != null) {
+                        image = decodedPreview
+                        derivedPreview = true
+                        entrySize = target.size.coerceAtLeast(0)
+                        entryRev = target.rev
+                        entryPinned = false
+                        loading = false
+                        return@LaunchedEffect
+                    }
+                }
+
+                // No verified original and no usable derivative: try once for
+                // the authoritative bytes rather than presenting empty space.
+                val prepared = withContext(Dispatchers.IO) {
+                    repo.download(
+                        fileId = target.fileId,
+                        rootId = target.rootId,
+                        relPath = target.relPath,
+                        name = target.name,
+                        expectedSize = target.size,
+                        pin = false,
+                    )
+                }
+                if (!prepared.success) {
+                    problem = prepared.message ?: "The image could not be downloaded from the PC. Nothing was presented as the original."
+                    loading = false
+                    return@LaunchedEffect
+                }
+                currentEntry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+                verified = verifiedOriginalFile(currentEntry)
+                imageFile = verified.first
+            }
+            val original = imageFile
+            if (original == null) {
+                problem = verified.second ?: "The verified copy is unavailable. Nothing was presented as the original."
                 loading = false
                 return@LaunchedEffect
             }
-        }
-        localFile = file
-        if (capability == "image") {
-            val decoded = withContext(Dispatchers.Default) { decodeImage(file, 2048) }
+            localFile = original
+            entrySize = currentEntry?.size ?: target.size.coerceAtLeast(0)
+            entryRev = currentEntry?.rev ?: target.rev
+            entryPinned = currentEntry?.pinned == true
+            val decoded = withContext(Dispatchers.Default) { decodeImage(original, 2048) }
             if (decoded == null) {
                 problem = "Android could not decode this image. The verified file is still intact; open it in an image app instead."
             } else {
                 image = decoded
             }
+        } else {
+            val original = verified.first
+            if (original == null) {
+                problem = verified.second ?: "The verified copy is unavailable. Nothing was presented as the original."
+                loading = false
+                return@LaunchedEffect
+            }
+            localFile = original
+            entrySize = currentEntry?.size ?: target.size.coerceAtLeast(0)
+            entryRev = currentEntry?.rev ?: target.rev
+            entryPinned = currentEntry?.pinned == true
         }
         loading = false
+    }
+
+    // The likeliest next gesture in a photo view is moving one step either way.
+    // Prepare only those bounded derivatives; never prefetch original bytes.
+    LaunchedEffect(target.fileId, image != null) {
+        if (capability != "image" || image == null) return@LaunchedEffect
+        if (target.imageSequenceIndex !in target.imageSequence.indices) return@LaunchedEffect
+        val neighbors = listOfNotNull(
+            target.imageSequence.getOrNull(target.imageSequenceIndex - 1),
+            target.imageSequence.getOrNull(target.imageSequenceIndex + 1),
+        )
+        withContext(Dispatchers.IO) {
+            neighbors.forEach { item ->
+                if (item.rev > 0) repo.thumbnailFile(item.fileId, item.rev, ThumbnailCache.VIEWER_EDGE)
+            }
+        }
     }
 
     LaunchedEffect(localFile?.absolutePath, pdfPageIndex, renderWidth) {
@@ -259,18 +357,18 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         pageLoading = false
     }
 
-    fun openOutside() {
-        val file = localFile ?: return
+    fun launchVerifiedOutside(file: File) {
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val currentCapability = Capabilities.resolve(currentTarget.capability, currentTarget.name)
             val intent = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, Capabilities.externalMime(capability, target.mime, target.name))
+                .setDataAndType(uri, Capabilities.externalMime(currentCapability, currentTarget.mime, currentTarget.name))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
             controller.setNotice(
                 "No app can open this file",
-                "The verified copy on this phone is intact, but no installed app handles ${Capabilities.label(capability)}.",
+                "The verified copy on this phone is intact, but no installed app handles ${Capabilities.label(Capabilities.resolve(currentTarget.capability, currentTarget.name))}.",
                 Tone.WARNING,
             )
         } catch (_: Exception) {
@@ -282,7 +380,76 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         }
     }
 
+    fun openOutside() {
+        val existing = localFile
+        if (existing != null) {
+            launchVerifiedOutside(existing)
+            return
+        }
+        if (openingOutside) return
+        scope.launch {
+            openingOutside = true
+            // A derived preview is never handed to another app as if it were the
+            // document. External opening explicitly earns the authoritative bytes.
+            val prepared = withContext(Dispatchers.IO) {
+                repo.download(
+                    fileId = currentTarget.fileId,
+                    rootId = currentTarget.rootId,
+                    relPath = currentTarget.relPath,
+                    name = currentTarget.name,
+                    expectedSize = currentTarget.size,
+                    pin = false,
+                )
+            }
+            openingOutside = false
+            if (!prepared.success) {
+                controller.setNotice(
+                    "Original not downloaded",
+                    prepared.message ?: "The PC did not send the original file.",
+                    Tone.DANGER,
+                )
+                return@launch
+            }
+            val entry = withContext(Dispatchers.IO) { repo.cached(currentTarget.fileId) }
+            val verified = verifiedOriginalFile(entry)
+            val file = verified.first
+            if (file != null) {
+                localFile = file
+                launchVerifiedOutside(file)
+            } else {
+                controller.setNotice(
+                    "Original not verified",
+                    verified.second ?: "The downloaded bytes could not be verified.",
+                    Tone.DANGER,
+                )
+            }
+        }
+    }
+
+    fun openImageAt(index: Int) {
+        val item = currentTarget.imageSequence.getOrNull(index) ?: return
+        controller.openViewer(
+            ViewerTarget(
+                fileId = item.fileId,
+                name = item.name,
+                rootId = item.rootId,
+                relPath = item.relPath,
+                capability = item.capability,
+                mime = item.mime,
+                size = item.size,
+                rev = item.rev,
+                imageSequence = currentTarget.imageSequence,
+                imageSequenceIndex = index,
+            ),
+        )
+    }
+
     val compactHeader = configuration.screenWidthDp < 430
+    val openLabel = when {
+        openingOutside -> "Opening…"
+        derivedPreview -> "Open original in…"
+        else -> "Open in…"
+    }
 
     Column(
         Modifier
@@ -309,7 +476,11 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                     listOfNotNull(
                         Capabilities.label(capability),
                         if (entrySize > 0) StoragePolicy.formatBytes(entrySize) else null,
-                        if (entryPinned) "protected offline" else "cached copy",
+                        when {
+                            derivedPreview -> "PC preview"
+                            entryPinned -> "protected offline"
+                            else -> "cached copy"
+                        },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Faint,
@@ -318,7 +489,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                 )
                 if (entryRev > 0) {
                     Text(
-                        "Copy of PC revision $entryRev",
+                        if (derivedPreview) "Preview of PC revision $entryRev" else "Copy of PC revision $entryRev",
                         style = MaterialTheme.typography.bodySmall,
                         color = DocColors.Faint,
                         maxLines = 1,
@@ -327,11 +498,11 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                 }
                 if (compactHeader) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        QuietButton("Open in…", onClick = ::openOutside)
+                        QuietButton(openLabel, enabled = !openingOutside, onClick = { openOutside() })
                     }
                 }
             }
-            if (!compactHeader) QuietButton("Open in…", onClick = ::openOutside)
+            if (!compactHeader) QuietButton(openLabel, enabled = !openingOutside, onClick = { openOutside() })
         }
 
         Box(
@@ -343,7 +514,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                 .background(if (capability == "pdf") DocColors.Elevated else DocColors.Background),
         ) {
             when {
-                loading -> ViewerLoading("Opening the verified copy…")
+                loading -> ViewerLoading(if (capability == "image") "Opening the image…" else "Opening the verified copy…")
                 problem != null && image == null && pdfPage == null -> Column(
                     Modifier
                         .align(Alignment.Center)
@@ -364,7 +535,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         color = DocColors.Muted,
                     )
                     Spacer(Modifier.height(12.dp))
-                    QuietButton("Try another app", onClick = ::openOutside)
+                    QuietButton("Try another app", onClick = { openOutside() })
                 }
                 capability == "image" && image != null -> ZoomableBitmap(
                     bitmap = image!!.bitmap,
@@ -426,6 +597,37 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                     "Next",
                     enabled = pdfPageIndex < count - 1 && !pageLoading,
                     onClick = { pdfPageIndex = (pdfPageIndex + 1).coerceAtMost(count - 1) },
+                )
+            }
+        } else if (capability == "image" && target.imageSequence.size > 1 && target.imageSequenceIndex in target.imageSequence.indices) {
+            val count = target.imageSequence.size
+            val index = target.imageSequenceIndex
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconAction(
+                    DocIconKind.Back,
+                    "Previous image",
+                    enabled = index > 0,
+                    onClick = { openImageAt(index - 1) },
+                )
+                Text(
+                    "${index + 1} of $count in this view",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DocColors.Foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                )
+                IconAction(
+                    DocIconKind.Chevron,
+                    "Next image",
+                    enabled = index < count - 1,
+                    onClick = { openImageAt(index + 1) },
                 )
             }
         } else {
