@@ -198,95 +198,18 @@ private fun WelcomePage(onConnect: (manual: Boolean) -> Unit) {
 /** A small, honest picture of the product instead of an abstract illustration. */
 @Composable
 private fun ProductPreview() {
-    CardSurface(elevated = true, padding = 14) {
+    CardSurface(padding = 12) {
         Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    repeat(3) {
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(DocColors.BorderStrong),
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "PREVIEW",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DocColors.Faint,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
             Text("Documents", style = MaterialTheme.typography.titleSmall, color = DocColors.Foreground)
-            Spacer(Modifier.height(2.dp))
-            PreviewFile("Project brief.docx", "Documents / Work")
-            PreviewFile("Meeting notes.md", "Documents")
-
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.height(1.dp).weight(1f).background(DocColors.Border))
-                Row(
-                    Modifier.padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DocIcon(DocIconKind.Shield, DocColors.Faint, size = 13.dp)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "Preview · after you pair",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DocColors.Faint,
-                    )
-                }
-                Box(Modifier.height(1.dp).weight(1f).background(DocColors.Border))
-            }
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(DocColors.Subtle)
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(DocColors.Elevated),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    DocIcon(DocIconKind.Folder, DocColors.Accent, size = 15.dp)
-                }
-                Spacer(Modifier.width(9.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Meeting notes.md",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DocColors.Foreground,
-                        maxLines = 1,
-                    )
-                    Text(
-                        "Edits wait here until your PC confirms them",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DocColors.Muted,
-                        maxLines = 1,
-                    )
-                }
-                Text(
-                    "SAMPLE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DocColors.Faint,
-                )
-            }
+            Spacer(Modifier.height(4.dp))
+            PreviewFile("Example report.docx", "Documents / Work", "On PC")
+            PreviewFile("Example notes.md", "Edit waiting for the PC", "On phone")
         }
     }
 }
 
 @Composable
-private fun PreviewFile(name: String, location: String) {
+private fun PreviewFile(name: String, location: String, status: String) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -318,7 +241,7 @@ private fun PreviewFile(name: String, location: String) {
                 maxLines = 1,
             )
         }
-        Text("On PC", style = MaterialTheme.typography.labelSmall, color = DocColors.Faint)
+        Text(status, style = MaterialTheme.typography.labelSmall, color = DocColors.Faint)
     }
 }
 
@@ -330,7 +253,7 @@ private fun PrepLine(icon: DocIconKind, text: String) {
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DocIcon(icon, DocColors.Success, size = 15.dp)
+        DocIcon(icon, DocColors.Muted, size = 15.dp)
         Spacer(Modifier.width(9.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
     }
@@ -486,64 +409,49 @@ private fun PairPage(
 
         if (!showManual) {
             Spacer(Modifier.height(22.dp))
-            CardSurface(elevated = true, padding = 16) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(DocColors.AccentSoft),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            DocIcon(DocIconKind.Scan, DocColors.Accent, size = 22.dp)
-                        }
-                        Spacer(Modifier.width(13.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Scan the pairing code",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = DocColors.Foreground,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "On the PC: Devices → Pair a phone. Codes expire after five minutes.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DocColors.Muted,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    PrimaryButton(
-                        text = if (busy) busyLabel else "Open the scanner",
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy,
-                        icon = DocIconKind.Scan,
-                        onClick = { scan() },
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DocColors.AccentSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DocIcon(DocIconKind.Scan, DocColors.Accent, size = 21.dp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Scan the pairing code",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = DocColors.Foreground,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "On the PC: Devices → Pair a phone. Codes expire after five minutes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
                     )
                 }
             }
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton(
+                text = if (busy) busyLabel else "Open the scanner",
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !busy,
+                icon = DocIconKind.Scan,
+                onClick = { scan() },
+            )
 
             Spacer(Modifier.height(12.dp))
-            CardSurface(padding = 14) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 18.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Pairing away from home",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = DocColors.Foreground,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "Both devices first need the same private network, such as Tailscale or WireGuard. " +
-                                "The PC's code can carry that address too; the pinned certificate still proves it is your PC.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DocColors.Muted,
-                        )
-                    }
-                }
+            Row(verticalAlignment = Alignment.Top) {
+                DocIcon(DocIconKind.Cloud, DocColors.Faint, size = 15.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Away from home, both devices first join the same private network. The pinned certificate still proves the PC.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                )
             }
 
             if (cameraBlocked) {
@@ -563,18 +471,7 @@ private fun PairPage(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.height(1.dp).weight(1f).background(DocColors.Border))
-                Text(
-                    "  or add them by hand  ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DocColors.Faint,
-                )
-                Box(Modifier.height(1.dp).weight(1f).background(DocColors.Border))
-            }
             Spacer(Modifier.height(12.dp))
-
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 QuietButton("Enter details by hand") { showManual = true }
             }
@@ -590,98 +487,94 @@ private fun PairPage(
             val manualAddressFocus = rememberTypingFocus()
             val focusManager = LocalFocusManager.current
             val manualReady = code.length == 6 && url.length > 8 && fingerprint.length == 64
-            CardSurface {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("PC address") },
-                        supportingText = { Text("Address and port from the PC. The https:// prefix is added for you; pasting a full address works too.") },
-                        placeholder = { Text("192.168.1.20:47821") },
-                        singleLine = true,
-                        enabled = !busy,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
-                            imeAction = ImeAction.Next,
-                        ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
-                        ),
-                        modifier = Modifier.fillMaxWidth().focusRequester(manualAddressFocus),
-                        colors = fieldColors(),
-                    )
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = { typed -> code = typed.filter { it.isDigit() }.take(6) },
-                        label = { Text("Six-digit code") },
-                        placeholder = { Text("123456") },
-                        supportingText = { Text("Printed above the QR code on the PC") },
-                        singleLine = true,
-                        enabled = !busy,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
-                            imeAction = ImeAction.Next,
-                        ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors(),
-                    )
-                    OutlinedTextField(
-                        value = fingerprint,
-                        onValueChange = { pasted -> fingerprint = normalizeFingerprint(pasted) },
-                        label = { Text("PC fingerprint") },
-                        placeholder = { Text("64 characters, printed under the code") },
-                        enabled = !busy,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                            onDone = {
-                                if (manualReady) submit() else focusManager.clearFocus()
-                            },
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors(),
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${fingerprint.length}/64 characters",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (fingerprint.length == 64) DocColors.Success else DocColors.Faint,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            "Paste",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = DocColors.Accent,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .pressable(label = "Paste fingerprint", onClick = { pasteFingerprint() })
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("PC address") },
+                    supportingText = { Text("Shown on the PC pairing screen. https:// is added for you.") },
+                    placeholder = { Text("192.168.1.20:47821") },
+                    singleLine = true,
+                    enabled = !busy,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    ),
+                    modifier = Modifier.fillMaxWidth().focusRequester(manualAddressFocus),
+                    colors = fieldColors(),
+                )
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { typed -> code = typed.filter { it.isDigit() }.take(6) },
+                    label = { Text("Six-digit code") },
+                    placeholder = { Text("123456") },
+                    supportingText = { Text("Above the QR code on the PC") },
+                    singleLine = true,
+                    enabled = !busy,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors(),
+                )
+                OutlinedTextField(
+                    value = fingerprint,
+                    onValueChange = { pasted -> fingerprint = normalizeFingerprint(pasted) },
+                    label = { Text("PC fingerprint") },
+                    placeholder = { Text("64 characters, printed under the code") },
+                    enabled = !busy,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onDone = {
+                            if (manualReady) submit() else focusManager.clearFocus()
+                        },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "The fingerprint proves this phone is talking to your PC and not to another " +
-                            "device on the network. Groups, spaces and dashes are ignored.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DocColors.Muted,
+                        "${fingerprint.length}/64 characters",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (fingerprint.length == 64) DocColors.Success else DocColors.Faint,
+                        modifier = Modifier.weight(1f),
                     )
                     Text(
-                        "Away from home, use the PC's private-network address. " +
-                            "Both devices need the same private network, such as Tailscale or WireGuard.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DocColors.Muted,
-                    )
-                    PrimaryButton(
-                        text = if (busy) busyLabel else "Pair",
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && manualReady,
-                        onClick = { submit() },
+                        "Paste",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DocColors.Accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .pressable(label = "Paste fingerprint", onClick = { pasteFingerprint() })
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
+                Text(
+                    "The fingerprint proves this phone is talking to your PC. Spaces and dashes are ignored.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                )
+                Text(
+                    "Away from home, use the PC's private-network address after both devices join the same private network.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                )
+                PrimaryButton(
+                    text = if (busy) busyLabel else "Pair",
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy && manualReady,
+                    onClick = { submit() },
+                )
             }
         }
 
@@ -732,15 +625,16 @@ private fun PairPage(
 
         Spacer(Modifier.height(26.dp))
 
-        Row(verticalAlignment = Alignment.Top) {
-            DocIcon(DocIconKind.Shield, DocColors.Faint, size = 15.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "Your documents stay on your own devices. The phone checks the PC's certificate " +
-                    "before it sends anything, and there is no DocWorkspace account or cloud copy.",
-                style = MaterialTheme.typography.bodySmall,
-                color = DocColors.Faint,
-            )
+        if (!showManual) {
+            Row(verticalAlignment = Alignment.Top) {
+                DocIcon(DocIconKind.Shield, DocColors.Faint, size = 15.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "The phone verifies the PC's certificate before sending anything.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                )
+            }
         }
         if (onCancel != null) {
             Spacer(Modifier.height(14.dp))
@@ -935,61 +829,59 @@ private fun ReadyPage(
         }
 
         Spacer(Modifier.height(22.dp))
-        CardSurface {
-            Column {
-                Text(
-                    "NEXT STEPS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DocColors.Faint,
-                )
-                Spacer(Modifier.height(4.dp))
-                NextStep(
-                    DocIconKind.Folder,
-                    when {
-                        !foldersChecked -> "Checking shared folders"
-                        sharedFolders == null -> "Could not check shared folders"
-                        (sharedFolders ?: 0) > 0 -> "Folder shared"
-                        else -> "Share a folder on the PC"
-                    },
-                    when {
-                        !foldersChecked ->
-                            "Looking for folders this PC already shares with you…"
-                        sharedFolders == null ->
-                            "The PC did not answer. Check that DocWorkspace is open on the PC, then tap Files."
-                        (sharedFolders ?: 0) > 0 ->
-                            "${sharedFolders} folder${if (sharedFolders == 1) "" else "s"} available. Tap Files to browse them."
-                        else ->
-                            "On the PC, open Files and choose Share a folder. Only that folder appears here."
-                    },
-                    done = (sharedFolders ?: 0) > 0,
-                )
-                val routeMeta = host?.let { HostAddress.decodeRouteMeta(it.routeMeta) } ?: emptyMap()
-                val hasPrivateRoute = host?.let {
-                    HostAddress.routes(it.baseUrl, it.routes).any { route ->
-                        HostAddress.routeKind(route, routeMeta[route]) == HostAddress.RouteKind.PRIVATE_OVERLAY
-                    }
-                } == true
-                NextStep(
-                    DocIconKind.Cloud,
-                    if (hasPrivateRoute) "Away-from-home route saved" else "Optional: use it away from home",
-                    if (hasPrivateRoute) {
-                        "A private-network route came with pairing. The phone will still prove it with the pinned certificate before relying on it."
-                    } else {
-                        "When you want access outside Wi-Fi, open Settings → Away from home and follow the private-network checklist."
-                    },
-                    done = hasPrivateRoute,
-                )
-                NextStep(
-                    DocIconKind.Document,
-                    "Open a document on this phone",
-                    "Tap Files, open a supported document, and edit it as you normally would.",
-                )
-                NextStep(
-                    DocIconKind.Sync,
-                    "Watch the save become confirmed",
-                    "Your edit saves here first. The PC commits it and the status changes to saved to Windows.",
-                )
-            }
+        Column {
+            Text(
+                "NEXT STEPS",
+                style = MaterialTheme.typography.labelSmall,
+                color = DocColors.Faint,
+            )
+            Spacer(Modifier.height(4.dp))
+            NextStep(
+                DocIconKind.Folder,
+                when {
+                    !foldersChecked -> "Checking shared folders"
+                    sharedFolders == null -> "Could not check shared folders"
+                    (sharedFolders ?: 0) > 0 -> "Folder shared"
+                    else -> "Share a folder on the PC"
+                },
+                when {
+                    !foldersChecked ->
+                        "Looking for folders this PC already shares with you…"
+                    sharedFolders == null ->
+                        "Open DocWorkspace on the PC, then tap Files."
+                    (sharedFolders ?: 0) > 0 ->
+                        "${sharedFolders} folder${if (sharedFolders == 1) "" else "s"} available in Files."
+                    else ->
+                        "On the PC, open Files and choose Share a folder."
+                },
+                done = (sharedFolders ?: 0) > 0,
+            )
+            val routeMeta = host?.let { HostAddress.decodeRouteMeta(it.routeMeta) } ?: emptyMap()
+            val hasPrivateRoute = host?.let {
+                HostAddress.routes(it.baseUrl, it.routes).any { route ->
+                    HostAddress.routeKind(route, routeMeta[route]) == HostAddress.RouteKind.PRIVATE_OVERLAY
+                }
+            } == true
+            NextStep(
+                DocIconKind.Cloud,
+                if (hasPrivateRoute) "Away-from-home route saved" else "Optional: use it away from home",
+                if (hasPrivateRoute) {
+                    "A private-network route came with pairing; the pinned certificate still proves it."
+                } else {
+                    "Set it up later in Settings → Away from home."
+                },
+                done = hasPrivateRoute,
+            )
+            NextStep(
+                DocIconKind.Document,
+                "Open a document on this phone",
+                "Tap Files and open a supported document.",
+            )
+            NextStep(
+                DocIconKind.Sync,
+                "Watch the save become confirmed",
+                "Your edit saves here first; the PC then confirms it.",
+            )
         }
 
         Spacer(Modifier.height(20.dp))
@@ -1003,8 +895,7 @@ private fun ReadyPage(
             DocIcon(DocIconKind.Shield, DocColors.Faint, size = 14.dp)
             Spacer(Modifier.width(8.dp))
             Text(
-                "No DocWorkspace account or cloud copy. The PC issued this phone its own key, and you can " +
-                    "remove it any time from Devices on the PC. Optional remote access uses your own private network.",
+                "The PC issued this phone its own key. Remove it any time from Devices on the PC.",
                 style = MaterialTheme.typography.bodySmall,
                 color = DocColors.Faint,
             )

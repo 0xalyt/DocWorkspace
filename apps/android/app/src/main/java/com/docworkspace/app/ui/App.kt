@@ -145,6 +145,7 @@ fun DocWorkspaceApp(controller: AppController) {
                 val editing = controller.editing
                 val viewing = controller.viewing
                 when {
+                    !controller.hostLoaded && !controller.introDone -> OnboardingOpening()
                     !controller.hostLoaded -> WorkspaceOpening()
                     controller.host == null || controller.pairingRecovery ->
                         OnboardingScreen(controller, pairingRecovery = controller.pairingRecovery)
@@ -232,6 +233,41 @@ fun DocWorkspaceApp(controller: AppController) {
                 },
             )
         }
+    }
+}
+
+
+@Composable
+private fun OnboardingOpening() {
+    // Before the first durable host lookup finishes, a new phone must not flash
+    // the workspace shell or bottom navigation. Reserve the quieter first-run
+    // shape instead; paired phones still use the workspace-shaped opening above.
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(DocColors.Background)
+            .safeDrawingPadding()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+    ) {
+        SkeletonBlock(height = 28, widthFraction = 0.38f)
+        Spacer(Modifier.height(22.dp))
+        SkeletonBlock(height = 42, widthFraction = 0.86f)
+        Spacer(Modifier.height(8.dp))
+        SkeletonBlock(height = 42, widthFraction = 0.58f)
+        Spacer(Modifier.height(14.dp))
+        SkeletonBlock(height = 14, widthFraction = 0.92f)
+        Spacer(Modifier.height(7.dp))
+        SkeletonBlock(height = 14, widthFraction = 0.72f)
+        Spacer(Modifier.height(22.dp))
+        SkeletonBlock(height = 126, widthFraction = 0.96f)
+        Spacer(Modifier.height(22.dp))
+        SkeletonBlock(height = 12, widthFraction = 0.72f)
+        Spacer(Modifier.height(10.dp))
+        SkeletonBlock(height = 12, widthFraction = 0.82f)
+        Spacer(Modifier.height(10.dp))
+        SkeletonBlock(height = 12, widthFraction = 0.78f)
+        Spacer(Modifier.height(26.dp))
+        SkeletonBlock(height = 50)
     }
 }
 
