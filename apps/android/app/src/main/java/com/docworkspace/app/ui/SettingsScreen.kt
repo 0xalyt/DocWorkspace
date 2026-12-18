@@ -245,7 +245,11 @@ fun SettingsScreen(controller: AppController) {
                         Spacer(Modifier.height(10.dp))
                         Text(
                             if (controller.conflictCount > 0) {
-                                "${controller.conflictCount} document${if (controller.conflictCount == 1) "" else "s"} need your decision before they can sync."
+                                if (controller.conflictCount == 1) {
+                                    "1 document needs your decision before it can sync."
+                                } else {
+                                    "${controller.conflictCount} documents need your decision before they can sync."
+                                }
                             } else {
                                 "${controller.pendingCount} edit${if (controller.pendingCount == 1) "" else "s"} saved here, waiting for the PC."
                             },

@@ -1552,18 +1552,26 @@ private fun SaveStatusFooter(
             .padding(horizontal = 16.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            when {
-                dirty -> "Unsaved changes — saving here automatically"
-                savedAt != null -> "${visual.label} · ${clock(savedAt)}"
-                else -> visual.label
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        val statusText = when {
+            dirty -> "Unsaved changes — saving here automatically"
+            savedAt != null -> "${visual.label} · ${clock(savedAt)}"
+            // The header already carries a calm success/neutral state. Repeating
+            // it in the footer adds noise without helping the next action.
+            visual.tone == Tone.SUCCESS || visual.tone == Tone.MUTED -> ""
+            else -> visual.label
+        }
+        if (statusText.isNotEmpty()) {
+            Text(
+                statusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
         if (!compact) {
             Text(
                 "$words ${EditorTools.noun(words, "word", "words")} · " +
