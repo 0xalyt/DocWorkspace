@@ -1233,3 +1233,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - A successful save retires the journal only when the exact visible bytes were committed. Text typed during the write is re-journaled against the new revision instead.
 - The journal is crash recovery, not version history, collaboration, or a second source of truth. The Windows file and revision protocol remain authoritative.
 - Active or damaged journals must be discoverable from the Windows Overview without exposing their contents in that inventory; a ready recovery opens the document, while a missing original or damaged journal is described truthfully rather than silently ignored.
+
+---
+
+## A-53 — Closing the Windows window is hiding, not a draft-loss boundary
+
+**Decision.** The window's close button never quits the host. A clean close hides the window while the PC keeps serving paired phones. Ordinary dirty text follows the same invisible rule: it is already journal-backed and autosaving, so hiding must not interrupt the person; the editor remains alive in the hidden window and the save completes. A close interrupts only when the visible dirty edit already needs a decision because it is conflicted, is explicit crash recovery, or has been rejected.
+
+**Why.** The desired interface is no interface for the successful path. Autosave and the durable journal already make a normal close safe, so a modal dialog there would be noise. The opposite failure is worse: hiding a conflicted or otherwise unresolved edit behind the tray makes a required decision easy to miss.
+
+**Rules.**
+
+- Rust owns the unconditional close suppression/tray fallback. It uses the durable active/damaged journal inventory—not a best-effort renderer dirty bit—to decide whether a close must be forwarded to the frontend, and failure to read that inventory fails toward asking.
+- The frontend hides ordinary clean/autosaving closes itself. It shows the close dialog only for decision-needing dirty text.
+- **Keep draft and close** is truthful wording: the draft, conflict copy or recovery evidence is preserved. It must not be called a discard unless the bytes are explicitly and durably discarded.
+- Hiding is not quitting. The host server, watchers, sync access and tray Quit behavior remain unchanged.
