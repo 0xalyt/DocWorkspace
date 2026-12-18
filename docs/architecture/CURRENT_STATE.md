@@ -135,6 +135,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Android accessibility | Shared press targets enforce Material minimum interactive size; emulator screenshots inspected in normal and 1.3× text across Home, Files, Settings routes and the editor find/replace toolbar |
 | Large Android offline inventory | 12,376-copy emulator library no longer hits ANR; first Offline render measured 2.41 s after batching state evidence, sharing one filesystem pass and composing rows lazily |
 | Android Home large-cache startup | With the same 12,376-copy library, launch-to-recent continuation improved from 6.45 s to 2.78 s; once the first Home frame appears, recent local documents are already present instead of waiting on live PC routes |
+| Android Offline inventory density | Offline rows keep their real action inline with explicit wording; emulator evidence inspected at normal and 1.3× text, and the nested action was exercised without opening the row underneath |
 | Android | 366 JVM tests, 0 failures; `assembleDebug`/`assembleRelease` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, real emulator large-download/mirror workflows, and real emulator 48/82 MiB replacement write-backs including force-stop resume from host-confirmed bytes |

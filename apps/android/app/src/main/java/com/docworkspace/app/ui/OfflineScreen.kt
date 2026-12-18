@@ -490,6 +490,20 @@ private fun OfflineRow(
         state != DocState.OFFLINE_PREPARED
     val needsDecision = state == DocState.CONFLICT
 
+    val damaged = integrity != OfflineIntegrity.READY
+    val actionText = when {
+        needsDecision -> "Review"
+        damaged -> "Download again"
+        entry.pinned -> "Remove protection"
+        else -> "Keep offline"
+    }
+    val actionDescription = when {
+        needsDecision -> "Review the conflict in ${entry.name}"
+        damaged -> "Download ${entry.name} again"
+        entry.pinned -> "Remove offline protection from ${entry.name}"
+        else -> "Keep ${entry.name} offline"
+    }
+
     Column {
         Row(
             Modifier
@@ -537,16 +551,9 @@ private fun OfflineRow(
                 Spacer(Modifier.width(6.dp))
                 StatusPill(state!!)
             }
-        }
-        val damaged = integrity != OfflineIntegrity.READY
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 58.dp, end = 5.dp, bottom = 6.dp),
-            horizontalArrangement = Arrangement.End,
-        ) {
+            Spacer(Modifier.width(4.dp))
             Text(
-                if (needsDecision) "Review" else if (damaged) "Download again" else if (entry.pinned) "Remove protection" else "Keep offline",
+                actionText,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (needsDecision || damaged) DocColors.Accent else if (entry.pinned) DocColors.Muted else DocColors.Accent,
                 maxLines = 1,
@@ -554,15 +561,7 @@ private fun OfflineRow(
                     .clip(RoundedCornerShape(10.dp))
                     .pressable(
                         enabled = !busy,
-                        label = if (needsDecision) {
-                            "Review the conflict in ${entry.name}"
-                        } else if (damaged) {
-                            "Download ${entry.name} again"
-                        } else if (entry.pinned) {
-                            "Remove offline protection from ${entry.name}"
-                        } else {
-                            "Keep ${entry.name} offline"
-                        },
+                        label = actionDescription,
                         onClick = if (needsDecision) onReview else if (damaged) onDownloadAgain else onTogglePin,
                     )
                     .padding(horizontal = 9.dp, vertical = 11.dp),

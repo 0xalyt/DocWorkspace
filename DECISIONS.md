@@ -1498,3 +1498,16 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Preserve truthful freshness wording: cached shares are shown as the last confirmed list until live roots arrive.
 - Overlapping reloads need generation protection so an older slow network answer cannot overwrite newer evidence.
 - Small continuation lists should use bounded SQL windows. If rows are filtered as missing/deleted, expand the window deterministically until enough rows are found or the cache is exhausted; never decode the whole cache in the common case.
+
+---
+
+## A-70 — Inventory row actions must be compact but explicit
+
+**Decision.** Dense Android inventory rows place their secondary action inline with the row instead of adding a second full-width action row. The visible label must still describe the real consequence; accessibility text may be more specific, never less truthful.
+
+**Rules.**
+
+- Do not double the height of every inventory row merely to expose an occasional secondary action.
+- Do not use a bare ambiguous label such as **Remove** for an action that does not delete the original PC file. Use explicit wording such as **Remove protection**, **Keep offline**, **Download again** or **Review**.
+- A nested row action must consume its own click and must not open the document underneath it.
+- Large-text layouts may become taller; they must not hide or clip the action.
