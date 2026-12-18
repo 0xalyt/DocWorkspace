@@ -186,6 +186,25 @@ private fun ZoomableBitmap(bitmap: Bitmap, description: String, modifier: Modifi
     }
 }
 
+
+@Composable
+private fun ViewerDetailRetry(onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(DocRadii.pill))
+            .semantics { contentDescription = "Retry detailed preview" }
+            .pressable(label = "Retry detailed preview", onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "Retry",
+            style = MaterialTheme.typography.labelMedium,
+            color = DocColors.Accent,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+}
+
 @Composable
 fun ViewerLoading(label: String) {
     Column(
@@ -225,6 +244,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var entryPinned by remember(target.fileId) { mutableStateOf(false) }
     var image by remember(target.fileId) { mutableStateOf<ImagePage?>(null) }
     var derivedPreview by remember(target.fileId) { mutableStateOf(false) }
+    var detailUnavailable by remember(target.fileId) { mutableStateOf(false) }
     var openingOutside by remember(target.fileId) { mutableStateOf(false) }
     var pdfPageIndex by rememberSaveable(target.fileId) { mutableStateOf(0) }
     var mediaPosition by rememberSaveable(target.fileId) { mutableStateOf(0) }
@@ -238,12 +258,39 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         (configuration.screenWidthDp * density.density).toInt()
     }
 
+    suspend fun loadViewerPreview(): Boolean {
+        if (target.rev <= 0) return false
+        val previewFile = withContext(Dispatchers.IO) {
+            repo.thumbnailFile(target.fileId, target.rev, ThumbnailCache.VIEWER_EDGE)
+        } ?: return false
+        val decodedPreview = withContext(Dispatchers.Default) { decodeImage(previewFile, 2048) } ?: return false
+        image = decodedPreview
+        derivedPreview = true
+        detailUnavailable = false
+        entrySize = target.size.coerceAtLeast(0)
+        entryRev = target.rev
+        entryPinned = false
+        return true
+    }
+
+    fun retryDetail() {
+        if (loading) return
+        detailUnavailable = false
+        loading = true
+        scope.launch {
+            val loaded = loadViewerPreview()
+            detailUnavailable = !loaded
+            loading = false
+        }
+    }
+
     LaunchedEffect(target.fileId) {
         loading = true
         problem = null
         image = null
         localFile = null
         derivedPreview = false
+        detailUnavailable = false
         var currentEntry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
         var verified = verifiedOriginalFile(currentEntry)
 
@@ -274,26 +321,15 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         }
                     }
                 }
-                val previewFile = if (target.rev > 0) {
-                    withContext(Dispatchers.IO) {
-                        repo.thumbnailFile(target.fileId, target.rev, ThumbnailCache.VIEWER_EDGE)
-                    }
-                } else {
-                    null
-                }
-                if (previewFile != null) {
-                    val decodedPreview = withContext(Dispatchers.Default) { decodeImage(previewFile, 2048) }
-                    if (decodedPreview != null) {
-                        image = decodedPreview
-                        derivedPreview = true
-                        entrySize = target.size.coerceAtLeast(0)
-                        entryRev = target.rev
-                        entryPinned = false
-                        loading = false
-                        return@LaunchedEffect
-                    }
+                if (loadViewerPreview()) {
+                    loading = false
+                    return@LaunchedEffect
                 }
                 if (quickPreviewShown) {
+                    // The small derivative is useful, but it is not the detail the
+                    // viewer promised. Say so and keep a retry instead of silently
+                    // letting the lower-resolution preview masquerade as final.
+                    detailUnavailable = true
                     loading = false
                     return@LaunchedEffect
                 }
@@ -628,6 +664,23 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         .background(DocColors.Elevated.copy(alpha = 0.94f))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
+            } else if (detailUnavailable && capability == "image" && image != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                        .clip(RoundedCornerShape(DocRadii.pill))
+                        .background(DocColors.Elevated.copy(alpha = 0.94f))
+                        .padding(start = 12.dp, end = 4.dp),
+                ) {
+                    Text(
+                        "Smaller PC preview",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Muted,
+                    )
+                    ViewerDetailRetry(onClick = { retryDetail() })
+                }
             }
         }
 
