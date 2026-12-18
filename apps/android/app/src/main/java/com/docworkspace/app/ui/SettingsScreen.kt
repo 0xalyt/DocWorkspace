@@ -331,17 +331,17 @@ fun SettingsScreen(controller: AppController) {
                         }
                         val stepBody = when (remoteStep) {
                             RemoteAccessStep.WORKING_NOW ->
-                                "This phone is reaching the PC through a private-network route with the pinned certificate. It still has to answer each time you use it."
+                                "This phone is reaching the PC through a private-network route with the pinned certificate."
                             RemoteAccessStep.PROVEN_BEFORE ->
-                                "A private-network route passed an authenticated pinned-certificate check earlier. It still has to answer each time you use it."
+                                "A private-network route passed an authenticated pinned-certificate check earlier."
                             RemoteAccessStep.INSTALL_TAILSCALE ->
-                                "Tailscale is the simplest supported path. Install it here and on the Windows PC, then sign both devices into the same tailnet. Your files still stay on the PC."
+                                "Install Tailscale here and on the Windows PC, then sign both devices into the same tailnet."
                             RemoteAccessStep.CONNECT_VPN ->
-                                "Tailscale is installed, but Android does not currently see a VPN connection. Open Tailscale, sign in, and connect."
+                                "Open Tailscale, sign in, and connect."
                             RemoteAccessStep.ADD_PRIVATE_ROUTE ->
-                                "A VPN connection is active. On Windows open Devices → Remote access, then scan the route QR or copy the private-network address here if the phone has not learned it already."
+                                "On Windows open Devices → Remote access, then scan the route QR or copy the private address here."
                             RemoteAccessStep.CHECK_PRIVATE_ROUTE ->
-                                "A private-network address is saved but is not answering now. Keep the PC awake with DocWorkspace running, make sure both devices are online on the same private network, then check it."
+                                "Keep the PC awake with DocWorkspace running and both devices online, then check the route."
                         }
                         Text(stepTitle, style = MaterialTheme.typography.titleMedium, color = DocColors.Foreground)
                         Spacer(Modifier.height(4.dp))
@@ -355,11 +355,6 @@ fun SettingsScreen(controller: AppController) {
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (remoteFacts?.vpnActive == true) DocColors.Success else DocColors.Faint,
-                        )
-                        Text(
-                            "Android cannot prove which account a VPN uses. The pinned PC certificate is still the identity check.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DocColors.Faint,
                         )
                         Spacer(Modifier.height(12.dp))
                         FlowRow(
