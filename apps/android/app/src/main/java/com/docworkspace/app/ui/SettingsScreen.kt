@@ -187,7 +187,8 @@ fun SettingsScreen(controller: AppController) {
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    val compactSyncButtons = LocalConfiguration.current.screenWidthDp < 360
+                    val compactSyncButtons = LocalConfiguration.current.screenWidthDp < 360 ||
+                        LocalConfiguration.current.fontScale >= 1.5f
                     if (compactSyncButtons) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             PrimaryButton(

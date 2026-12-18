@@ -69,7 +69,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import com.docworkspace.app.core.AccessibilityScale
 import com.docworkspace.app.R
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
@@ -356,6 +358,14 @@ fun AmbientBackdrop(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize().background(DocColors.Background))
 }
 
+/** Scale compact chrome text down just enough to keep one-word captions whole. */
+@Composable
+fun TextUnit.withMaximumFontScale(maximumEffectiveScale: Float): TextUnit =
+    this * AccessibilityScale.compensation(
+        fontScale = LocalConfiguration.current.fontScale,
+        maximumEffectiveScale = maximumEffectiveScale,
+    )
+
 /** One number in a glance strip. */
 data class GlanceItem(
     val value: String,
@@ -402,7 +412,9 @@ fun GlanceStrip(items: List<GlanceItem>, modifier: Modifier = Modifier) {
                             Modifier
                         },
                     )
-                    .padding(horizontal = DocSpacing.lg),
+                    .padding(
+                        horizontal = if (LocalConfiguration.current.fontScale >= 1.5f) 8.dp else DocSpacing.lg,
+                    ),
             ) {
                 Text(
                     item.value,
@@ -423,7 +435,7 @@ fun GlanceStrip(items: List<GlanceItem>, modifier: Modifier = Modifier) {
                         item.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = DocColors.Muted,
-                        maxLines = 1,
+                        maxLines = if (LocalConfiguration.current.fontScale >= 1.5f) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

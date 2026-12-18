@@ -412,6 +412,15 @@ private fun NavigationRail(controller: AppController) {
 }
 
 @Composable
+private fun compactCaptionStyle(fontWeight: FontWeight? = null) =
+    MaterialTheme.typography.labelSmall.copy(
+        fontWeight = fontWeight ?: MaterialTheme.typography.labelSmall.fontWeight,
+        // One-word navigation captions cannot wrap meaningfully in compact
+        // chrome. They still grow at large text, but are capped before clipping.
+        fontSize = MaterialTheme.typography.labelSmall.fontSize.withMaximumFontScale(1.45f),
+    )
+
+@Composable
 private fun RailTabItem(tab: Tab, active: Boolean, badge: Int, onClick: () -> Unit) {
     val tint by animateColorAsState(
         if (active) DocColors.Ink else DocColors.Faint,
@@ -446,7 +455,7 @@ private fun RailTabItem(tab: Tab, active: Boolean, badge: Int, onClick: () -> Un
                 ) {
                     Text(
                         if (badge > 9) "9+" else "$badge",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = compactCaptionStyle(),
                         color = DocColors.OnInk,
                         textAlign = TextAlign.Center,
                     )
@@ -456,7 +465,7 @@ private fun RailTabItem(tab: Tab, active: Boolean, badge: Int, onClick: () -> Un
         Spacer(Modifier.height(4.dp))
         Text(
             tab.label,
-            style = MaterialTheme.typography.labelSmall,
+            style = compactCaptionStyle(),
             color = tint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -491,7 +500,7 @@ private fun RailStatus(controller: AppController) {
             Spacer(Modifier.width(5.dp))
             Text(
                 label,
-                style = MaterialTheme.typography.labelSmall,
+                style = compactCaptionStyle(),
                 color = DocColors.Faint,
                 maxLines = 1,
             )
@@ -588,7 +597,7 @@ private fun TabItem(
                     ) {
                         Text(
                             if (badge > 9) "9+" else "$badge",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = compactCaptionStyle(),
                             color = DocColors.OnInk,
                             textAlign = TextAlign.Center,
                         )
@@ -599,9 +608,7 @@ private fun TabItem(
         Spacer(Modifier.height(4.dp))
         Text(
             tab.label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            ),
+            style = compactCaptionStyle(if (active) FontWeight.SemiBold else FontWeight.Medium),
             color = tint,
             maxLines = 1,
         )

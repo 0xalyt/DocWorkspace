@@ -50,7 +50,7 @@ Canonical architecture documents already present and still relevant:
 | Foreground realtime feel | **Verified locally / not push** | Files and open editors use bounded long-poll freshness with a monotonic host epoch; measured emulator updates are about 2–3 seconds. There is no persistent push channel or background realtime guarantee. |
 | Background sync | **Partial** | WorkManager plus expedited network-transition requests are implemented honestly. Android still controls background timing. |
 | Diagnostics/support | **Verified locally** | Windows and Android redacted diagnostics exports require user review/action and do not upload automatically. |
-| Accessibility/responsive UX | **Partial** | Light/dark, narrow layouts, enlarged-text fixes, keyboard/focus work and semantic labels exist. Full WCAG/screen-reader/localization certification is not done. |
+| Accessibility/responsive UX | **Partial** | Light/dark, narrow layouts, enlarged-text fixes through 2× emulator inspection, keyboard/focus work and semantic labels exist. Full WCAG/screen-reader/localization certification is not done. |
 | Release readiness | **Partial** | Android release signing configuration fails loudly without a key, and a throwaway local key successfully built signed APK/AAB artifacts that installed, paired and connected on the emulator. Windows builds exist conceptually. No production upload key, signed store submission, updater, notarization/Authenticode, privacy policy or final store assets here. |
 
 ## 3. Explicit state machines now in force

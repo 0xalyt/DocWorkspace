@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1945,8 +1948,25 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         rootId?.let { loadDir(it, parent.joinToString("/")) }
                     },
                 )
+                val breadcrumbState = rememberLazyListState()
+                LaunchedEffect(path) {
+                    if (path.isNotEmpty()) {
+                        breadcrumbState.scrollToItem(path.size)
+                        // The current segment matters more than the root when horizontal
+                        // space is scarce. Measure its real overflow after layout and
+                        // scroll exactly far enough for the end to be visible.
+                        withFrameNanos { }
+                        val layout = breadcrumbState.layoutInfo
+                        val current = layout.visibleItemsInfo.firstOrNull { it.index == path.size }
+                        if (current != null) {
+                            val overflow = current.offset + current.size - layout.viewportEndOffset
+                            if (overflow > 0) breadcrumbState.scrollBy(overflow.toFloat())
+                        }
+                    }
+                }
                 LazyRow(
                     Modifier.weight(1f),
+                    state = breadcrumbState,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

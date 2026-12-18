@@ -1511,3 +1511,16 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Do not use a bare ambiguous label such as **Remove** for an action that does not delete the original PC file. Use explicit wording such as **Remove protection**, **Keep offline**, **Download again** or **Review**.
 - A nested row action must consume its own click and must not open the document underneath it.
 - Large-text layouts may become taller; they must not hide or clip the action.
+
+---
+
+## A-71 — Large-text adaptation belongs in layout before type compression
+
+**Decision.** Android content layouts must first adapt to very large text by wrapping, stacking or prioritizing the important end of horizontally scarce content. Only compact navigation chrome whose one-word labels cannot wrap may cap effective caption scale, and that cap must still leave the text enlarged rather than reset it.
+
+**Rules.**
+
+- Do not let 200% text clip navigation labels, turn primary buttons into vertical fragments, or hide consequence-bearing actions.
+- Rows may become taller at large text; moving an action below the metadata is correct when an inline action would consume the filename.
+- Breadcrumbs and other horizontal location evidence must prioritize the current/end segment when space overflows; do not leave only its first letters visible.
+- Compact bottom/rail captions may use the shared capped-scale compensation. Content, buttons and ordinary metadata must not use that escape hatch merely to preserve a small layout.
