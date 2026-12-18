@@ -165,7 +165,7 @@ fun ConflictsScreen(controller: AppController) {
                         }
 
                         else -> if (repo.keepBoth(conflict)) {
-                            "Your edit is saved as a separate file on your PC. The PC version stays as the document."
+                            "The PC version is now the document. Your edit is also kept in a private copy on this phone."
                         } else {
                             error("Could not keep both versions. Stay connected to your PC and try again.")
                         }
@@ -800,8 +800,8 @@ private fun ConflictCard(
                 )
                 Spacer(Modifier.height(7.dp))
                 ChoiceRow(
-                    title = "Keep both",
-                    detail = "Your edit is saved as a separate file on your PC.",
+                    title = "Keep a phone copy too",
+                    detail = "The PC copy becomes the document. Your edit also stays in a private copy on this phone.",
                     primary = false,
                     onClick = { onResolve("both") },
                 )

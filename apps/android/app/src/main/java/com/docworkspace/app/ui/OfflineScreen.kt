@@ -494,22 +494,24 @@ private fun OfflineRow(
             horizontalArrangement = Arrangement.End,
         ) {
             Text(
-                if (damaged) "Download again" else if (entry.pinned) "Remove protection" else "Keep offline",
+                if (needsDecision) "Review" else if (damaged) "Download again" else if (entry.pinned) "Remove protection" else "Keep offline",
                 style = MaterialTheme.typography.labelMedium,
-                color = if (damaged) DocColors.Accent else if (entry.pinned) DocColors.Muted else DocColors.Accent,
+                color = if (needsDecision || damaged) DocColors.Accent else if (entry.pinned) DocColors.Muted else DocColors.Accent,
                 maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .pressable(
                         enabled = !busy,
-                        label = if (damaged) {
+                        label = if (needsDecision) {
+                            "Review the conflict in ${entry.name}"
+                        } else if (damaged) {
                             "Download ${entry.name} again"
                         } else if (entry.pinned) {
                             "Remove offline protection from ${entry.name}"
                         } else {
                             "Keep ${entry.name} offline"
                         },
-                        onClick = if (damaged) onDownloadAgain else onTogglePin,
+                        onClick = if (needsDecision) onReview else if (damaged) onDownloadAgain else onTogglePin,
                     )
                     .padding(horizontal = 9.dp, vertical = 11.dp),
             )
