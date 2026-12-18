@@ -1772,3 +1772,18 @@ h1 {
     border-left: 0;
   }
 }
+
+.details-multi {
+  gap: 0;
+  padding: 0;
+}
+
+.details-multi .details-hint {
+  padding: 0 16px 14px;
+}
+
+@media (max-width: 640px) {
+  .details-multi .details-hint {
+    display: none;
+  }
+}
