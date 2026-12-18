@@ -9,10 +9,10 @@ This file is intentionally evidence-oriented. “Verified” below means host/un
 
 | Surface | Current evidence |
 | --- | --- |
-| Windows host Rust | 69 passed, 0 failed, 2 ignored |
+| Windows host Rust | 73 passed, 0 failed, 2 ignored |
 | Host failure-injection suite | 92/92 checks passed |
-| Windows frontend | 94/94 tests, TypeScript clean, production build passing |
-| Android | 345/345 JVM tests, `assembleDebug` passing |
+| Windows frontend | 96/96 tests, TypeScript clean, production build passing |
+| Android | 349/349 JVM tests, `assembleDebug` passing |
 | Runtime evidence | Android emulator + isolated test host; browser/native-Linux Windows-shell harness |
 | Not proven here | physical Android phone, physical Windows PC/WebView2, real Tailscale/WireGuard network, cross-network route, store packaging |
 
@@ -38,7 +38,7 @@ Canonical architecture documents already present and still relevant:
 | Create files/folders | **Verified locally** | Android and Windows creation are durable, collision-aware, permission-aware and recoverable. Office/PDF blanks are valid containers, not zero-byte impostors. |
 | Import/upload from phone | **Verified locally** | Files can be imported through Create → Import or Android share intake; bytes are privately staged, hashed, queued and resumable where large. |
 | Download/export to phone | **Verified locally** | Save a copy preflights corruption, writes only after destination selection and verifies the exported bytes. |
-| Rename/move/copy/delete | **Implemented and tested** | Host operation kinds and Android/Windows workflows exist. Deleted files enter explicit recovery rather than vanishing quietly. |
+| Rename/move/copy/delete | **Implemented and tested** | Host operation kinds and Android/Windows workflows exist, including batch move/copy of visibly selected Android documents with explicit partial-failure selection. Deleted files enter explicit recovery rather than vanishing quietly. |
 | Text editing | **Verified locally** | Android and Windows editors preserve LF/CRLF, autosave after a quiet pause, keep durable journals, and protect conflicts. |
 | Markdown/JSON/editor tools | **Verified locally** | Markdown preview, find/replace, strict JSON validation/formatting and large-document highlighting are implemented. |
 | Binary/Office editing | **Partial by design** | Android can preview PDFs/images/media and hand opaque files to another app with durable verified write-back. There is no in-place structural Office/PDF/binary editor. |
