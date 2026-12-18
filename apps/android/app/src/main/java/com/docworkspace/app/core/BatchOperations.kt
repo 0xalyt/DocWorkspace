@@ -3,6 +3,24 @@ package com.docworkspace.app.core
 /** Pure naming and wording rules for visible multi-item operations. */
 object BatchOperations {
 
+    /** Minimal shape needed to decide whether a visible row can join a batch. */
+    data class SelectableItem(
+        val relPath: String,
+        val isDir: Boolean,
+        val missing: Boolean,
+        val hasFileId: Boolean,
+    )
+
+    /**
+     * Batch selection never invents rows that are not represented to the user:
+     * folders need only their stable path, while documents need the host file id
+     * used by offline/file actions. Missing rows are explanatory, not operands.
+     */
+    fun selectablePaths(items: List<SelectableItem>): Set<String> =
+        items.filter { !it.missing && (it.isDir || it.hasFileId) }
+            .map { it.relPath }
+            .toSet()
+
     /** Plain noun for a mixed visible selection. */
     fun selectionNoun(fileCount: Int, folderCount: Int): String = when {
         fileCount == 1 && folderCount == 0 -> "document"
