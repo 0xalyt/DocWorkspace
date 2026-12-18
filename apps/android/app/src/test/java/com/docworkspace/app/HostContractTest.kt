@@ -2,6 +2,7 @@ package com.docworkspace.app
 
 import com.docworkspace.app.net.ApiContractException
 import com.docworkspace.app.net.ApiException
+import com.docworkspace.app.net.BatchContentResponse
 import com.docworkspace.app.net.ApiJson
 import com.docworkspace.app.net.DeletedRecoveryResponse
 import com.docworkspace.app.net.FileMetaBatchResponse
@@ -61,6 +62,23 @@ class HostContractTest {
         return HostFailure.from(error)
     }
 
+
+    @Test
+    fun batchContentResponseParsesMembersIndependently() {
+        val response = ApiJson.decode(
+            "/v1/files/content-batch",
+            """{"ok":true,"files":[
+              {"file_id":"a","status":"OK","size":1,"rev":2,"content_hash":"blake","sha256":"sha","content_b64":"eA=="},
+              {"file_id":"b","status":"ERROR","error":"EXTERNAL_MODIFIED"}
+            ]}""",
+            gson,
+            BatchContentResponse::class.java,
+        )
+        assertTrue(response.ok)
+        assertEquals(2, response.files.size)
+        assertEquals("eA==", response.files[0].contentB64)
+        assertEquals("EXTERNAL_MODIFIED", response.files[1].error)
+    }
 
     @Test
     fun indexStateParsesAndFingerprintCoversEveryAggregate() {

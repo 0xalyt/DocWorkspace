@@ -182,6 +182,25 @@ data class AllFilesResponse(
     val files: List<EntryDto> get() = filesRaw ?: emptyList()
 }
 
+/** One member of a bounded small-file content batch. Only `OK` rows carry bytes. */
+data class BatchFileDto(
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("status") val status: String = "",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("content_hash") val contentHash: String = "",
+    @SerializedName("sha256") val sha256: String = "",
+    @SerializedName("content_b64") val contentB64: String? = null,
+    @SerializedName("error") val error: String? = null,
+)
+
+data class BatchContentResponse(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("files") private val filesRaw: List<BatchFileDto>? = null,
+) {
+    val files: List<BatchFileDto> get() = filesRaw ?: emptyList()
+}
+
 data class FileMetaDto(
     @SerializedName("file_id") val fileId: String = "",
     @SerializedName("name") val name: String = "",

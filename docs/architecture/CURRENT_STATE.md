@@ -40,6 +40,7 @@ machine. Nothing is described as working without a pointer to evidence.
 | GET | `/v1/files?root_id&dir[&after]` | flattened file list in stable path-cursor pages |
 | GET | `/v1/file/:id` | metadata |
 | POST | `/v1/files/meta` | batched metadata for up to 500 cached files; present, missing and unavailable stay distinct |
+| POST | `/v1/files/content-batch` | bounded small-file content bundle for mirror copies: ≤100 files, ≤256 KiB each, ≤4 MiB payload, per-file authorization and hashes |
 | POST | `/v1/search` | bounded share-wide name/path plus UTF-8/PDF/Office Open XML content search with snippets, unreadable-extraction and index-completeness truth |
 | GET | `/v1/file/:id/download-info` | streaming integrity proof for ranged large download |
 | GET | `/v1/file/:id/content` | bytes, hash headers; whole response ≤64 MiB, bounded byte ranges above it |
@@ -103,6 +104,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Failed creates are recoverable on Android: before any confirmed upload bytes exist, renaming produces a fresh operation id while preserving and revalidating the unsent payload.
 - Android creation preflights visible duplicate names, refreshes share permissions during ordinary sync, hides impossible create affordances in View-only/single-file shares, stores host refusal codes for failure-specific recovery, and creates `.docx`/`.xlsx`/`.pptx`/`.pdf` as valid blank document containers rather than zero-byte impostors. Unknown extensions remain empty files with truthful wording.
 - Whole-share inventory is cursor-paginated: `/v1/files` returns at most 5,000 visible indexed files plus `has_more`/`next_after`, and Android follows the path cursor before mirror planning or share-wide fallback search. Older/invalid incomplete responses still surface as truncated rather than pretending a partial share is complete.
+- Whole-share mirroring batches consecutive small files into bounded verified content bundles instead of paying one HTTPS round trip per tiny document. Large files remain on the streaming single-file/ranged paths, and every batched member is independently authorized, BLAKE3-checked against the host index, SHA-256-checked on the phone, fsynced to staging and promoted before its cache row claims it.
 - Android has an in-workspace PDF/image viewer for verified cached copies, with bounded rendering, page navigation, zoom, integrity refusal, and explicit external handoff; it does not pretend those formats are editable in place.
 - Android also plays audio/video in place through Media3 ExoPlayer after the same verified-cache integrity checks. Playback is read-only, starts paused, survives rotation at the correct offset, pauses in the background, and reports unsupported codecs truthfully instead of pretending success.
 - Android external editing uses a separate verified staging copy, durable session record, SHA-256 scan, frozen outbox payload and host-side `payload_sha256` validation. Opaque replacements still require the original base revision; a PC-side change is a conflict, never a silent overwrite. Large binary replacements use fsync-confirmed resumable chunks and file-backed host apply, with no arbitrary 40 MiB ceiling. Rows show confirmed upload progress as “sent” without claiming the PC commit, and files above the ordinary 8 MiB snapshot boundary say plainly that edit history does not protect them.
@@ -119,10 +121,11 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Rust unit/integration | 69 passed, 2 ignored in the full suite; failure-injection suite 92/92 |
 | Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
 | Front end | `tsc` 0; vitest 94/94; production build passes; a11y probe 0/0/0 |
-| Android | 338 JVM tests, 0 failures; `assembleDebug` OK |
+| Android | 342 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, real emulator large-download/mirror workflows, and real emulator 48/82 MiB replacement write-backs including force-stop resume from host-confirmed bytes |
 | Foreground liveness | emulator Files showed a PC-created file in 2.45 s, the open editor adopted a PC edit in 2.24 s, deletion became read-only in 2.15 s, and host stop showed checking in 2.15 s/unreachable in 9.30 s in single measured long-poll runs |
+| Small-file mirror throughput | 1,200 tiny files on emulator/host test data: 88 files/s before batching, 176 files/s after; post-change copy bytes SHA-256 matched the PC fixture exactly |
 | Index epoch migration | existing emulator-host DB gained `index_epochs` plus three triggers on open; a new external file advanced the epoch sum 0 → 1, and the already-open editor adopted a PC edit in 2.19 s |
 | CLS | desktop Files 0.0080 cold → 0.0014 warm after count persistence; phone 0.0113 unchanged |
 

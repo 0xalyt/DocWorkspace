@@ -164,6 +164,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/index-state", get(index_state))
         .route("/v1/files", get(all_files))
         .route("/v1/files/meta", post(file_meta_batch))
+        .route("/v1/files/content-batch", post(file_content_batch))
         .route("/v1/search", post(search_share))
         .route("/v1/recovery/deleted", get(deleted_recovery))
         .route("/v1/recovery/deleted/:file_id", delete(purge_deleted_recovery))
@@ -659,6 +660,154 @@ async fn all_files(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response 
         Err(_) => ApiError::not_allowed("that folder is unavailable or outside the approved share")
             .into_response(),
     }
+}
+
+#[derive(Deserialize)]
+struct BatchContentRequest {
+    file_ids: Vec<String>,
+}
+
+/// Small-file mirror batches trade a bounded amount of memory for removing one
+/// TLS/HTTP round trip per tiny document. Large files deliberately stay on the
+/// streaming single-file/ranged paths; this batch never becomes a second
+/// unbounded transfer mechanism.
+const BATCH_CONTENT_MAX_FILES: usize = 100;
+const BATCH_CONTENT_FILE_MAX_BYTES: i64 = 256 * 1024;
+const BATCH_CONTENT_TOTAL_MAX_BYTES: i64 = 4 * 1024 * 1024;
+
+struct BatchReadWork {
+    position: usize,
+    file: index::FileRow,
+    path: std::path::PathBuf,
+    disk_size: i64,
+}
+
+fn batch_file_error(file_id: &str, error: &str) -> serde_json::Value {
+    json!({
+        "file_id": file_id,
+        "status": "ERROR",
+        "error": error,
+    })
+}
+
+/// Bounded content bundle for mirror copies. Each file is independently
+/// authorized, independently hash-checked against the index, and carries both
+/// the host BLAKE3 identity hash and the end-to-end SHA-256 transport hash. A
+/// poisoned or externally changed member must not reject the whole batch.
+async fn file_content_batch(headers: HeaderMap, Json(body): Json<BatchContentRequest>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if body.file_ids.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "BATCH_EMPTY" })),
+        )
+            .into_response();
+    }
+    if body.file_ids.len() > BATCH_CONTENT_MAX_FILES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({
+                "ok": false,
+                "error": "BATCH_TOO_LARGE",
+                "limit": BATCH_CONTENT_MAX_FILES,
+            })),
+        )
+            .into_response();
+    }
+
+    let mut results = vec![serde_json::Value::Null; body.file_ids.len()];
+    let mut work = Vec::new();
+    let mut total_bytes = 0i64;
+    for (position, file_id) in body.file_ids.iter().enumerate() {
+        let Some(file) = index::file_row(file_id) else {
+            results[position] = batch_file_error(file_id, "UNKNOWN_FILE");
+            continue;
+        };
+        if file.deleted {
+            results[position] = batch_file_error(file_id, "DELETED_ON_HOST");
+            continue;
+        }
+        if !index::device_can_access(&file.root_id, &device) {
+            results[position] = batch_file_error(file_id, "RESOURCE_UNAVAILABLE");
+            continue;
+        }
+        let Ok(path) = index::resolve_read_target(&file.root_id, &file.rel_path) else {
+            results[position] = batch_file_error(file_id, "OUTSIDE_SHARE");
+            continue;
+        };
+        let disk_size = std::fs::metadata(&path)
+            .map(|metadata| metadata.len() as i64)
+            .unwrap_or(file.size);
+        if file.size > BATCH_CONTENT_FILE_MAX_BYTES || disk_size > BATCH_CONTENT_FILE_MAX_BYTES {
+            results[position] = batch_file_error(file_id, "FILE_TOO_LARGE");
+            continue;
+        }
+        total_bytes += disk_size.max(0);
+        if total_bytes > BATCH_CONTENT_TOTAL_MAX_BYTES {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({
+                    "ok": false,
+                    "error": "BATCH_TOO_LARGE",
+                    "limit": BATCH_CONTENT_TOTAL_MAX_BYTES,
+                })),
+            )
+                .into_response();
+        }
+        work.push(BatchReadWork { position, file, path, disk_size });
+    }
+
+    let read_results = match tokio::task::spawn_blocking(move || {
+        work.into_iter()
+            .map(|item| {
+                let read = std::fs::read(&item.path);
+                (item, read)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    {
+        Ok(values) => values,
+        Err(_) => return ApiError::internal("read failed").into_response(),
+    };
+
+    for (item, read) in read_results {
+        let file_id = item.file.id.clone();
+        match read {
+            Ok(bytes) => {
+                if bytes.len() as i64 > BATCH_CONTENT_FILE_MAX_BYTES || bytes.len() as i64 != item.disk_size {
+                    results[item.position] = batch_file_error(&file_id, "EXTERNAL_MODIFIED");
+                    continue;
+                }
+                let actual = util::blake3_hex(&bytes);
+                if actual != item.file.content_hash {
+                    results[item.position] = batch_file_error(&file_id, "EXTERNAL_MODIFIED");
+                    continue;
+                }
+                results[item.position] = json!({
+                    "file_id": file_id,
+                    "status": "OK",
+                    "size": bytes.len() as i64,
+                    "rev": item.file.rev,
+                    "content_hash": item.file.content_hash,
+                    "sha256": util::sha256_hex(&bytes),
+                    "content_b64": base64::engine::general_purpose::STANDARD.encode(bytes),
+                });
+            }
+            Err(_) => {
+                results[item.position] = batch_file_error(&file_id, "READ_FAILED");
+            }
+        }
+    }
+
+    Json(json!({
+        "ok": true,
+        "files": results,
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]

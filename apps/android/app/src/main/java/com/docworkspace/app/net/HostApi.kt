@@ -176,6 +176,14 @@ class HostApi(
     fun allFilesComplete(rootId: String, dir: String): AllFilesResponse =
         ShareInventoryPager.collect { after -> allFiles(rootId, dir, after) }
 
+    /** Bounded small-file bundle used by whole-share mirroring; large files stay on streaming paths. */
+    fun downloadBatch(fileIds: List<String>): BatchContentResponse = ApiJson.decode(
+        "/v1/files/content-batch",
+        post("/v1/files/content-batch", gson.toJson(mapOf("file_ids" to fileIds))),
+        gson,
+        BatchContentResponse::class.java,
+    )
+
     /** Combined name/path and UTF-8 content search inside one approved share. */
     fun searchShare(rootId: String, query: String): SearchResponse = ApiJson.decode(
         "/v1/search",
