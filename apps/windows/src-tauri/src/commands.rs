@@ -328,6 +328,17 @@ pub fn move_entry(
     index::move_entry(&root_id, &rel_path, &dest_dir).map_err(friendly)
 }
 
+/// Copy a file or folder inside the same share without sending bytes through a client.
+#[tauri::command]
+pub fn copy_entry(
+    root_id: String,
+    rel_path: String,
+    dest_dir: String,
+    new_name: String,
+) -> Result<index::EntryChange, String> {
+    index::copy_entry(&root_id, &rel_path, &dest_dir, &new_name).map_err(friendly)
+}
+
 /// Delete a file (kept in version history) or a folder moved whole into recovery.
 #[tauri::command]
 pub fn delete_entry(root_id: String, rel_path: String) -> Result<index::DeleteResult, String> {

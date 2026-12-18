@@ -116,6 +116,8 @@ export const renameEntry = (rootId: string, relPath: string, newName: string) =>
   invoke<EntryChange>('rename_entry', { rootId, relPath, newName });
 export const moveEntry = (rootId: string, relPath: string, destDir: string) =>
   invoke<EntryChange>('move_entry', { rootId, relPath, destDir });
+export const copyEntry = (rootId: string, relPath: string, destDir: string, newName: string) =>
+  invoke<EntryChange>('copy_entry', { rootId, relPath, destDir, newName });
 export const deleteEntry = (rootId: string, relPath: string) =>
   invoke<DeleteResult>('delete_entry', { rootId, relPath });
 

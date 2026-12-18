@@ -1038,6 +1038,8 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       return { rel_path: String(args.relPath), name: String(args.newName) };
     case 'move_entry':
       return { rel_path: String(args.relPath), name: String(args.relPath).split('/').pop() };
+    case 'copy_entry':
+      return { rel_path: String(args.relPath), name: String(args.newName) };
     case 'delete_entry':
       return { name: String(args.relPath).split('/').pop(), kind: 'file', restorable: true };
     case 'add_folder':
