@@ -1609,6 +1609,18 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // Missing rows are kept apart from the files that are here now.
     val missingEntries = remember(visibleEntries) { visibleEntries.filter { it.missing } }
     val presentEntries = remember(visibleEntries) { visibleEntries.filterNot { it.missing } }
+    val visibleSelectablePaths = remember(presentEntries) {
+        BatchOperations.selectablePaths(
+            presentEntries.map {
+                BatchOperations.SelectableItem(
+                    relPath = it.relPath,
+                    isDir = it.isDir,
+                    missing = it.missing,
+                    hasFileId = it.fileId != null,
+                )
+            },
+        )
+    }
     val selectionSource = remember(entries, shareInventory, activeContentSearch) {
         (entries + (shareInventory?.files ?: emptyList()) + (activeContentSearch?.results?.map { it.toEntry() } ?: emptyList()))
             .distinctBy { it.relPath }
@@ -1848,7 +1860,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             )
         }
 
-        if (selectedEntries.isNotEmpty()) {
+        if (selectionMode) {
+            val selectAllLabel = when {
+                !listingComplete -> "Select visible"
+                query.isNotBlank() || typeFilter != "all" || shareSearchActive -> "Select results"
+                else -> "Select all"
+            }
             SelectionBar(
                 count = selectedEntries.size,
                 totalBytes = selectedEntries.sumOf { it.size.coerceAtLeast(0) },
@@ -1857,6 +1874,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 showDocumentActions = selectedEntries.none { it.isDir },
                 includesFolders = selectedEntries.any { it.isDir },
                 canMoveCopy = currentRoot?.canEdit == true,
+                selectAllLabel = selectAllLabel,
+                showSelectAll = visibleSelectablePaths.isNotEmpty() &&
+                    !selectedPaths.containsAll(visibleSelectablePaths),
+                onSelectAll = { selectedPaths = visibleSelectablePaths },
                 onMove = { batchMoveTargets = selectedEntries },
                 onCopy = { batchCopyTargets = selectedEntries },
                 onKeepOffline = {
@@ -3770,7 +3791,7 @@ private fun DisconnectedContent(
     }
 }
 
-/** Actions that apply only to the documents visibly selected in the list. */
+/** Actions that apply to the items visibly selected in the list. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionBar(
@@ -3781,6 +3802,9 @@ private fun SelectionBar(
     showDocumentActions: Boolean,
     includesFolders: Boolean,
     canMoveCopy: Boolean,
+    selectAllLabel: String,
+    showSelectAll: Boolean,
+    onSelectAll: () -> Unit,
     onKeepOffline: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
@@ -3798,11 +3822,13 @@ private fun SelectionBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (includesFolders) {
-                    "$count selected"
-                } else {
-                    "$count selected · ${StoragePolicy.formatBytes(totalBytes)}"
-                },
+                    if (count == 0) {
+                        "Select items"
+                    } else if (includesFolders) {
+                        "$count selected"
+                    } else {
+                        "$count selected · ${StoragePolicy.formatBytes(totalBytes)}"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = DocColors.Foreground,
                 )
@@ -3816,9 +3842,19 @@ private fun SelectionBar(
                     )
                 }
             }
-            SelectionAction("Clear", enabled = busy.isEmpty(), accessibilityLabel = "Clear selection", onClick = onClear)
+            if (showSelectAll) {
+                SelectionAction(
+                    selectAllLabel,
+                    enabled = busy.isEmpty(),
+                    accessibilityLabel = "$selectAllLabel in this view",
+                    onClick = onSelectAll,
+                )
+            }
+            if (count > 0) {
+                SelectionAction("Clear", enabled = busy.isEmpty(), accessibilityLabel = "Clear selection", onClick = onClear)
+            }
         }
-        FlowRow(
+        if (count > 0) FlowRow(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.Center,
         ) {

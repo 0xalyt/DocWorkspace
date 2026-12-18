@@ -9,10 +9,10 @@ This file is intentionally evidence-oriented. “Verified” below means host/un
 
 | Surface | Current evidence |
 | --- | --- |
-| Windows host Rust | 74 passed, 0 failed, 2 ignored |
+| Windows host Rust | 77 passed, 0 failed, 2 ignored |
 | Host failure-injection suites | 92/92 scenario checks plus 28/28 wire-level checks passed |
-| Windows frontend | 96/96 tests, TypeScript clean, production build passing |
-| Android | 350/350 JVM tests, `assembleDebug` passing |
+| Windows frontend | 99/99 tests, TypeScript clean, production build passing |
+| Android | 360/360 JVM tests, `assembleDebug` passing |
 | Runtime evidence | Android emulator + isolated test host; browser/native-Linux Windows-shell harness |
 | Not proven here | physical Android phone, physical Windows PC/WebView2, real Tailscale/WireGuard network, cross-network route, store packaging |
 
@@ -38,7 +38,7 @@ Canonical architecture documents already present and still relevant:
 | Create files/folders | **Verified locally** | Android and Windows creation are durable, collision-aware, permission-aware and recoverable. Office/PDF blanks are valid containers, not zero-byte impostors. |
 | Import/upload from phone | **Verified locally** | Files can be imported through Create → Import or Android share intake; bytes are privately staged, hashed, queued and resumable where large. |
 | Download/export to phone | **Verified locally** | Save a copy preflights corruption, writes only after destination selection and verifies the exported bytes. |
-| Rename/move/copy/delete | **Implemented and tested** | Host operation kinds and Android/Windows workflows exist, including single-item and batch move/copy through a visual drill-in destination picker that can also create a new destination folder, with explicit partial-failure selection, mixed batch deletion, and no false success when an item is already in the chosen folder. Recursive folder copies are staged complete-or-absent and refuse links instead of following them outside the share. Recursive folder deletion moves the complete tree into recovery before deletion and can be restored or permanently purged on Android and Windows; it uses atomic same-drive custody moves rather than racy copy-delete. Deleted files enter explicit recovery rather than vanishing quietly. |
+| Rename/move/copy/delete | **Implemented and tested** | Host operation kinds and Android/Windows workflows exist, including single-item and batch move/copy through a visual drill-in destination picker that can also create a new destination folder, with explicit partial-failure selection, mixed batch deletion, visible/result-aware select-all batching, and no false success when an item is already in the chosen folder. Recursive folder copies are staged complete-or-absent and refuse links instead of following them outside the share. Recursive folder deletion moves the complete tree into recovery before deletion and can be restored or permanently purged on Android and Windows; it uses atomic same-drive custody moves rather than racy copy-delete. Deleted files enter explicit recovery rather than vanishing quietly. |
 | Text editing | **Verified locally** | Android and Windows editors preserve LF/CRLF, autosave after a quiet pause, keep durable journals, and protect conflicts. |
 | Markdown/JSON/editor tools | **Verified locally** | Markdown preview, find/replace, strict JSON validation/formatting and large-document highlighting are implemented. |
 | Binary/Office editing | **Partial by design** | Android can preview PDFs/images/media and hand opaque files to another app with durable verified write-back. There is no in-place structural Office/PDF/binary editor. |
@@ -51,7 +51,7 @@ Canonical architecture documents already present and still relevant:
 | Background sync | **Partial** | WorkManager plus expedited network-transition requests are implemented honestly. Android still controls background timing. |
 | Diagnostics/support | **Verified locally** | Windows and Android redacted diagnostics exports require user review/action and do not upload automatically. |
 | Accessibility/responsive UX | **Partial** | Light/dark, narrow layouts, enlarged-text fixes, keyboard/focus work and semantic labels exist. Full WCAG/screen-reader/localization certification is not done. |
-| Release readiness | **Partial** | Android release signing configuration fails loudly without a key; Windows builds exist conceptually. No signed store submission, updater, notarization/Authenticode, privacy policy or final store assets here. |
+| Release readiness | **Partial** | Android release signing configuration fails loudly without a key, and a throwaway local key successfully built signed APK/AAB artifacts that installed, paired and connected on the emulator. Windows builds exist conceptually. No production upload key, signed store submission, updater, notarization/Authenticode, privacy policy or final store assets here. |
 
 ## 3. Explicit state machines now in force
 

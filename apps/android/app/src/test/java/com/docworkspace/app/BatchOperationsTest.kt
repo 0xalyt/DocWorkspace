@@ -34,6 +34,21 @@ class BatchOperationsTest {
         assertEquals(false, BatchOperations.sameOrInside("Photos", ""))
     }
 
+
+    @Test
+    fun selectAllUsesOnlyOperableVisibleRows() {
+        val paths = BatchOperations.selectablePaths(
+            listOf(
+                BatchOperations.SelectableItem("folder", isDir = true, missing = false, hasFileId = false),
+                BatchOperations.SelectableItem("folder/doc.txt", isDir = false, missing = false, hasFileId = true),
+                BatchOperations.SelectableItem("gone.txt", isDir = false, missing = true, hasFileId = true),
+                BatchOperations.SelectableItem("id-less.txt", isDir = false, missing = false, hasFileId = false),
+            ),
+        )
+
+        assertEquals(setOf("folder", "folder/doc.txt"), paths)
+    }
+
     @Test
     fun selectionNounStaysPlainForDocumentsFoldersAndMixedItems() {
         assertEquals("document", BatchOperations.selectionNoun(1, 0))
