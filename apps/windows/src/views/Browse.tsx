@@ -518,9 +518,9 @@ export function Browse({
   const [selected, setSelected] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [primary, setPrimary] = useState<string | null>(null);
-  /* The details pane is worth 260px only when it describes something, so it
-     follows the selection until the user says otherwise with the info button.
-     After that their choice wins for the rest of the session. */
+  /* Selection alone must not reshuffle the workspace. Details opens from its
+     explicit control, or when a deliberate show/create action asks for it;
+     once the person has chosen, that choice wins for the rest of the session. */
   const [showDetails, setShowDetails] = useState(false);
   const [detailsPinned, setDetailsPinned] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -1244,7 +1244,6 @@ export function Browse({
       const end = anchorIndex < 0 ? index : Math.max(anchorIndex, index);
       setSelected(visible.slice(start, end + 1).map((item) => item.rel_path));
       setPrimary(entry.rel_path);
-      if (!detailsPinned) setShowDetails(true);
       return;
     }
     if (event.ctrlKey || event.metaKey) {
@@ -1262,13 +1261,11 @@ export function Browse({
         setAnchor(entry.rel_path);
         setPrimary(entry.rel_path);
       }
-      if (!detailsPinned) setShowDetails(next.length > 0);
       return;
     }
     setSelected([entry.rel_path]);
     setAnchor(entry.rel_path);
     setPrimary(entry.rel_path);
-    if (!detailsPinned) setShowDetails(true);
   };
 
   const openMenu = useCallback((entry: Entry, x: number, y: number) => {
@@ -1597,18 +1594,23 @@ export function Browse({
         <div className="row">
           {scanning ? <Spinner label="Indexing…" /> : null}
           <button
-            className="btn btn-ghost"
+            className="btn btn-ghost compact-action"
             onClick={() => void scan()}
             disabled={scanning}
             title="Force a fresh scan; automatic watching already checks files changed outside DocWorkspace"
             aria-label="Rescan shared folders"
           >
             <Icon name="refresh" size={15} />
-            Rescan
+            <span className="btn-label">Rescan</span>
           </button>
-          <button className="btn" onClick={() => void addFilesNow()} disabled={adding}>
+          <button
+            className="btn compact-action"
+            onClick={() => void addFilesNow()}
+            disabled={adding}
+            aria-label="Add files"
+          >
             <Icon name="file" size={16} />
-            Add files
+            <span className="btn-label">Add files</span>
           </button>
           <button
             className="btn btn-primary"
@@ -1616,7 +1618,7 @@ export function Browse({
             disabled={adding}
           >
             <Icon name="folder" size={16} />
-            Add folder
+            <span className="btn-label">Add folder</span>
           </button>
         </div>
       </div>
@@ -1742,7 +1744,8 @@ export function Browse({
             </div>
           ) : null}
           <div className="file-bar toolbar" role="toolbar" aria-label="File actions">
-            <div className="crumbs">
+            <div className="file-nav-row">
+              <div className="crumbs">
               <button onClick={() => setDir('')} title="Top of this shared location">
                 <span className="row" style={{ gap: 6 }}>
                   <Icon name="folder" size={14} />
@@ -1764,6 +1767,7 @@ export function Browse({
             <div className="spacer" />
             <button
               className="btn btn-sm"
+              aria-label="New"
               onClick={() => setCreating(true)}
               disabled={!editableRoot || currentRoot?.kind === 'file'}
               title={
@@ -1775,11 +1779,11 @@ export function Browse({
               }
             >
               <Icon name="plus" size={14} />
-              New
+              <span className="btn-label">New</span>
             </button>
             {dir ? (
-              <button className="btn btn-sm btn-ghost" onClick={goUp}>
-                Up
+              <button className="btn btn-sm btn-ghost" onClick={goUp} aria-label="Go up one folder">
+                <span className="btn-label">Up</span>
               </button>
             ) : null}
             <IconButton
@@ -1790,22 +1794,31 @@ export function Browse({
               onClick={() => setReloadKey((value) => value + 1)}
               disabled={loading}
             />
-            <div className="scope-switch" role="group" aria-label="Search scope">
-              <button
-                className="filter-chip"
-                aria-pressed={searchScope === 'folder'}
-                onClick={() => setSearchScope('folder')}
-              >
-                Folder
-              </button>
-              <button
-                className="filter-chip"
-                aria-pressed={searchScope === 'share'}
-                onClick={() => setSearchScope('share')}
-              >
-                Entire share
-              </button>
+            <IconButton
+              icon="info"
+              label={showDetails ? 'Hide details pane' : 'Show details pane'}
+              title={showDetails ? 'Hide details' : 'Show details'}
+              small
+              pressed={showDetails}
+              onClick={() => {
+                setDetailsPinned(true);
+                setShowDetails((value) => !value);
+              }}
+            />
             </div>
+            <div className="file-query-row">
+              <label className="sort-field scope-field">
+                <span className="visually-hidden">Search scope</span>
+                <select
+                  className="sort-select scope-select"
+                  value={searchScope}
+                  onChange={(e) => setSearchScope(e.target.value as 'folder' | 'share')}
+                >
+                  <option value="folder">Folder</option>
+                  <option value="share">Share</option>
+                </select>
+                <Icon name="chevron" size={13} />
+              </label>
             <SearchField
               label={searchScope === 'share' ? 'Search this share' : 'Search this folder'}
               value={query}
@@ -1826,19 +1839,12 @@ export function Browse({
                 <option value="newest">Recent first</option>
                 <option value="size">Largest first</option>
               </select>
+              <span className="sort-compact-icon" aria-hidden>
+                <Icon name="sort" size={15} />
+              </span>
               <Icon name="chevron" size={13} />
             </label>
-            <IconButton
-              icon="info"
-              label={showDetails ? 'Hide details pane' : 'Show details pane'}
-              title={showDetails ? 'Hide details' : 'Show details'}
-              small
-              pressed={showDetails}
-              onClick={() => {
-                setDetailsPinned(true);
-                setShowDetails((value) => !value);
-              }}
-            />
+            </div>
           </div>
 
           {entries.length > 1 ? (
@@ -1910,10 +1916,6 @@ export function Browse({
                       .join(' and ')}{' '}
                     can be restored
                   </h2>
-                  <p className="small muted">
-                    Deleted items stay out of this folder. The verified copies below remain in PC
-                    recovery.
-                  </p>
                 </div>
                 <button
                   className="btn btn-sm btn-ghost"
@@ -1926,6 +1928,9 @@ export function Browse({
 
               {recoveryOpen ? (
                 <div className="recovery-list">
+                  <p className="small muted recovery-note">
+                    Deleted items stay out of this folder. The verified copies below remain in PC recovery.
+                  </p>
                   {recoveryRows.map((item) => {
                     const previewOpen = recoveryPreviewFor === item.version_id;
                     const canPreview = canPreviewRecovery(item.name);
@@ -2546,9 +2551,6 @@ export function Browse({
                     })}
                   </section>
                 ) : null}
-                <p className="small faint details-hint">
-                  Double-click a row or press Enter to open it. Right-click for more actions.
-                </p>
               </>
             ) : (
               <div className="details-blank">

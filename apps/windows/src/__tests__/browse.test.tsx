@@ -130,6 +130,11 @@ function renderBrowse() {
   return { notify };
 }
 
+async function openDetails() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Show details pane' }, FIND));
+  return screen.findByRole('complementary', { name: 'Selection details' }, FIND);
+}
+
 afterEach(cleanup);
 
 beforeEach(() => {
@@ -220,7 +225,7 @@ describe('Files workspace', () => {
 
     const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
     fireEvent.click(row, { ctrlKey: true });
-    const details = await screen.findByRole('complementary', { name: 'Selection details' }, FIND);
+    const details = await openDetails();
     await waitFor(() => expect(within(details).getByText('report.txt')).toBeTruthy());
     expect(within(details).getByRole('button', { name: 'Move' })).toBeTruthy();
     // Selection actions live in the stable details pane. A bar inserted above
@@ -299,7 +304,7 @@ describe('Files workspace', () => {
     renderBrowse();
     await screen.findByRole('row', { name: /report\.txt/ }, FIND);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Entire share' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search scope' }), { target: { value: 'share' } });
     fireEvent.change(screen.getByLabelText('Search this share'), { target: { value: 'atlas' } });
 
     const row = await screen.findByRole('row', { name: /Decisions\.md/ }, FIND);
@@ -309,7 +314,7 @@ describe('Files workspace', () => {
     fireEvent.contextMenu(row);
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Show in folder' }, FIND));
     await waitFor(() => expect(api.listDir).toHaveBeenCalledWith('root-1', 'Projects/Atlas'));
-    expect(screen.getByRole('button', { name: 'Folder' }).getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByRole('combobox', { name: 'Search scope' }) as HTMLSelectElement).value).toBe('folder');
   });
 
   it('uses the complete filename inventory only when indexed search fails', async () => {
@@ -331,7 +336,7 @@ describe('Files workspace', () => {
     renderBrowse();
     await screen.findByRole('row', { name: /report\.txt/ }, FIND);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Entire share' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search scope' }), { target: { value: 'share' } });
     fireEvent.change(screen.getByLabelText('Search this share'), { target: { value: 'atlas' } });
 
     const row = await screen.findByRole('row', { name: /Fallback\.md/ }, FIND);
@@ -369,7 +374,7 @@ describe('Files workspace', () => {
     renderBrowse();
     await screen.findByRole('row', { name: /report\.txt/ }, FIND);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Entire share' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search scope' }), { target: { value: 'share' } });
     fireEvent.change(screen.getByLabelText('Search this share'), { target: { value: 'dashboard' } });
 
     const row = await screen.findByRole('row', { name: /Decisions\.md/ }, FIND);
@@ -523,6 +528,7 @@ describe('Files workspace', () => {
     const { notify } = renderBrowse();
 
     fireEvent.click(await screen.findByRole('row', { name: /report\.txt/ }, FIND));
+    await openDetails();
     fireEvent.click(await screen.findByRole('button', { name: 'History' }, FIND));
     await waitFor(() => expect(api.listVersions).toHaveBeenCalledWith('file-1'));
 
@@ -556,9 +562,9 @@ describe('Files workspace', () => {
     renderBrowse();
 
     fireEvent.click(await screen.findByRole('row', { name: /site-photo\.png/ }, FIND));
+    const details = await openDetails();
     await waitFor(() => expect(api.imageThumbnail).toHaveBeenCalledWith('file-photo-test', 384));
 
-    const details = await screen.findByRole('complementary', { name: 'Selection details' }, FIND);
     const preview = details.querySelector('.details-image-preview img') as HTMLImageElement | null;
     expect(preview?.src).toContain('data:image/jpeg;base64,dGh1bWJuYWls');
 
@@ -579,7 +585,7 @@ describe('Files workspace', () => {
     renderBrowse();
 
     fireEvent.click(await screen.findByRole('row', { name: /site-photo\.png/ }, FIND));
-    const details = await screen.findByRole('complementary', { name: 'Selection details' }, FIND);
+    const details = await openDetails();
     expect(within(details).getByRole('button', { name: 'Open' })).toBeTruthy();
     fireEvent.doubleClick(screen.getByRole('row', { name: /site-photo\.png/ }));
     const dialog = await screen.findByRole('dialog', { name: 'site-photo.png' }, FIND);
@@ -684,7 +690,7 @@ describe('Files workspace', () => {
 
     const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
     fireEvent.click(row);
-    const details = screen.getByRole('complementary', { name: 'Selection details' });
+    const details = await openDetails();
     fireEvent.click(within(details).getByRole('button', { name: 'Delete' }));
 
     const dialog = await screen.findByRole('dialog', {}, FIND);

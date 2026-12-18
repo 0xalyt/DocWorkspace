@@ -238,6 +238,13 @@ h1 {
   border-right: 1px solid var(--line);
 }
 
+/* Shared-location badges wrap under the path instead of squeezing both into
+   one unreadable line in the narrow rail. */
+.root-meta {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
 /* ---------- controls ---------- */
 
 .btn {
@@ -577,23 +584,6 @@ h1 {
   }
 }
 
-/* The roots rail earns its 232px only on wide content; below that the
-   same locations are the scrollable strip above the list (already in
-   Browse markup), so nothing becomes unreachable. */
-@media (max-width: 1280px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .workspace > aside[aria-label='Shared locations'] {
-    display: none;
-  }
-
-  .root-strip {
-    display: flex;
-  }
-}
-
 /* ---------- Files: five honest columns, collapsing by container ---------- */
 
 .doc-row,
@@ -614,30 +604,129 @@ h1 {
 }
 
 .files-panel .file-bar {
-  /* Selecting a file opens the inspector and narrows this panel. The command
-     row must not wrap taller in response: rows have to stay under the click
-     that selected them. It keeps one stable row and scrolls horizontally if
-     the window is genuinely too narrow for every command. */
-  flex-wrap: nowrap;
-  height: 57px;
+  /* File managers separate where you are from what you can do here. Keeping
+     those as two measured rows also means the inspector opening beside the
+     list cannot turn one over-full toolbar into a moving target. */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  height: auto;
+  overflow: visible;
+  padding: 0;
+}
+
+.file-nav-row,
+.file-query-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 7px 12px;
+}
+
+.file-nav-row {
+  min-height: 43px;
+  border-bottom: 1px solid var(--line);
+}
+
+.file-query-row {
+  min-height: 45px;
+}
+
+.file-nav-row .crumbs {
+  flex: 0 1 auto;
   overflow-x: auto;
-  overflow-y: hidden;
-  row-gap: 0;
+  scrollbar-width: none;
+}
+
+.file-nav-row .crumbs::-webkit-scrollbar {
+  display: none;
+}
+
+.file-nav-row .crumbs button {
+  flex: none;
+}
+
+.file-nav-row .spacer {
+  flex: 1 1 auto;
+}
+
+.file-nav-row > .btn,
+.file-nav-row > .icon-btn,
+.file-query-row > .icon-btn,
+.file-query-row > .sort-field,
+.file-query-row > .scope-field {
+  flex: none;
 }
 
 .files-panel .search-field {
-  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 340px;
+  min-width: 140px;
+  margin-left: auto;
   max-width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-3);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.files-panel .search-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+  color: var(--accent);
+}
+
+.files-panel .search-field svg {
+  position: static;
+  flex: none;
 }
 
 .files-panel .search-field .field {
-  width: min(208px, 100%);
+  flex: 1 1 auto;
+  width: auto;
+  height: 32px;
+  padding: 0 0 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+}
+
+.files-panel .search-field .field:focus,
+.files-panel .search-field .field:focus-visible {
+  border: 0;
+  box-shadow: none;
+}
+
+.files-panel .search-field .kbd {
+  position: static;
+  flex: none;
+  margin-left: 7px;
+}
+
+.sort-compact-icon {
+  display: none;
 }
 
 @container files (max-width: 700px) {
-  .files-panel .search-field .field {
-    width: 160px;
-    padding-right: 12px;
+  .file-query-row {
+    gap: 6px;
+  }
+
+  .files-panel .search-field {
+    flex-basis: 130px;
+    min-width: 112px;
   }
 
   .files-panel .search-field .kbd {
@@ -645,14 +734,89 @@ h1 {
   }
 }
 
+@container files (max-width: 560px) {
+  .file-nav-row,
+  .file-query-row {
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+
+  .file-nav-row > .btn {
+    width: 30px;
+    padding-right: 0;
+    padding-left: 0;
+    justify-content: center;
+  }
+
+  .file-nav-row > .btn .btn-label {
+    display: none;
+  }
+
+  .file-query-row {
+    gap: 4px;
+  }
+
+  .file-query-row .scope-select {
+    width: 76px;
+  }
+
+  .file-query-row .sort-field:not(.scope-field) {
+    width: 34px;
+    height: 34px;
+  }
+
+  .file-query-row .sort-select:not(.scope-select) {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    color: transparent;
+  }
+
+  .file-query-row .sort-select:not(.scope-select) option {
+    color: var(--text);
+  }
+
+  .file-query-row .sort-field:not(.scope-field) > svg {
+    display: none;
+  }
+
+  .file-query-row .sort-compact-icon {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--text-2);
+    pointer-events: none;
+  }
+
+  .files-panel .search-field {
+    min-width: 58px;
+  }
+}
+
+@media (max-width: 720px) {
+  .page-head .compact-action {
+    width: 36px;
+    padding-right: 0;
+    padding-left: 0;
+    justify-content: center;
+  }
+
+  .page-head .compact-action .btn-label {
+    display: none;
+  }
+}
+
 @container files (max-width: 820px) {
   .doc-head,
   .doc-row {
-    grid-template-columns: minmax(0, 1fr) 112px 64px 96px;
+    grid-template-columns: minmax(0, 1fr) 64px 96px 100px;
   }
 
-  .doc-head > span:nth-child(4),
-  .doc-row > .cell:nth-child(4) {
+  /* Type is already carried by the row glyph and state badge; the modified
+     time is the harder fact to lose in a file manager. */
+  .doc-head > span:nth-child(2),
+  .doc-row > .cell:nth-child(2) {
     display: none;
   }
 }
@@ -681,6 +845,8 @@ h1 {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .doc-head > span:nth-child(3),
+  .doc-row > .cell:nth-child(3),
   .doc-head > span:nth-child(5),
   .doc-row > .cell-end {
     display: none;
@@ -768,7 +934,7 @@ h1 {
 
 .recovery-head h2 {
   margin: 2px 0 3px;
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1.25;
 }
 
@@ -779,6 +945,12 @@ h1 {
 .recovery-list {
   margin-top: 12px;
   border-top: 1px solid var(--line);
+}
+
+.recovery-note {
+  margin: 10px 0 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .recovery-item + .recovery-item {
