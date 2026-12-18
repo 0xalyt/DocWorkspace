@@ -43,7 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -445,104 +447,112 @@ private fun PairPage(
             color = DocColors.Muted,
         )
 
-        Spacer(Modifier.height(22.dp))
-        CardSurface(elevated = true, padding = 16) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(DocColors.AccentSoft),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        DocIcon(DocIconKind.Scan, DocColors.Accent, size = 22.dp)
+        if (!showManual) {
+            Spacer(Modifier.height(22.dp))
+            CardSurface(elevated = true, padding = 16) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(DocColors.AccentSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DocIcon(DocIconKind.Scan, DocColors.Accent, size = 22.dp)
+                        }
+                        Spacer(Modifier.width(13.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Scan the pairing code",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = DocColors.Foreground,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "On the PC: Devices → Pair a phone. Codes expire after five minutes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(13.dp))
+                    Spacer(Modifier.height(16.dp))
+                    PrimaryButton(
+                        text = if (busy) busyLabel else "Open the scanner",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        icon = DocIconKind.Scan,
+                        onClick = { scan() },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            CardSurface(padding = 14) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 18.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Scan the pairing code",
-                            style = MaterialTheme.typography.titleLarge,
+                            "Pairing away from home",
+                            style = MaterialTheme.typography.titleSmall,
                             color = DocColors.Foreground,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "On the PC: Devices → Pair a phone. Codes expire after five minutes.",
+                            "Both devices first need the same private network, such as Tailscale or WireGuard. " +
+                                "The PC's code can carry that address too; the pinned certificate still proves it is your PC.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                PrimaryButton(
-                    text = if (busy) busyLabel else "Open the scanner",
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                    icon = DocIconKind.Scan,
-                    onClick = { scan() },
+            }
+
+            if (cameraBlocked) {
+                Spacer(Modifier.height(10.dp))
+                Banner(
+                    title = "Camera permission is off",
+                    body = "Android will not ask again from here. Open app settings to allow it, or enter the details below.",
+                    tone = Tone.WARNING,
+                    actionLabel = "Open app settings",
+                    onAction = {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                        context.startActivity(intent)
+                    },
                 )
             }
-        }
 
-        Spacer(Modifier.height(12.dp))
-        CardSurface(padding = 14) {
+            Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 18.dp)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Pairing away from home",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = DocColors.Foreground,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Both devices first need the same private network, such as Tailscale or WireGuard. " +
-                            "The PC's code can carry that address too; the pinned certificate still proves it is your PC.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DocColors.Muted,
-                    )
-                }
+                Box(Modifier.height(1.dp).weight(1f).background(DocColors.Border))
+                Text(
+                    "  or add them by hand  ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Faint,
+                )
+                Box(Modifier.height(1.dp).weight(1f).background(DocColors.Border))
             }
-        }
+            Spacer(Modifier.height(12.dp))
 
-        if (cameraBlocked) {
-            Spacer(Modifier.height(10.dp))
-            Banner(
-                title = "Camera permission is off",
-                body = "Android will not ask again from here. Open app settings to allow it, or enter the details below.",
-                tone = Tone.WARNING,
-                actionLabel = "Open app settings",
-                onAction = {
-                    val intent = Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null),
-                    )
-                    context.startActivity(intent)
-                },
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.height(1.dp).weight(1f).background(DocColors.Border))
-            Text(
-                "  or add them by hand  ",
-                style = MaterialTheme.typography.labelSmall,
-                color = DocColors.Faint,
-            )
-            Box(Modifier.height(1.dp).weight(1f).background(DocColors.Border))
-        }
-        Spacer(Modifier.height(12.dp))
-
-        if (!showManual) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 QuietButton("Enter details by hand") { showManual = true }
             }
+
+        } else {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                QuietButton("Use the scanner instead") { showManual = false }
+            }
+            Spacer(Modifier.height(12.dp))
         }
 
         if (showManual) {
             val manualAddressFocus = rememberTypingFocus()
+            val focusManager = LocalFocusManager.current
+            val manualReady = code.length == 6 && url.length > 8 && fingerprint.length == 64
             CardSurface {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -556,6 +566,9 @@ private fun PairPage(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
                             imeAction = ImeAction.Next,
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
                         ),
                         modifier = Modifier.fillMaxWidth().focusRequester(manualAddressFocus),
                         colors = fieldColors(),
@@ -572,6 +585,9 @@ private fun PairPage(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
                             imeAction = ImeAction.Next,
                         ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                         colors = fieldColors(),
                     )
@@ -584,6 +600,11 @@ private fun PairPage(
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onDone = {
+                                if (manualReady) submit() else focusManager.clearFocus()
+                            },
                         ),
                         modifier = Modifier.fillMaxWidth(),
                         colors = fieldColors(),
@@ -611,11 +632,16 @@ private fun PairPage(
                         style = MaterialTheme.typography.bodySmall,
                         color = DocColors.Muted,
                     )
+                    Text(
+                        "Away from home, use the PC's private-network address. " +
+                            "Both devices need the same private network, such as Tailscale or WireGuard.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
                     PrimaryButton(
                         text = if (busy) busyLabel else "Pair",
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && code.length == 6 && url.length > 8 &&
-                            fingerprint.length == 64,
+                        enabled = !busy && manualReady,
                         onClick = { submit() },
                     )
                 }
