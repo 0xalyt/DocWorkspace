@@ -12,7 +12,7 @@ This file is intentionally evidence-oriented. “Verified” below means host/un
 | Windows host Rust | 77 passed, 0 failed, 2 ignored |
 | Host failure-injection suites | 92/92 scenario checks plus 28/28 wire-level checks passed |
 | Windows frontend | 99/99 tests, TypeScript clean, production build passing |
-| Android | 360/360 JVM tests, `assembleDebug` passing |
+| Android | 362/362 JVM tests, `assembleDebug` passing |
 | Runtime evidence | Android emulator + isolated test host; browser/native-Linux Windows-shell harness |
 | Not proven here | physical Android phone, physical Windows PC/WebView2, real Tailscale/WireGuard network, cross-network route, store packaging |
 
@@ -33,7 +33,7 @@ Canonical architecture documents already present and still relevant:
 | Route management | **Verified locally** | Android keeps manual and PC-advertised routes, hides removed routes, probes routes before engine passes, and never treats an address/VPN as identity. |
 | Remote access away from home | **Partial** | Guided Tailscale/WireGuard setup, route QR handoff, authenticated private-route checks, network-transition reprobing, Windows sign-in/keep-awake readiness actions, and safe opening of Tailscale's own Windows app exist. Real cross-network reachability and the Windows power/app-opening behavior remain physically unproven here. |
 | Connection state | **Verified locally / inherently limited** | Android distinguishes connected/checking/not reachable/access refused/certificate refused and shows last authenticated contact when offline. It cannot know whether an unreachable PC is asleep versus powered off versus isolated. |
-| Browse authorized filesystem | **Verified locally** | Folder browsing, file shares, breadcrumbs, filters, sorting, missing-row explanations and last-location restoration exist. Large single folders now load in bounded host pages without treating partial rows as complete. |
+| Browse authorized filesystem | **Verified locally** | Folder browsing, file shares, clickable breadcrumbs, filters, sorting, missing-row explanations and last-location restoration exist. Large single folders now load in bounded host pages without treating partial rows as complete. |
 | Search | **Verified locally** | Name/path plus UTF-8, PDF, DOCX, XLSX and PPTX content search with snippets, unreadable state and index-completeness truth. No OCR or legacy `.doc`. |
 | Create files/folders | **Verified locally** | Android and Windows creation are durable, collision-aware, permission-aware and recoverable. Office/PDF blanks are valid containers, not zero-byte impostors. |
 | Import/upload from phone | **Verified locally** | Files can be imported through Create → Import or Android share intake; bytes are privately staged, hashed, queued and resumable where large. |
@@ -46,7 +46,7 @@ Canonical architecture documents already present and still relevant:
 | Version history | **Verified locally** | Host snapshots, Android full-history access, truthful preview limits, attribution and safe restore exist. Ordinary snapshots remain bounded and plaintext on the PC disk. |
 | Delete/crash recovery | **Verified locally** | Deleted-file recovery, Windows crash-journal discovery, Android orphan draft recovery, damaged-evidence preservation and explicit keep/discard flows exist. |
 | Conflict protection | **Verified locally** | Optimistic locking, conflict copies, actionable Android resolution and cache integrity protection exist. There is no collaborative merge. |
-| Whole-share offline keeping | **Verified locally** | Cursor-paginated inventory, quiet one-pass/continuous modes, batch small-file downloads, per-file verification and truthful interruption/paused states exist. |
+| Share/folder offline keeping | **Verified locally** | Cursor-paginated inventory, exact independent whole-share or folder scopes, quiet one-pass/continuous modes, batch small-file downloads, per-file verification and truthful interruption/paused states exist. |
 | Foreground realtime feel | **Verified locally / not push** | Files and open editors use bounded long-poll freshness with a monotonic host epoch; measured emulator updates are about 2–3 seconds. There is no persistent push channel or background realtime guarantee. |
 | Background sync | **Partial** | WorkManager plus expedited network-transition requests are implemented honestly. Android still controls background timing. |
 | Diagnostics/support | **Verified locally** | Windows and Android redacted diagnostics exports require user review/action and do not upload automatically. |

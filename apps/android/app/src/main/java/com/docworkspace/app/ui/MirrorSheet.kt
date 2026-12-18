@@ -34,7 +34,7 @@ import com.docworkspace.app.data.MirrorEntity
 import com.docworkspace.app.sync.MirrorEngine
 
 /**
- * The one place a whole share becomes available on the phone.
+ * The one place a share or folder scope becomes available on the phone.
  *
  * It answers three questions in this order: what is on the PC, what this phone
  * is missing, and what happens after the first copy. Both modes are honest
@@ -75,7 +75,11 @@ fun ShareSyncSheet(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Keep $rootName on this phone",
+                if (dirPath.isBlank()) {
+                    "Keep $rootName on this phone"
+                } else {
+                    "Keep ${dirPath.substringAfterLast('/')} on this phone"
+                },
                 style = MaterialTheme.typography.displaySmall,
                 color = DocColors.Foreground,
             )
@@ -95,7 +99,11 @@ fun ShareSyncSheet(
                         DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 18.dp)
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "Asking your PC what is in this share…",
+                            if (dirPath.isBlank()) {
+                                "Asking your PC what is in this share…"
+                            } else {
+                                "Asking your PC what is in this folder…"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = DocColors.Muted,
                         )
@@ -236,7 +244,7 @@ private fun PlanSummary(plan: MirrorEngine.Plan) {
         if (plan.truncated) {
             Spacer(Modifier.height(6.dp))
             Text(
-                "The PC listed the first 5,000 files. Anything beyond that needs a smaller folder.",
+                "The PC listed the first 5,000 files in this scope. Anything beyond that needs a smaller folder.",
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Warning,
             )
@@ -419,13 +427,14 @@ fun ProgressTrack(fraction: Float, active: Boolean) {
 @Composable
 fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
     val fraction = MirrorProgress.fraction(job.bytesDone, job.bytesTotal, job.done, job.total)
+    val scopeName = if (job.dirPath.isBlank()) job.rootName else job.dirPath.substringAfterLast('/')
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(DocRadii.md))
             .background(DocColors.Inset)
-            .pressable(label = "Share sync details", onClick = onOpen)
+            .pressable(label = "Offline copy details", onClick = onOpen)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -439,9 +448,9 @@ fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
             Text(
                 when (job.state) {
                     MirrorEngine.STATE_RUNNING -> "Bringing ${job.total} files to this phone"
-                    MirrorEngine.STATE_PAUSED -> "Share sync paused"
-                    MirrorEngine.STATE_CANCELLED -> "Share sync stopped"
-                    else -> "${job.done} files from ${job.rootName} available offline"
+                    MirrorEngine.STATE_PAUSED -> "Offline copy paused"
+                    MirrorEngine.STATE_CANCELLED -> "Offline copy stopped"
+                    else -> "${job.done} files from $scopeName available offline"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = DocColors.Foreground,

@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DatabaseMigrationTest {
     @Test
-    fun migration6To16KeepsQueuedWorkAndAddsExternalEditAndBinaryConflictState() {
+    fun migration6To17KeepsQueuedWorkAndAddsExternalEditAndBinaryConflictState() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(TEST_DB)
         val callback = object : SupportSQLiteOpenHelper.Callback(6) {
@@ -41,6 +41,13 @@ class DatabaseMigrationTest {
                         "id TEXT NOT NULL PRIMARY KEY, fileId TEXT NOT NULL, name TEXT NOT NULL, " +
                         "localContent TEXT NOT NULL, localBaseRev INTEGER NOT NULL, hostRev INTEGER NOT NULL, " +
                         "hostHash TEXT, reason TEXT NOT NULL, createdAt INTEGER NOT NULL, resolvedAt INTEGER)",
+                )
+                db.execSQL(
+                    "CREATE TABLE mirrors (" +
+                        "rootId TEXT NOT NULL PRIMARY KEY, rootName TEXT NOT NULL, dirPath TEXT NOT NULL, " +
+                        "mode TEXT NOT NULL, state TEXT NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL, " +
+                        "skipped INTEGER NOT NULL, failed INTEGER NOT NULL, bytesTotal INTEGER NOT NULL, " +
+                        "bytesDone INTEGER NOT NULL, message TEXT, updatedAt INTEGER NOT NULL)",
                 )
                 db.execSQL(
                     "CREATE TABLE cache_entries (" +
@@ -88,7 +95,7 @@ class DatabaseMigrationTest {
         )
 
         com.docworkspace.app.data.AppDatabase.MIGRATIONS
-            .filter { it.startVersion >= 6 && it.endVersion <= 16 }
+            .filter { it.startVersion >= 6 && it.endVersion <= 17 }
             .sortedBy { it.startVersion }
             .forEach { it.migrate(raw) }
 
@@ -135,6 +142,77 @@ class DatabaseMigrationTest {
             assertEquals("", cursor.getString(1))
             assertEquals(0L, cursor.getLong(2))
             assertEquals("", cursor.getString(3))
+        }
+        raw.close()
+        helper.close()
+        context.deleteDatabase(TEST_DB)
+    }
+
+    @Test
+    fun migration16To17PreservesMirrorIntentAndAllowsIndependentFolderScopes() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.deleteDatabase(TEST_DB)
+        val callback = object : SupportSQLiteOpenHelper.Callback(16) {
+            override fun onConfigure(db: SupportSQLiteDatabase) = Unit
+
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                // v16 mirror shape: one share could carry only one folder scope.
+                db.execSQL(
+                    "CREATE TABLE mirrors (" +
+                        "rootId TEXT NOT NULL PRIMARY KEY, " +
+                        "rootName TEXT NOT NULL, " +
+                        "dirPath TEXT NOT NULL, " +
+                        "mode TEXT NOT NULL, " +
+                        "state TEXT NOT NULL, " +
+                        "total INTEGER NOT NULL, " +
+                        "done INTEGER NOT NULL, " +
+                        "skipped INTEGER NOT NULL, " +
+                        "failed INTEGER NOT NULL, " +
+                        "bytesTotal INTEGER NOT NULL, " +
+                        "bytesDone INTEGER NOT NULL, " +
+                        "message TEXT, " +
+                        "updatedAt INTEGER NOT NULL)",
+                )
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(TEST_DB)
+                .callback(callback)
+                .build(),
+        )
+        val raw = helper.writableDatabase
+        raw.execSQL(
+            "INSERT INTO mirrors (" +
+                "rootId, rootName, dirPath, mode, state, total, done, skipped, failed, " +
+                "bytesTotal, bytesDone, message, updatedAt" +
+                ") VALUES ('root', 'Documents', '', 'KEEP', 'PAUSED', 10, 4, 1, 0, 1000, 400, 'keep me', 100)",
+        )
+
+        com.docworkspace.app.data.AppDatabase.MIGRATIONS
+            .first { it.startVersion == 16 && it.endVersion == 17 }
+            .migrate(raw)
+
+        raw.execSQL(
+            "INSERT INTO mirrors (" +
+                "rootId, rootName, dirPath, mode, state, total, done, skipped, failed, " +
+                "bytesTotal, bytesDone, message, updatedAt" +
+                ") VALUES ('root', 'Documents', 'Projects', 'ONCE', 'DONE', 2, 2, 0, 0, 20, 20, NULL, 200)",
+        )
+        raw.query("SELECT dirPath, mode, state, done, message FROM mirrors ORDER BY dirPath").use { cursor ->
+            assertEquals(true, cursor.moveToFirst())
+            assertEquals("", cursor.getString(0))
+            assertEquals("KEEP", cursor.getString(1))
+            assertEquals("PAUSED", cursor.getString(2))
+            assertEquals(4, cursor.getInt(3))
+            assertEquals("keep me", cursor.getString(4))
+            assertEquals(true, cursor.moveToNext())
+            assertEquals("Projects", cursor.getString(0))
+            assertEquals("ONCE", cursor.getString(1))
+            assertEquals("DONE", cursor.getString(2))
+            assertEquals(2, cursor.getInt(3))
         }
         raw.close()
         helper.close()

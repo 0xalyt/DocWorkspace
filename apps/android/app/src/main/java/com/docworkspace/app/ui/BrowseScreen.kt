@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -270,10 +271,19 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     suspend fun loadShareJob() {
         val id = rootId
-        shareJob = withContext(Dispatchers.IO) { id?.let { repo.mirrorJob(it) } }
+        val dir = path.joinToString("/")
+        val scopedJob = withContext(Dispatchers.IO) {
+            id?.let { repo.mirrorJob(it, dir) }
+        }
+        // Folder navigation can overlap this read. A job from the previous
+        // directory is real data, but it is not evidence about the directory
+        // now on screen.
+        if (rootId == id && path.joinToString("/") == dir) {
+            shareJob = scopedJob
+        }
     }
 
-    LaunchedEffect(rootId, controller.lastSyncedAt) {
+    LaunchedEffect(rootId, path.joinToString("/"), controller.lastSyncedAt) {
         loadShareJob()
     }
 
@@ -1661,15 +1671,18 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             val result = withContext(Dispatchers.IO) {
                 repo.planShare(owner.rootId, dir)
             }
+            val stillCurrent = rootId == owner.rootId && path.joinToString("/") == dir
             sharePlanning = false
-            result.onSuccess { sharePlan = it }.onFailure {
-                controller.setNotice(
-                    "Could not read this share",
-                    "Your PC did not answer. Nothing was downloaded.",
-                    Tone.WARNING,
-                )
+            if (stillCurrent) {
+                result.onSuccess { sharePlan = it }.onFailure {
+                    controller.setNotice(
+                        "Could not read this share",
+                        "Your PC did not answer. Nothing was downloaded.",
+                        Tone.WARNING,
+                    )
+                }
+                loadShareJob()
             }
-            loadShareJob()
         }
     }
 
@@ -1703,7 +1716,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     if (!showKeepSharePrompt) {
                         IconAction(
                             icon = DocIconKind.Cloud,
-                            label = "Keep this share on the phone",
+                            label = if (path.isEmpty()) {
+                                "Keep this share on the phone"
+                            } else {
+                                "Keep this folder on the phone"
+                            },
                             enabled = currentRoot != null && !sharePlanning && error == null,
                             onClick = {
                                 currentRoot?.let { openShareKeeping(it) }
@@ -1934,13 +1951,24 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     item {
+                        val rootName = roots.firstOrNull { it.rootId == rootId }?.name ?: "Home"
                         Text(
-                            roots.firstOrNull { it.rootId == rootId }?.name ?: "Home",
+                            rootName,
                             style = MaterialTheme.typography.labelMedium,
-                            color = DocColors.Faint,
+                            color = DocColors.Accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(DocRadii.sm))
+                                .pressable(
+                                    label = "Go to $rootName",
+                                    onClick = {
+                                        path = emptyList()
+                                        rootId?.let { loadDir(it, "") }
+                                    },
+                                )
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
                         )
                     }
-                    items(path) { segment ->
+                    itemsIndexed(path) { index, segment ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "/",
@@ -1948,12 +1976,28 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 color = DocColors.Faint,
                                 modifier = Modifier.padding(horizontal = 3.dp),
                             )
+                            val current = index == path.lastIndex
                             Text(
                                 segment,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = DocColors.Muted,
+                                color = if (current) DocColors.Muted else DocColors.Accent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = if (current) {
+                                    Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(DocRadii.sm))
+                                        .pressable(
+                                            label = "Go to $segment",
+                                            onClick = {
+                                                val target = path.take(index + 1)
+                                                path = target
+                                                rootId?.let { loadDir(it, target.joinToString("/")) }
+                                            },
+                                        )
+                                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                                },
                             )
                         }
                     }
@@ -2377,7 +2421,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 val id = rootId
                 if (id != null) {
                     scope.launch {
-                        withContext(Dispatchers.IO) { repo.pauseShare(id) }
+                        withContext(Dispatchers.IO) { repo.pauseShare(id, path.joinToString("/")) }
                         loadShareJob()
                     }
                 }
@@ -2391,11 +2435,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     scope.launch {
                         val work = launch {
                             withContext(Dispatchers.IO) {
-                                val existing = repo.mirrorJob(id)
+                                val existing = repo.mirrorJob(id, dir)
                                 if (existing == null || existing.state == MirrorEngine.STATE_CANCELLED) {
                                     repo.syncShare(id, owner?.name ?: "share", dir, MirrorEngine.MODE_ONCE)
                                 } else {
-                                    repo.resumeShare(id)
+                                    repo.resumeShare(id, dir)
                                 }
                             }
                         }
@@ -2413,7 +2457,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 val id = rootId
                 if (id != null) {
                     scope.launch {
-                        withContext(Dispatchers.IO) { repo.cancelShare(id) }
+                        withContext(Dispatchers.IO) { repo.cancelShare(id, path.joinToString("/")) }
                         loadShareJob()
                     }
                 }
@@ -2422,7 +2466,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 val id = rootId
                 if (id != null) {
                     scope.launch {
-                        withContext(Dispatchers.IO) { repo.forgetShare(id) }
+                        withContext(Dispatchers.IO) { repo.forgetShare(id, path.joinToString("/")) }
                         shareJob = null
                         sharePlan = null
                     }
