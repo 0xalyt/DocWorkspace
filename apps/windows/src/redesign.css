@@ -1484,3 +1484,71 @@ h1 {
     display: none;
   }
 }
+
+@media (max-width: 640px) {
+  /* Activity counts belong to the heading they quantify. In the wrapped flex
+     header they previously fell onto a separate line, or floated at the far
+     right of a sentence and read as stray artifacts. */
+  .activity-page .page-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .activity-page .page-head > :first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .activity-page .page-head h1 {
+    font-size: 24px;
+  }
+
+  .activity-page .page-head .subtitle {
+    display: none;
+  }
+
+  .activity-page .page-head > .row {
+    width: auto;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .activity-page .section-head {
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+
+  .activity-page .section-head > div:first-child {
+    display: contents;
+  }
+
+  .activity-page .section-head h2 {
+    order: 1;
+  }
+
+  .activity-page .section-head > .badge {
+    order: 2;
+    margin-left: 2px;
+  }
+
+  .activity-page .section-head > div:first-child > .small {
+    order: 3;
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Result badges are wide enough to squeeze the document path into fragments
+     on a phone. Let the result/time line sit beneath the write details there;
+     the wide ledger keeps them in the right-hand column. */
+  .activity-page .tl-item .activity-end {
+    grid-column: 2;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    margin-top: 7px;
+  }
+}

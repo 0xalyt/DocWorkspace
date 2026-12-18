@@ -118,7 +118,7 @@ export function Activity({ onOpenFile, onChanged }: Props) {
   const recent = data.recent_ops ?? [];
 
   return (
-    <div className="page flat-sections">
+    <div className="page flat-sections activity-page">
       <div className="page-head">
         <div>
           <h1>Activity</h1>
