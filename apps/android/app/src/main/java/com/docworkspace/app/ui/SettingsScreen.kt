@@ -146,8 +146,8 @@ fun SettingsScreen(controller: AppController) {
             Modifier.padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SectionLabel("Sync", modifier = Modifier.padding(start = 10.dp, top = 2.dp, bottom = 0.dp))
-            CardSurface(padding = 16) {
+            SectionLabel("Sync", modifier = Modifier.padding(start = 0.dp, top = 2.dp, bottom = 0.dp))
+            CardSurface(padding = 0, flat = true) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val dot = when (controller.connection) {
@@ -318,8 +318,8 @@ fun SettingsScreen(controller: AppController) {
                     vpnActive = remoteFacts?.vpnActive == true,
                 )
 
-                SectionLabel("Away from home", modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 0.dp))
-                CardSurface(padding = 16) {
+                SectionLabel("Away from home", modifier = Modifier.padding(start = 0.dp, top = 10.dp, bottom = 0.dp))
+                CardSurface(padding = 0, flat = true) {
                     Column {
                         val stepTitle = when (remoteStep) {
                             RemoteAccessStep.WORKING_NOW -> "Private route is answering now"
@@ -415,8 +415,8 @@ fun SettingsScreen(controller: AppController) {
                     }
                 }
 
-                SectionLabel("Your PC", modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 0.dp))
-                CardSurface(padding = 16) {
+                SectionLabel("Your PC", modifier = Modifier.padding(start = 0.dp, top = 10.dp, bottom = 0.dp))
+                CardSurface(padding = 0, flat = true) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -549,7 +549,7 @@ fun SettingsScreen(controller: AppController) {
                 }
             }
 
-            SectionLabel("This phone", modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 0.dp))
+            SectionLabel("This phone", modifier = Modifier.padding(start = 0.dp, top = 10.dp, bottom = 0.dp))
             CardSurface(padding = 14, onClick = { controller.selectTab(Tab.STORAGE) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
