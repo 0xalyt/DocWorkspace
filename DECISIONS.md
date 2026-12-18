@@ -1373,3 +1373,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - The walk is bounded by entry count and time so a huge or damaged tree cannot hold the API hostage. `complete=false` means file/folder/byte totals are lower bounds, not exact properties.
 - A single-file share has no folder contents to count. Clients display counting failure plainly and may retry after a refresh; they must not cache a partial result as permanent folder metadata.
 - Android refreshes open folder statistics after a detected PC index change or completed sync. Overlapping count responses are generation-guarded so an older answer cannot replace a newer one.
+
+---
+
+## A-62 — Folder-only changes reconcile exact scan-visible folder sets
+
+**Decision.** The host scan keeps an exact set of scan-visible folder relative paths in `folder_entries`. When that set changes, the scan advances the same monotonic root epoch used by file freshness, even if no indexed file changed.
+
+**Why.** Folders are listed live from disk rather than indexed as files. Without this reconciliation, a bare mkdir, rmdir or folder rename could leave a long-polling phone asleep while Browse and folder statistics were stale.
+
+**Rules.**
+
+- Folder reconciliation is exact set comparison, not a count or probabilistic aggregate. A no-change scan must not create a false freshness alarm.
+- The tracked set follows the scan's existing noise boundary: hidden names, `node_modules` and `target` are outside the indexed workspace scan. Folder statistics may still count real hidden contents explicitly because recursive operations include them.
+- One scan advances the epoch once for a folder-shape change; it is a freshness counter, not a folder revision or event history.
+- Folder entries are reconciliation state only. They do not make folders independently addressable documents, do not follow links, and do not replace the live share-boundary checks used by Browse or writes.
+- Filesystem watching remains a latency optimization and periodic scanning remains the correctness fallback; neither becomes proof that every folder-only change is delivered in realtime.

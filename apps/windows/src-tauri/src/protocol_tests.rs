@@ -654,6 +654,46 @@ async fn host_protocol_end_to_end() {
     assert_eq!(body["files"], 2);
     assert_eq!(body["revision_sum"], 2);
     assert!(body["updated_at"].as_i64().unwrap() >= first_updated);
+    let after_file_epoch = body["epoch"].as_i64().unwrap();
+
+    // A scan with no filesystem difference must not become a false freshness
+    // alarm; folder reconciliation only advances the epoch when the exact
+    // visible folder set really changed.
+    index::scan_roots().unwrap();
+    let (status, unchanged_body) = send(
+        &router,
+        request("GET", &state_uri, Some(&token), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unchanged_body["epoch"].as_i64().unwrap(), after_file_epoch);
+
+    // Folder-only changes produce no indexed file mutation, yet they change
+    // what Browse and folder statistics show. Reconciling the exact folder set
+    // makes both creation and removal wake the same monotonic freshness path.
+    let empty_dir = root_dir.join("notes/empty-dir");
+    std::fs::create_dir(&empty_dir).unwrap();
+    index::scan_roots().unwrap();
+    let (status, mkdir_body) = send(
+        &router,
+        request("GET", &state_uri, Some(&token), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(mkdir_body["files"], 2);
+    assert!(mkdir_body["epoch"].as_i64().unwrap() > after_file_epoch);
+    let after_mkdir_epoch = mkdir_body["epoch"].as_i64().unwrap();
+
+    std::fs::remove_dir(&empty_dir).unwrap();
+    index::scan_roots().unwrap();
+    let (status, rmdir_body) = send(
+        &router,
+        request("GET", &state_uri, Some(&token), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rmdir_body["files"], 2);
+    assert!(rmdir_body["epoch"].as_i64().unwrap() > after_mkdir_epoch);
 
     // Traversal is rejected.
     let (status, _) = send(
