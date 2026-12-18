@@ -213,38 +213,6 @@ fun HomeScreen(controller: AppController) {
                 onNavigate = { controller.selectTab(it) },
             )
 
-            // The strip is for facts the headline did not already say. When
-            // conflicts are the only nonzero figure, repeating that same count
-            // in a second row is noise rather than reassurance.
-            val hasWork = controller.offlineCount > 0 || controller.pendingCount > 0
-            if (!loading && hasWork) {
-                GlanceStrip(
-                    items = listOf(
-                        GlanceItem(
-                            value = CountFormat.grouped(controller.offlineCount.toLong()),
-                            label = "Offline",
-                            icon = DocIconKind.Cloud,
-                            tint = DocColors.Faint,
-                            onClick = { controller.selectTab(Tab.OFFLINE) },
-                        ),
-                        GlanceItem(
-                            value = CountFormat.grouped(controller.pendingCount.toLong()),
-                            label = "To sync",
-                            icon = DocIconKind.Sync,
-                            tint = if (controller.pendingCount > 0) DocColors.Warning else DocColors.Faint,
-                            onClick = { controller.selectTab(Tab.OFFLINE) },
-                        ),
-                        GlanceItem(
-                            value = CountFormat.grouped(controller.conflictCount.toLong()),
-                            label = "To review",
-                            icon = DocIconKind.Alert,
-                            tint = if (controller.conflictCount > 0) DocColors.Warning else DocColors.Faint,
-                            onClick = { controller.selectTab(Tab.CONFLICTS) },
-                        ),
-                    ),
-                )
-            }
-
             if (loadError != null && controller.connected) {
                 Banner(
                     title = "Could not refresh Home",
@@ -298,12 +266,8 @@ fun HomeScreen(controller: AppController) {
 
             if (loading || recents.isNotEmpty()) SectionLabel("Continue")
             if (loading) {
-                CardSurface(padding = 18) {
-                    Text(
-                        "Looking for recently opened documents…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DocColors.Muted,
-                    )
+                CardSurface(padding = 0) {
+                    HomeRecentSkeleton()
                 }
             } else if (recents.isEmpty()) {
                 // One row, one destination. A second big button here competed
@@ -350,15 +314,14 @@ fun HomeScreen(controller: AppController) {
                         }
                     }
                 }
-                QuietButton(
-                    "All files",
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { controller.selectTab(Tab.BROWSE) },
-                )
             }
 
-            if (!loading) {
-                SectionLabel("Workspace")
+            SectionLabel("Workspace")
+            if (loading) {
+                CardSurface(padding = 0) {
+                    HomeWorkspaceSkeleton()
+                }
+            } else {
                 WorkspaceAccessPanel(
                     roots = roots,
                     rootsState = rootsState,
@@ -387,6 +350,66 @@ fun HomeScreen(controller: AppController) {
             }
             Spacer(Modifier.height(10.dp))
         }
+        }
+    }
+}
+
+@Composable
+private fun HomeRecentSkeleton(rows: Int = 4) {
+    Column {
+        repeat(rows) { index ->
+            if (index > 0) DividerLine(insetStart = 58)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(DocRadii.sm))
+                        .background(DocColors.Subtle),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    SkeletonBlock(height = 11, widthFraction = if (index % 2 == 0) 0.58f else 0.44f)
+                    SkeletonBlock(height = 9, widthFraction = 0.32f)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeWorkspaceSkeleton() {
+    Column {
+        repeat(2) { index ->
+            if (index > 0) DividerLine(insetStart = 58)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DocColors.Subtle),
+                )
+                Spacer(Modifier.width(11.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    SkeletonBlock(height = 11, widthFraction = if (index == 0) 0.34f else 0.42f)
+                    SkeletonBlock(height = 9, widthFraction = 0.55f)
+                }
+                Box(
+                    Modifier
+                        .size(14.dp)
+                        .clip(RoundedCornerShape(DocRadii.pill))
+                        .background(DocColors.Subtle),
+                )
+            }
         }
     }
 }
