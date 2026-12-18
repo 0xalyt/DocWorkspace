@@ -1645,3 +1645,17 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - HTTP/1.1 fallback is part of the contract, not a temporary migration path. Do not remove it merely because Android prefers HTTP/2.
 - Endpoint meaning, status codes, revision rules, byte integrity and operation idempotence must be transport-independent. A client must not need HTTP/2-specific behavior for correctness.
 - Multiplexing is only a latency/connection-efficiency optimization. It must not bypass existing per-endpoint size, concurrency, timeout or decode bounds.
+
+---
+
+## A-80 — The brand mark is the split-D workspace mark, not a document clipart
+
+**Decision.** DocWorkspace's product mark is a single D made from two separated parts: a paper-white vertical sheet/handset on the left and a slate workspace arc on the right, on ink. Android, Windows, installer artwork and in-app lockups must derive from the same vector geometry. Android startup must not add a brand-centric interstitial after the platform launch surface; while pairing state is still unknown it shows a shell-shaped loading skeleton instead.
+
+**Why.** A plain document icon read as generic file-manager clipart and did not carry the product's two-device workspace idea. The split-D form is simple enough to survive launcher masks and 16 px use while its separation carries the meaning of two devices forming one workspace. A splash-like branded pause also conflicts with the product goal that the interface feel immediate and useful.
+
+**Rules.**
+
+- Do not reintroduce unrelated amber folds, gradients, stock document icons or one-off platform marks. If the mark evolves, change the shared generator and regenerate every platform asset together.
+- The mark must remain legible as a silhouette at 16 px and under Android adaptive circular masks; fine lines, text and photographic texture do not belong in it.
+- Android's unavoidable platform launch surface is not a product splash screen. Do not add a second branded waiting screen; use product-shaped loading skeletons that preserve the shell layout when data is genuinely unknown.

@@ -1,43 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp" android:height="48dp"
-    android:viewportWidth="1024" android:viewportHeight="1024">
-    <path android:fillColor="#FF17202E"
-        android:pathData="M232 0 H792 A232 232 0 0 1 1024 232 V792 A232 232 0 0 1 792 1024 H232 A232 232 0 0 1 0 792 V232 A232 232 0 0 1 232 0 Z"/>
-    <group android:scaleX="9.48148" android:scaleY="9.48148">
-    <!-- Quiet companion sheet: the workspace behind the document. -->
-    <group android:rotation="-7" android:pivotX="54" android:pivotY="54">
-        <path
-            android:fillColor="#2F5D8A"
-            android:fillAlpha="0.15"
-            android:pathData="M36 25h24l12 12v43c0 4.4-3.6 8-8 8H36c-4.4 0-8-3.6-8-8V33c0-4.4 3.6-8 8-8z" />
-    </group>
-
-    <!-- One confident document, large enough to survive circular masking and
-         small launcher sizes. The fold is the single slate accent. -->
-    <path
-        android:fillColor="#FFFEFA"
-        android:strokeColor="#17202E"
-        android:strokeWidth="2.4"
-        android:pathData="M35 19h27l15 15v51c0 5-4 9-9 9H35c-5 0-9-4-9-9V28c0-5 4-9 9-9z" />
-    <path
-        android:fillColor="#2F5D8A"
-        android:pathData="M62 19l15 15H62z" />
-
-    <!-- Ink lines: enough to read as a document, sparse enough not to become
-         noise at 48px. -->
-    <path
-        android:fillColor="#17202E"
-        android:fillAlpha="0.82"
-        android:pathData="M36 52h22c1.1 0 2 0.9 2 2s-0.9 2-2 2H36c-1.1 0-2-0.9-2-2s0.9-2 2-2z" />
-    <path
-        android:fillColor="#17202E"
-        android:fillAlpha="0.56"
-        android:pathData="M36 63h29c1.1 0 2 0.9 2 2s-0.9 2-2 2H36c-1.1 0-2-0.9-2-2s0.9-2 2-2z" />
-    <path
-        android:fillColor="#17202E"
-        android:fillAlpha="0.36"
-        android:pathData="M36 74h18c1.1 0 2 0.9 2 2s-0.9 2-2 2H36c-1.1 0-2-0.9-2-2s0.9-2 2-2z" />
-
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FF17202E" android:pathData="M24 0h60c13.25 0 24 10.75 24 24v60c0 13.25-10.75 24-24 24H24C10.75 108 0 97.25 0 84V24C0 10.75 10.75 0 24 0z"/>
+    <group android:scaleX="1.0" android:scaleY="1.0" android:pivotX="54" android:pivotY="54">
+    <path android:fillColor="#FFFFFEFA" android:pathData="M36 17h6a7 7 0 0 1 7 7v60a7 7 0 0 1-7 7h-6a7 7 0 0 1-7-7V24a7 7 0 0 1 7-7z"/>
+    <path android:fillColor="#FF2F5D8A" android:pathData="M53 17h7c17 0 29 15 29 37s-12 37-29 37h-7V75h7c8 0 13-8 13-21s-5-21-13-21h-7z"/>
     </group>
 </vector>

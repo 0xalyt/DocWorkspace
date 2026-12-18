@@ -237,32 +237,115 @@ fun DocWorkspaceApp(controller: AppController) {
 
 @Composable
 private fun WorkspaceOpening() {
+    // This is not a splash screen: it is the shell measured before data arrives,
+    // so the first real screen lands in the same place instead of replacing a
+    // brand-centric interstitial with a jump.
+    val layout = DocLayout.current
+    if (layout.showRail) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .background(DocColors.Background)
+                .safeDrawingPadding(),
+        ) {
+            OpeningRailSkeleton()
+            OpeningHomeSkeleton(Modifier.weight(1f))
+        }
+    } else {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(DocColors.Background)
+                .safeDrawingPadding(),
+        ) {
+            OpeningHomeSkeleton(Modifier.weight(1f))
+            OpeningTabSkeleton()
+        }
+    }
+}
+
+@Composable
+private fun OpeningHomeSkeleton(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .widthIn(max = 880.dp)
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+        ) {
+            SkeletonBlock(height = 24, widthFraction = 0.34f)
+            Spacer(Modifier.height(10.dp))
+            SkeletonBlock(height = 12, widthFraction = 0.52f)
+            Spacer(Modifier.height(24.dp))
+            SkeletonBlock(height = 74, widthFraction = 0.96f)
+            Spacer(Modifier.height(14.dp))
+            SkeletonRows(rows = 4)
+        }
+    }
+}
+
+@Composable
+private fun OpeningTabSkeleton() {
+    Column(Modifier.fillMaxWidth().background(DocColors.Background)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(DocColors.Border))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(DocColors.Elevated)
+                .padding(horizontal = 5.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            repeat(Tab.values().count { it.visible }) {
+                Column(
+                    Modifier.weight(1f).padding(vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(DocRadii.sm))
+                            .background(DocColors.Subtle),
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Box(
+                        Modifier
+                            .width(34.dp)
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(DocRadii.xs))
+                            .background(DocColors.Subtle),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpeningRailSkeleton() {
     Column(
         Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp),
+            .width(DocSizes.rail)
+            .fillMaxHeight()
+            .background(DocColors.Elevated)
+            .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        Image(
-            painter = painterResource(R.drawable.ic_brand_mark),
-            contentDescription = null,
-            modifier = Modifier.size(54.dp),
+        Box(
+            Modifier
+                .size(27.dp)
+                .clip(RoundedCornerShape(DocRadii.sm))
+                .background(DocColors.Subtle),
         )
-        Spacer(Modifier.height(18.dp))
-        Text(
-            "Opening your workspace…",
-            style = MaterialTheme.typography.titleMedium,
-            color = DocColors.Foreground,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Checking whether this phone is already paired.",
-            style = MaterialTheme.typography.bodySmall,
-            color = DocColors.Muted,
-            textAlign = TextAlign.Center,
-        )
+        Spacer(Modifier.height(20.dp))
+        repeat(Tab.values().count { it.visible }) {
+            Box(
+                Modifier
+                    .padding(vertical = 5.dp)
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(DocRadii.sm))
+                    .background(DocColors.Subtle),
+            )
+        }
     }
 }
 
