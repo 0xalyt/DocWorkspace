@@ -2268,6 +2268,41 @@ button.status-pill {
   height: auto;
 }
 
+.image-viewer-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0 0 2px;
+  transform: translateY(-50%);
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+  font-size: 27px;
+  line-height: 1;
+}
+
+.image-viewer-nav.is-previous {
+  left: 10px;
+}
+
+.image-viewer-nav.is-next {
+  right: 10px;
+}
+
+.image-viewer-nav:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+.image-viewer-nav:disabled {
+  opacity: 0.28;
+}
+
 .image-viewer-message {
   display: flex;
   flex-direction: column;
