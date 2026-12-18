@@ -10,6 +10,7 @@ import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.HostApi
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -220,6 +221,51 @@ class MirrorEngine(
     /** Parks passes that a killed process left claiming to run. */
     suspend fun recover(): Int = db.mirrorDao().parkRunning()
 
+    /** Promote verified staging bytes and only then make the cache row claim them. */
+    private suspend fun commitVerifiedDownload(
+        job: MirrorEntity,
+        file: EntryDto,
+        id: String,
+        name: String,
+        target: File,
+        staging: File,
+        size: Long,
+        rev: Long,
+        contentHash: String,
+    ) {
+        files.promote(staging, target)
+        val now = System.currentTimeMillis()
+        val existing = db.cacheDao().find(id)
+        val entry = (existing ?: CacheEntry(
+            fileId = id,
+            hostId = db.hostDao().first()?.id ?: "",
+            rootId = job.rootId,
+            relPath = file.relPath.ifBlank { name },
+            name = name,
+            size = size,
+            rev = rev,
+            contentHash = contentHash,
+            localPath = target.absolutePath,
+            cachedAt = now,
+            lastAccess = now,
+            pinned = true,
+            pinReason = job.mode,
+        )).copy(
+            size = size,
+            rev = if (rev > 0) rev else file.rev,
+            contentHash = contentHash.ifBlank { file.contentHash ?: "" },
+            localPath = target.absolutePath,
+            relPath = file.relPath.ifBlank { existing?.relPath ?: name },
+            name = name,
+            lastAccess = now,
+            pinned = true,
+            pinReason = existing?.pinReason ?: job.mode,
+            acknowledged = true,
+            hostDeleted = false,
+        )
+        db.cacheDao().upsert(entry)
+    }
+
     private suspend fun runLocked(job: MirrorEntity, limit: Int, client: HostApi): Report {
         val plan = try {
             planWith(client, job.rootId, job.dirPath)
@@ -227,7 +273,10 @@ class MirrorEngine(
             pause(job, failureText(error))
             return Report(0, 0, 0, 0, STATE_PAUSED, failureText(error))
         }
-        val pending = plan.pending.take(limit)
+        // Small files first makes the batcher effective even when large videos or
+        // archives are interleaved through the share; ordering carries no safety
+        // meaning because every file is independently verified and committed.
+        val pending = plan.pending.sortedBy { it.size > MirrorBatching.MAX_BATCH_FILE_BYTES }.take(limit)
         var downloaded = 0
         var skipped = 0
         var failed = 0
@@ -244,13 +293,110 @@ class MirrorEngine(
         var used = files.usedBytes()
         val quota = quotaBytes()
 
-        for (file in pending) {
+        var skipBatchMembersThrough = -1
+        for ((position, file) in pending.withIndex()) {
+            if (position <= skipBatchMembersThrough) continue
             // The loop reads the row itself, so Pause and Stop from the UI take
             // effect between files without cancelling a coroutine mid-transfer.
             val current = db.mirrorDao().find(job.rootId) ?: break
             if (current.state != STATE_RUNNING) break
             val id = file.fileId ?: continue
             val name = file.name.ifBlank { "document" }
+
+            val group = MirrorBatching.batchAt(pending, position)
+            if (group.size > 1) {
+                val batchBytes = group.sumOf { it.size.coerceAtLeast(0) }
+                val batchCheck = StoragePolicy.canPrepare(batchBytes, used, quota, files.freeBytes())
+                if (!batchCheck.allowed) {
+                    pause(job, batchCheck.reason ?: "There is not enough room to keep this share")
+                    break
+                }
+                val response = try {
+                    client.downloadBatch(group.mapNotNull { it.fileId })
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (response?.ok == true) {
+                    val byId = response.files.associateBy { it.fileId }
+                    for (member in group) {
+                        val memberId = member.fileId ?: continue
+                        val memberName = member.name.ifBlank { "document" }
+                        val item = byId[memberId]
+                        val target = files.cacheFile(memberId, memberName)
+                        val staging = files.tempFor(target)
+                        if (item == null) {
+                            failed++
+                            consecutiveFailures++
+                            continue
+                        }
+                        if (item.error == "UNKNOWN_FILE" || item.error == "DELETED_ON_HOST") {
+                            files.deleteTempAndProgress(staging)
+                            partialByFile.remove(memberId)
+                            db.cacheDao().find(memberId)?.let {
+                                if (!it.hostDeleted) db.cacheDao().upsert(it.copy(hostDeleted = true))
+                            }
+                            skipped++
+                            continue
+                        }
+                        if (item.status != "OK" || item.contentB64 == null) {
+                            failed++
+                            consecutiveFailures++
+                            continue
+                        }
+                        try {
+                            val payload = java.util.Base64.getDecoder().decode(item.contentB64)
+                            if (payload.size.toLong() != item.size) {
+                                throw IOException("The PC sent the wrong number of bytes")
+                            }
+                            val digest = MessageDigest.getInstance("SHA-256").digest(payload)
+                            val actualSha256 = digest.joinToString("") { "%02x".format(it) }
+                            if (!actualSha256.equals(item.sha256, ignoreCase = true)) {
+                                throw IOException("downloaded content failed integrity check")
+                            }
+                            // Parity with the single-file small-download path: the
+                            // payload itself is fsynced in staging, but no second
+                            // whole-file copy is needed. A crash before promotion
+                            // merely leaves an unclaimed partial that the next pass
+                            // replaces; the PC remains authoritative.
+                            files.writeSynced(staging, payload)
+                            commitVerifiedDownload(
+                                job = job,
+                                file = member,
+                                id = memberId,
+                                name = memberName,
+                                target = target,
+                                staging = staging,
+                                size = payload.size.toLong(),
+                                rev = item.rev,
+                                contentHash = item.contentHash,
+                            )
+                            downloaded++
+                            bytes += payload.size
+                            partialByFile.remove(memberId)
+                            used += payload.size
+                            consecutiveFailures = 0
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            files.deleteTempAndProgress(staging)
+                            partialByFile.remove(memberId)
+                            failed++
+                            consecutiveFailures++
+                        }
+                    }
+                    if (consecutiveFailures >= 3) {
+                        pause(job, "The PC stopped responding. Retry when it is reachable.")
+                    }
+                    persist(job, plan, downloaded, skipped, failed, bytes, partialByFile.values.sum(), pending.size)
+                    skipBatchMembersThrough = position + group.size - 1
+                    continue
+                }
+                // A missing/old batch endpoint or one broken batch transport does
+                // not poison the pass: this member falls through to the ordinary
+                // verified single-file path, and the next batch can try again.
+            }
 
             val check = StoragePolicy.canPrepare(file.size, used, quota, files.freeBytes())
             if (!check.allowed) {
@@ -299,37 +445,17 @@ class MirrorEngine(
                     skipped++
                     continue
                 }
-                files.promote(staging, target)
-                val now = System.currentTimeMillis()
-                val existing = db.cacheDao().find(id)
-                val entry = (existing ?: CacheEntry(
-                    fileId = id,
-                    hostId = db.hostDao().first()?.id ?: "",
-                    rootId = job.rootId,
-                    relPath = file.relPath.ifBlank { name },
+                commitVerifiedDownload(
+                    job = job,
+                    file = file,
+                    id = id,
                     name = name,
+                    target = target,
+                    staging = staging,
                     size = result.size,
                     rev = result.rev,
                     contentHash = result.contentHash,
-                    localPath = target.absolutePath,
-                    cachedAt = now,
-                    lastAccess = now,
-                    pinned = true,
-                    pinReason = job.mode,
-                )).copy(
-                    size = result.size,
-                    rev = if (result.rev > 0) result.rev else file.rev,
-                    contentHash = result.contentHash.ifBlank { file.contentHash ?: "" },
-                    localPath = target.absolutePath,
-                    relPath = file.relPath.ifBlank { existing?.relPath ?: name },
-                    name = name,
-                    lastAccess = now,
-                    pinned = true,
-                    pinReason = existing?.pinReason ?: job.mode,
-                    acknowledged = true,
-                    hostDeleted = false,
                 )
-                db.cacheDao().upsert(entry)
                 downloaded++
                 bytes += result.size
                 partialByFile.remove(id)

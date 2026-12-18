@@ -1263,3 +1263,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Hidden filler such as dotfiles and `node_modules` is excluded before page counting, so it cannot consume a page or distort the boundary.
 - Directory authorization and hidden-file rules remain identical on every page. The cursor is not permission or proof of freshness; it is only a stable position in one ordered inventory.
 - This does not paginate `/v1/tree` folder browsing. Large single-directory browsing remains a separate structural weakness.
+
+---
+
+## A-55 — Small-file mirror batches are bounded and independently verified
+
+**Decision.** Whole-share mirroring may fetch small files through `/v1/files/content-batch`, bounded at 100 files, 256 KiB per file and 4 MiB of payload per request. Large files continue through the single-file whole/ranged download paths.
+
+**Why.** One HTTPS round trip per tiny document makes a large share needlessly slow, especially away from home. A bounded batch removes most round trips without turning mirroring into an unbounded archive transfer or weakening byte integrity.
+
+**Rules.**
+
+- Every member is independently authorized against its own share. One missing, externally modified or unreadable file must not poison the other members.
+- The host reads a member only after checking its size bound, verifies the bytes against the indexed BLAKE3 hash, and sends a per-member SHA-256 transport hash. The phone verifies size and SHA-256 before durable staging.
+- The phone still fsyncs bytes to staging and promotes them before the cache row claims them. Batching changes transport granularity, never the durability or conflict rules.
+- A missing/old batch endpoint or broken batch transport falls back to the ordinary verified single-file path.
+- The batch is a mirror optimization, not a general file archive format, resumable transfer, merge mechanism or substitute for ranged large-file downloads.

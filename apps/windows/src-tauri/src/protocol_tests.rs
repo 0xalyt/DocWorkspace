@@ -92,6 +92,7 @@ async fn files_inventory_follows_a_stable_path_cursor() {
         std::fs::write(root_dir.join(format!("bulk/{index:05}.txt")), b"x").unwrap();
     }
     let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+    let fixture_hash = util::blake3_hex(b"x");
 
     {
         let mut conn = db::db().conn();
@@ -100,16 +101,16 @@ async fn files_inventory_follows_a_stable_path_cursor() {
             let rel = format!("bulk/{index:05}.txt");
             tx.execute(
                 "INSERT OR IGNORE INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 1, 1, 'hash', 0, 0, 0)",
-                rusqlite::params![uuid::Uuid::now_v7().to_string(), root.root_id, rel, format!("{index:05}.txt")],
+                 VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, 0, 0, 0)",
+                rusqlite::params![uuid::Uuid::now_v7().to_string(), root.root_id, rel, format!("{index:05}.txt"), fixture_hash],
             )
             .unwrap();
         }
         for rel in [".hidden.txt", "bulk/.hidden.txt", "bulk/node_modules/package.json", "bulk/visible/node_modules"] {
             tx.execute(
                 "INSERT INTO files (id, root_id, rel_path, name, size, rev, content_hash, mtime, deleted, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 1, 1, 'hash', 0, 0, 0)",
-                rusqlite::params![uuid::Uuid::now_v7().to_string(), root.root_id, rel, "hidden"],
+                 VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, 0, 0, 0)",
+                rusqlite::params![uuid::Uuid::now_v7().to_string(), root.root_id, rel, "hidden", fixture_hash],
             )
             .unwrap();
         }
@@ -164,6 +165,58 @@ async fn files_inventory_follows_a_stable_path_cursor() {
         .collect();
     assert_eq!(names.len(), 10);
     assert!(names.iter().all(|path| !path.contains(".hidden") && !path.contains("node_modules")));
+
+    let ids: Vec<String> = first["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(3)
+        .filter_map(|file| file["file_id"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(ids.len(), 3);
+    let (status, batch) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/files/content-batch",
+            Some(&token),
+            Some(json!({ "file_ids": ids })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(batch["ok"], true);
+    let batch_files = batch["files"].as_array().unwrap();
+    assert_eq!(batch_files.len(), 3);
+    assert!(batch_files.iter().all(|file| file["status"] == "OK"));
+    assert_eq!(batch_files[0]["size"], 1);
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(batch_files[0]["content_b64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(decoded, b"x");
+    assert_eq!(batch_files[0]["sha256"], util::sha256_hex(b"x"));
+
+    // A file changed outside the index is refused within the batch without
+    // poisoning the other members.
+    let changed_id = ids[1].clone();
+    std::fs::write(root_dir.join("bulk/00001.txt"), b"changed outside").unwrap();
+    let (status, mixed) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/files/content-batch",
+            Some(&token),
+            Some(json!({ "file_ids": ids })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = mixed["files"].as_array().unwrap();
+    assert_eq!(rows[0]["status"], "OK");
+    assert_eq!(rows[1]["status"], "ERROR");
+    assert_eq!(rows[1]["error"], "EXTERNAL_MODIFIED");
+    assert_eq!(rows[1]["file_id"], changed_id);
+    assert_eq!(rows[2]["status"], "OK");
 }
 
 #[tokio::test(flavor = "multi_thread")]
