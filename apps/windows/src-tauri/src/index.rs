@@ -733,6 +733,13 @@ pub fn remove_roots(root_ids: &[String]) -> Result<()> {
         conn.execute("DELETE FROM resource_devices WHERE root_id = ?1", [root_id])?;
         conn.execute("DELETE FROM roots WHERE id = ?1", [root_id])?;
     }
+    drop(conn);
+    // Unit tests share one process-wide database, while thumbnail tests create
+    // source files outside that index. Production pruning must not race those
+    // isolated renderer tests; the pruning rule itself is covered in thumbs.
+    if cfg!(not(test)) {
+        crate::thumbs::prune_cache_to_live_sources();
+    }
     Ok(())
 }
 
@@ -2042,6 +2049,11 @@ fn scan_roots_locked() -> Result<ScanSummary> {
             }
             Err(e) => summary.errors.push(format!("{}: {e}", root.name)),
         }
+    }
+    // See remove_roots: the shared unit-test database is not the owner of the
+    // isolated files renderer tests create. Production scans do prune eagerly.
+    if cfg!(not(test)) && (summary.changed > 0 || summary.removed > 0) {
+        crate::thumbs::prune_cache_to_live_sources();
     }
     Ok(summary)
 }
