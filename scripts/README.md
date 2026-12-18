@@ -78,7 +78,9 @@ node scripts/perf_probe.mjs  http://127.0.0.1:5173/ [label]
 | `flow_probe.mjs` | navigation, folder and document opening, a 200,000-character editor update, long-task and heap counters |
 | `perf_probe.mjs` | renderer navigation and list-render timings |
 
-They are kept because they document how the audit numbers were produced. `measure_motion.mjs` covers motion; none of the four is wired into CI.
+They are kept because they document how the audit numbers were produced. `measure_motion.mjs` covers motion; none of the four is wired into CI. Browser discovery is cross-platform through `chrome_path.mjs` (`CHROME_BIN` may point at a nonstandard installation).
+
+Verified on Linux on 18 December 2026: the flow probe reached Files, opened the editor, applied a 200,000-character replacement in 93.9 ms to paint with a 25.3 ms deferred stats update; motion probing sampled zero long frames in normal navigation.
 
 ---
 

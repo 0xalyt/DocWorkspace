@@ -5,19 +5,17 @@
 // editor update, and collects long-task/heap counters. The dev fixture server
 // must already be running. No workspace files are modified.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findChrome } from './chrome_path.mjs';
 
 const url = process.argv[2];
 if (!url) throw new Error('usage: node scripts/flow_probe.mjs <url>');
 const label = process.argv[3] ?? 'run';
 const port = 9334;
 const profile = mkdtempSync(join(tmpdir(), 'dw-flow-'));
-const chrome = [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-].find((candidate) => existsSync(candidate));
+const chrome = findChrome();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const child = spawn(chrome, [
@@ -163,6 +161,15 @@ async function main() {
       await new Promise((r) => requestAnimationFrame(() => r()));
       await new Promise((r) => requestAnimationFrame(() => r()));
       const frameMs = performance.now() - t;
+      const statsStart = performance.now();
+      let statsText = document.querySelector('.editor-foot .small.faint')?.textContent ?? '';
+      while (!/40000\\s+words/.test(statsText) && performance.now() - statsStart < 700) {
+        await new Promise((r) => setTimeout(r, 25));
+        statsText = document.querySelector('.editor-foot .small.faint')?.textContent ?? '';
+      }
+      const deferredStatsMs = /40000\\s+words/.test(statsText)
+        ? performance.now() - statsStart
+        : null;
       const t2 = performance.now();
       setter.call(ta, big + 'x');
       ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -172,7 +179,8 @@ async function main() {
         dispatch200kMs: Math.round(dispatchMs * 10) / 10,
         paint200kMs: Math.round(frameMs * 10) / 10,
         keystrokeMs: Math.round(keystrokeMs * 10) / 10,
-        lines: document.querySelector('.editor-toolbar .small.faint')?.textContent?.slice(0, 40) ?? null,
+        deferredStatsMs: deferredStatsMs == null ? null : Math.round(deferredStatsMs * 10) / 10,
+        lines: statsText.slice(0, 40) || null,
       };
     })()`);
   }

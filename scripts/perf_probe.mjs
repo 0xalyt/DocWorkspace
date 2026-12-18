@@ -5,19 +5,17 @@
 // in the OS temp directory; nothing is written into the workspace except this
 // script and the JSON printed to stdout.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findChrome } from './chrome_path.mjs';
 
 const url = process.argv[2];
 if (!url) throw new Error('usage: node scripts/perf_probe.mjs <url>');
 const label = process.argv[3] ?? 'run';
 const port = 9333;
 const profile = mkdtempSync(join(tmpdir(), 'dw-perf-'));
-const chrome = [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-].find((candidate) => existsSync(candidate));
+const chrome = findChrome();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const child = spawn(
