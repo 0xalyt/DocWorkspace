@@ -62,6 +62,7 @@ internal fun VersionHistorySection(
     busy: String,
     canWrite: Boolean,
     canPreview: Boolean,
+    monospacePreview: Boolean,
     onPreview: (VersionDto) -> Unit,
     onRestore: (VersionDto) -> Unit,
 ) {
@@ -106,11 +107,21 @@ internal fun VersionHistorySection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            "Revision ${version.rev}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = DocColors.Foreground,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Revision ${version.rev}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = DocColors.Foreground,
+                            )
+                            if (index == 0) {
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    "Latest",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DocColors.Faint,
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(1.dp))
                         Text(
                             listOf(
@@ -140,7 +151,7 @@ internal fun VersionHistorySection(
                         val previewedMismatch = previewFor == version.versionId &&
                             preview?.matchesRecorded == false
                         val enabled = busy.isEmpty() && !previewedMismatch
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(12.dp))
                         Text(
                             "Restore",
                             style = MaterialTheme.typography.labelLarge,
@@ -175,7 +186,7 @@ internal fun VersionHistorySection(
                             VersionPreviewPolicy.visibleText(preview.text),
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = if (monospacePreview) FontFamily.Monospace else null,
                         )
                     }
                 }

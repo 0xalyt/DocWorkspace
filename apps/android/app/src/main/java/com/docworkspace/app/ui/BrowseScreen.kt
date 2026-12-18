@@ -3449,6 +3449,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         busy = versionBusy,
                         canWrite = currentRoot?.canEdit == true,
                         canPreview = Capabilities.isText(Capabilities.resolve(shown.capability, shown.name)),
+                        monospacePreview = Capabilities.resolve(shown.capability, shown.name) in setOf("json", "xml"),
                         onPreview = { toggleVersionPreview(it) },
                         onRestore = { beginRestore(it) },
                     )
@@ -3949,6 +3950,7 @@ private fun DetailsPane(
                 busy = versionBusy,
                 canWrite = canWrite,
                 canPreview = Capabilities.isText(format),
+                monospacePreview = format in setOf("json", "xml"),
                 onPreview = onPreviewVersion,
                 onRestore = onRestoreVersion,
             )
