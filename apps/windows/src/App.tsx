@@ -11,11 +11,25 @@ import type { DocumentView, HostInfo, Tab, WorkspaceStats } from './types';
 
 // Overview is the first screen and stays in the initial bundle. Everything a
 // person may never open arrives on demand, so cold startup parses less code.
-const Browse = lazy(() => import('./views/Browse').then((m) => ({ default: m.Browse })));
-const Editor = lazy(() => import('./views/Editor').then((m) => ({ default: m.Editor })));
-const Devices = lazy(() => import('./views/Devices').then((m) => ({ default: m.Devices })));
-const Activity = lazy(() => import('./views/Activity').then((m) => ({ default: m.Activity })));
-const Settings = lazy(() => import('./views/Settings').then((m) => ({ default: m.Settings })));
+const loadBrowse = () => import('./views/Browse');
+const loadEditor = () => import('./views/Editor');
+const loadDevices = () => import('./views/Devices');
+const loadActivity = () => import('./views/Activity');
+const loadSettings = () => import('./views/Settings');
+
+const Browse = lazy(() => loadBrowse().then((m) => ({ default: m.Browse })));
+const Editor = lazy(() => loadEditor().then((m) => ({ default: m.Editor })));
+const Devices = lazy(() => loadDevices().then((m) => ({ default: m.Devices })));
+const Activity = lazy(() => loadActivity().then((m) => ({ default: m.Activity })));
+const Settings = lazy(() => loadSettings().then((m) => ({ default: m.Settings })));
+
+/** Hover or keyboard focus warms the chunk for a destination before the click. */
+function prefetchTab(tab: Tab) {
+  if (tab === 'browse') void loadBrowse();
+  else if (tab === 'devices') void loadDevices();
+  else if (tab === 'activity') void loadActivity();
+  else if (tab === 'settings') void loadSettings();
+}
 
 type ToastTone = 'success' | 'warning' | 'danger' | 'neutral';
 interface Toast {
@@ -387,6 +401,8 @@ export default function App() {
               aria-current={tab === item.id ? 'page' : undefined}
               aria-label={item.label}
               title={`${item.label} · Ctrl+${index + 1}`}
+              onMouseEnter={() => prefetchTab(item.id)}
+              onFocus={() => prefetchTab(item.id)}
               onClick={() => navigate(item.id)}
             >
               <Icon name={item.icon} />
