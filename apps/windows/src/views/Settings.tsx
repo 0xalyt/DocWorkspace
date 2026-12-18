@@ -862,6 +862,19 @@ export function Settings({ host, notify, onChanged }: Props) {
                   placeholder="Search approved content"
                 />
               </label>
+              <select
+                className="filter-select"
+                aria-label="Filter approved content"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value as AccessFilter)}
+              >
+                <option value="all">All approved content</option>
+                <option value="folder">Folders</option>
+                <option value="file">Files</option>
+                <option value="view">View only</option>
+                <option value="paused">Paused</option>
+                <option value="missing">Missing</option>
+              </select>
               <div className="segmented" role="group" aria-label="Filter approved content">
                 {(
                   [
@@ -870,7 +883,7 @@ export function Settings({ host, notify, onChanged }: Props) {
                     ['file', 'Files'],
                     ['view', 'View only'],
                     ['paused', 'Paused'],
-                    ['missing', 'Unavailable'],
+                    ['missing', 'Missing'],
                   ] as const
                 ).map(([id, label]) => (
                   <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>
