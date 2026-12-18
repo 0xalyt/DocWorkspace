@@ -3,7 +3,7 @@ import * as api from '../api';
 import { Empty, Icon, ProgressBar, rememberRowCount, SkeletonRows } from '../components';
 import { fileChip, formatBytes, plural, timeAgo } from '../format';
 import { setupComplete, setupSteps } from '../navigation';
-import type { HostInfo, RecentFile, Tab, WorkspaceStats } from '../types';
+import type { EditorRecovery, HostInfo, RecentFile, Tab, WorkspaceStats } from '../types';
 
 interface Props {
   host: HostInfo | null;
@@ -21,6 +21,7 @@ interface Attention {
   detail: string;
   action: string;
   tab: Tab;
+  fileId?: string;
 }
 
 /**
@@ -34,6 +35,8 @@ interface Attention {
 export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props) {
   const [recent, setRecent] = useState<RecentFile[] | null>(null);
   const [recentError, setRecentError] = useState<string | null>(null);
+  const [editorRecoveries, setEditorRecoveries] = useState<EditorRecovery[]>([]);
+  const [editorRecoveryError, setEditorRecoveryError] = useState<string | null>(null);
 
   const loadRecent = useCallback(async () => {
     try {
@@ -50,6 +53,25 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
     void loadRecent();
   }, [loadRecent, stats?.files, stats?.roots]);
 
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listEditorRecoveries()
+      .then((rows) => {
+        if (cancelled) return;
+        setEditorRecoveries(rows);
+        setEditorRecoveryError(null);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setEditorRecoveries([]);
+        setEditorRecoveryError(api.errorText(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const serving = Boolean(host && host.port > 0);
   const hostName = host?.host_name || 'This PC';
   const roots = stats?.roots ?? 0;
@@ -61,6 +83,47 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
   const done = steps.filter((step) => step.done).length;
 
   const attention: Attention[] = [];
+  for (const recovery of editorRecoveries) {
+    if (recovery.status === 'ready') {
+      attention.push({
+        key: `editor-recovery-${recovery.file_id}`,
+        tone: 'warning',
+        title: `${recovery.name} has recovered unsaved edits`,
+        detail: 'They have not been written yet. Open the document to keep or discard them.',
+        action: 'Open',
+        tab: 'browse',
+        fileId: recovery.file_id,
+      });
+    } else if (recovery.status === 'missing') {
+      attention.push({
+        key: `editor-recovery-${recovery.file_id}`,
+        tone: 'warning',
+        title: `${recovery.name} has recovered edits, but the original is unavailable`,
+        detail: 'Restore the document from Files first. The unsaved recovery is still preserved.',
+        action: 'Open files',
+        tab: 'browse',
+      });
+    } else {
+      attention.push({
+        key: `editor-recovery-damaged-${recovery.file_id}`,
+        tone: 'warning',
+        title: 'A crash recovery journal is damaged',
+        detail: 'The PC preserved the evidence instead of overwriting it. Export diagnostics if you need help.',
+        action: 'Diagnostics',
+        tab: 'settings',
+      });
+    }
+  }
+  if (editorRecoveryError) {
+    attention.push({
+      key: 'editor-recovery-error',
+      tone: 'warning',
+      title: 'Crash recovery could not be checked',
+      detail: editorRecoveryError,
+      action: 'Open files',
+      tab: 'browse',
+    });
+  }
   if (conflicts > 0) {
     attention.push({
       key: 'conflicts',
@@ -137,7 +200,10 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
                   <strong>{item.title}</strong>
                   <p className="small">{item.detail}</p>
                 </div>
-                <button className="btn btn-sm" onClick={() => onNavigate(item.tab)}>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => (item.fileId ? onOpenFile(item.fileId) : onNavigate(item.tab))}
+                >
                   {item.action}
                 </button>
               </li>

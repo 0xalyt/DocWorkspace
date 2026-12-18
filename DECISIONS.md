@@ -1232,3 +1232,4 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Recovered text is visible but autosave remains paused until the person explicitly keeps or discards it.
 - A successful save retires the journal only when the exact visible bytes were committed. Text typed during the write is re-journaled against the new revision instead.
 - The journal is crash recovery, not version history, collaboration, or a second source of truth. The Windows file and revision protocol remain authoritative.
+- Active or damaged journals must be discoverable from the Windows Overview without exposing their contents in that inventory; a ready recovery opens the document, while a missing original or damaged journal is described truthfully rather than silently ignored.

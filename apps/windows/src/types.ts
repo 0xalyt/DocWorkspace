@@ -119,6 +119,15 @@ export interface EditorJournalState {
   journal: EditorJournal | null;
 }
 
+export interface EditorRecovery {
+  file_id: string;
+  name: string;
+  rel_path: string;
+  size: number;
+  updated_at: number;
+  status: 'ready' | 'missing' | 'damaged';
+}
+
 export interface DocumentView {
   file_id: string;
   name: string;
