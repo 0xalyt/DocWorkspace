@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docworkspace.app.core.Capabilities
+import com.docworkspace.app.core.CountFormat
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.HomeAction
@@ -218,21 +219,21 @@ fun HomeScreen(controller: AppController) {
                 GlanceStrip(
                     items = listOf(
                         GlanceItem(
-                            value = "${controller.offlineCount}",
+                            value = CountFormat.grouped(controller.offlineCount.toLong()),
                             label = "Offline",
                             icon = DocIconKind.Cloud,
                             tint = DocColors.Faint,
                             onClick = { controller.selectTab(Tab.OFFLINE) },
                         ),
                         GlanceItem(
-                            value = "${controller.pendingCount}",
+                            value = CountFormat.grouped(controller.pendingCount.toLong()),
                             label = "To sync",
                             icon = DocIconKind.Sync,
                             tint = if (controller.pendingCount > 0) DocColors.Warning else DocColors.Faint,
                             onClick = { controller.selectTab(Tab.OFFLINE) },
                         ),
                         GlanceItem(
-                            value = "${controller.conflictCount}",
+                            value = CountFormat.grouped(controller.conflictCount.toLong()),
                             label = "To review",
                             icon = DocIconKind.Alert,
                             tint = if (controller.conflictCount > 0) DocColors.Warning else DocColors.Faint,
@@ -577,7 +578,7 @@ private fun RecentRow(
 }
 
 private fun countLabel(count: Long, singular: String, plural: String = singular + "s"): String =
-    if (count == 1L) "1 $singular" else "$count $plural"
+    if (count == 1L) "1 $singular" else "${CountFormat.grouped(count)} $plural"
 
 @Composable
 private fun WorkspaceAccessPanel(
@@ -600,7 +601,7 @@ private fun WorkspaceAccessPanel(
     }
     val offlineFacts = mutableListOf<String>()
     if (pinnedCount > 0) offlineFacts += countLabel(pinnedCount.toLong(), "file ready offline", "files ready offline")
-    if (pendingCount > 0) offlineFacts += "$pendingCount not yet confirmed"
+    if (pendingCount > 0) offlineFacts += "${CountFormat.grouped(pendingCount.toLong())} not yet confirmed"
     val offlineBody = if (offlineFacts.isEmpty()) {
         "Nothing protected from cleanup yet."
     } else {

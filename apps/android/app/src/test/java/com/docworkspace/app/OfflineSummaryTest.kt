@@ -16,7 +16,7 @@ class OfflineSummaryTest {
     @Test
     fun cacheIsNotMisdescribedAsProtectedOfflineCopies() {
         assertEquals(
-            "No files kept offline · 6 copies · 743 B on this phone",
+            "6 cached copies · 743 B on this phone",
             OfflineSummary.subtitle(pinnedCount = 0, totalCount = 6, totalBytes = 743),
         )
     }
@@ -24,8 +24,20 @@ class OfflineSummaryTest {
     @Test
     fun pinnedCountIsDistinctFromTotalLocalCopies() {
         assertEquals(
-            "1 copy kept offline · 6 copies · 743 B on this phone",
+            "1 copy kept offline · 5 cached copies · 743 B on this phone",
             OfflineSummary.subtitle(pinnedCount = 1, totalCount = 6, totalBytes = 743),
+        )
+    }
+
+    @Test
+    fun largeCountsAreGroupedAndPinnedCopiesAreNotRepeated() {
+        assertEquals(
+            "12,375 copies kept offline · 3 cached copies · 213.6 KB on this phone",
+            OfflineSummary.subtitle(pinnedCount = 12_375, totalCount = 12_378, totalBytes = 218_727),
+        )
+        assertEquals(
+            "12,375 copies kept offline · 213.6 KB on this phone",
+            OfflineSummary.subtitle(pinnedCount = 12_375, totalCount = 12_375, totalBytes = 218_727),
         )
     }
 
