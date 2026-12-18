@@ -26,6 +26,15 @@ class BatchOperationsTest {
     }
 
     @Test
+    fun folderSelfAndDescendantsAreRecognizedWithoutStringPrefixMistakes() {
+        assertEquals(true, BatchOperations.sameOrInside("Photos", "Photos"))
+        assertEquals(true, BatchOperations.sameOrInside("Photos/2026", "Photos"))
+        assertEquals(false, BatchOperations.sameOrInside("Photos-archive", "Photos"))
+        assertEquals(false, BatchOperations.sameOrInside("Photos", "Photos/2026"))
+        assertEquals(false, BatchOperations.sameOrInside("Photos", ""))
+    }
+
+    @Test
     fun selectionNounStaysPlainForDocumentsFoldersAndMixedItems() {
         assertEquals("document", BatchOperations.selectionNoun(1, 0))
         assertEquals("documents", BatchOperations.selectionNoun(2, 0))

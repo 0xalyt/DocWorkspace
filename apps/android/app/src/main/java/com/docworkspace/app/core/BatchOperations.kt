@@ -18,6 +18,14 @@ object BatchOperations {
         return path.substringBeforeLast('/', "")
     }
 
+    /** True when [path] is [ancestor] itself or one of its descendants. */
+    fun sameOrInside(path: String, ancestor: String): Boolean {
+        val cleanPath = path.trim('/')
+        val cleanAncestor = ancestor.trim('/')
+        return cleanAncestor.isNotEmpty() &&
+            (cleanPath == cleanAncestor || cleanPath.startsWith("$cleanAncestor/"))
+    }
+
     /**
      * Copying into the source folder needs a distinct duplicate name. Copying
      * to another folder keeps the original name because the destination path
