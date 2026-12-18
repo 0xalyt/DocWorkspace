@@ -1438,3 +1438,20 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - A scoped completion may reconcile removals only inside that scope. Whole-share completion remains the only pass that can reconcile the entire share.
 - Upgrades must preserve existing mirror rows and their exact state through an explicit database migration; cached bytes and unsent work are never migration collateral.
 - Overlapping scopes share the same verified file cache. Starting an overlapping scope is not a harmful duplicate byte transfer when the file is already current, but stopping one scope does not delete bytes or claim the other scope stopped.
+
+---
+
+## A-66 — Offline mirror intent is durable before it waits
+
+**Decision.** Starting or resuming a mirror writes a durable `QUEUED` row before waiting for the single transfer gate or the PC. `QUEUED` means the user asked for the copy and Android should continue it automatically; `PAUSED` is reserved for an explicit user pause or a non-transient blocker such as storage or host refusal.
+
+**Why.** A request that exists only in a coroutine can be lost if another mirror is running and the app closes before the first transfer finishes. Treating a crashed transfer as a user pause is also false: the person never chose to stop it.
+
+**Rules.**
+
+- The transfer gate still allows only one active pass in the process. Waiting work is represented in Room, not merely in memory.
+- A row left `RUNNING` by process death is queued again when the mirror engine next owns the gate. Interrupted one-pass copies may continue once; finished one-pass copies must not turn into continuous mirroring. Continuous KEEP scopes still receive bounded catch-up batches after queued user intent.
+- Pause, Stop and Forget are user decisions. Progress persistence and completion must never resurrect a row that was paused, cancelled or deleted while a file was in flight.
+- If the PC is unreachable before the pass can plan, the row stays queued with truthful waiting wording so a later sync can continue it. Host refusals, storage exhaustion and other non-transient blockers remain visible paused states requiring action.
+- Once started, transfer execution belongs to the application rather than the Browse sheet composition; closing or navigating away must not silently abandon it. A WorkManager watchdog and background sync may continue queued work, without claiming a realtime or foreground-service guarantee.
+- The offline-copy sheet must open expanded enough that its primary action is visible; a durable engine is still a bad interface if the action is hidden below a compact bottom-sheet fold.

@@ -22,6 +22,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,10 +56,15 @@ fun ShareSyncSheet(
     onStop: () -> Unit,
     onForget: () -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Material's initial compact anchor can hide the primary action below the
+    // fold on a phone-sized sheet. This sheet is opened deliberately, so start
+    // at its full height rather than making the person guess that it scrolls.
+    LaunchedEffect(sheetState) { sheetState.expand() }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = DocColors.Elevated,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
     ) {
         Column(
@@ -140,7 +146,7 @@ fun ShareSyncSheet(
                                 icon = DocIconKind.Sync,
                                 onClick = onResume,
                             )
-                            MirrorEngine.STATE_RUNNING -> QuietButton("Pause", onClick = onPause)
+                            MirrorEngine.STATE_RUNNING, MirrorEngine.STATE_QUEUED -> QuietButton("Pause", onClick = onPause)
                             else -> PrimaryButton(
                                 text = "Bring new files",
                                 icon = DocIconKind.Cloud,
@@ -148,7 +154,7 @@ fun ShareSyncSheet(
                             )
                         }
                         QuietButton(
-                            if (job.state == MirrorEngine.STATE_CANCELLED) "Forget this share" else "Stop keeping",
+                            if (job.state == MirrorEngine.STATE_CANCELLED) "Forget this offline copy" else "Stop keeping",
                             onClick = onStop,
                         )
                     }
@@ -342,7 +348,7 @@ private fun PlanFact(value: String, label: String) {
 private fun JobProgress(job: MirrorEntity) {
     val fraction = MirrorProgress.fraction(job.bytesDone, job.bytesTotal, job.done, job.total)
     val percent = (fraction * 100).toInt()
-    val done = job.state != MirrorEngine.STATE_RUNNING && job.state != MirrorEngine.STATE_PAUSED
+    val done = job.state != MirrorEngine.STATE_RUNNING && job.state != MirrorEngine.STATE_QUEUED && job.state != MirrorEngine.STATE_PAUSED
     Column(
         Modifier
             .fillMaxWidth()
@@ -354,6 +360,7 @@ private fun JobProgress(job: MirrorEntity) {
             Column(Modifier.weight(1f)) {
                 Text(
                     when (job.state) {
+                        MirrorEngine.STATE_QUEUED -> "Waiting to start"
                         MirrorEngine.STATE_RUNNING -> "Downloading"
                         MirrorEngine.STATE_PAUSED -> "Paused"
                         MirrorEngine.STATE_CANCELLED -> "Stopped"
@@ -376,7 +383,7 @@ private fun JobProgress(job: MirrorEntity) {
             )
         }
         Spacer(Modifier.height(12.dp))
-        ProgressTrack(fraction, active = job.state == MirrorEngine.STATE_RUNNING)
+        ProgressTrack(fraction, active = job.state == MirrorEngine.STATE_RUNNING || job.state == MirrorEngine.STATE_QUEUED)
         Spacer(Modifier.height(8.dp))
         Text(
             "${StoragePolicy.formatBytes(job.bytesDone)} of ${StoragePolicy.formatBytes(job.bytesTotal)}",
@@ -447,6 +454,7 @@ fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(
                 when (job.state) {
+                    MirrorEngine.STATE_QUEUED -> if (job.total > 0) "Waiting to bring ${job.total} files to this phone" else "Offline copy waiting to start"
                     MirrorEngine.STATE_RUNNING -> "Bringing ${job.total} files to this phone"
                     MirrorEngine.STATE_PAUSED -> "Offline copy paused"
                     MirrorEngine.STATE_CANCELLED -> "Offline copy stopped"
@@ -458,7 +466,7 @@ fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(5.dp))
-            ProgressTrack(fraction, active = job.state == MirrorEngine.STATE_RUNNING)
+            ProgressTrack(fraction, active = job.state == MirrorEngine.STATE_RUNNING || job.state == MirrorEngine.STATE_QUEUED)
         }
         Spacer(Modifier.width(10.dp))
         Text(
