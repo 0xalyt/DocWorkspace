@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.docworkspace.app.core.BatchOperations
 import com.docworkspace.app.core.Capabilities
@@ -184,6 +186,146 @@ private fun decodeSampledBitmap(file: java.io.File, maxDimension: Int): Bitmap? 
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
     val decoded = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
     return applyExifOrientation(decoded, file)
+}
+
+@Composable
+private fun BrowsePathHeader(
+    eyebrow: String,
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconAction(
+            icon = DocIconKind.Back,
+            label = "Back to the parent folder",
+            onClick = onBack,
+        )
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 2.dp, end = 8.dp),
+        ) {
+            Text(
+                text = eyebrow.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                color = DocColors.Faint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 23.sp, lineHeight = 28.sp),
+                color = DocColors.Foreground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun BrowseHeaderActions(
+    canCreate: Boolean,
+    onCreate: () -> Unit,
+    selectionMode: Boolean,
+    canSelect: Boolean,
+    onToggleSelection: () -> Unit,
+    showKeepAction: Boolean,
+    keepLabel: String,
+    canKeep: Boolean,
+    onKeepShare: () -> Unit,
+    syncing: Boolean,
+    onSync: () -> Unit,
+) {
+    var actionsOpen by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (canCreate) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(DocRadii.pill))
+                    .semantics { contentDescription = "Create or import on the PC" }
+                    .pressable(label = "Create or import on the PC", onClick = onCreate),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(DocRadii.pill))
+                        .background(DocColors.Ink),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DocIcon(DocIconKind.Plus, DocColors.OnInk, size = 16.dp, strokeWidth = 2f)
+                }
+            }
+        }
+        Box {
+            IconAction(
+                icon = DocIconKind.More,
+                label = "File actions",
+                onClick = { actionsOpen = true },
+            )
+            DropdownMenu(
+                expanded = actionsOpen,
+                onDismissRequest = { actionsOpen = false },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(DocRadii.xl))
+                    .background(DocColors.Elevated),
+            ) {
+                if (canCreate) {
+                    DropdownMenuItem(
+                        text = { Text("New file or folder") },
+                        onClick = {
+                            actionsOpen = false
+                            onCreate()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(if (selectionMode) "Done selecting" else "Select items") },
+                    enabled = canSelect,
+                    onClick = {
+                        actionsOpen = false
+                        onToggleSelection()
+                    },
+                )
+                if (showKeepAction) {
+                    DropdownMenuItem(
+                        text = { Text(keepLabel) },
+                        enabled = canKeep,
+                        onClick = {
+                            actionsOpen = false
+                            onKeepShare()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(if (syncing) "Syncing…" else "Sync now") },
+                    enabled = !syncing,
+                    onClick = {
+                        actionsOpen = false
+                        onSync()
+                    },
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -2026,93 +2168,51 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
-        ScreenHeader(
-            eyebrow = if (path.isEmpty()) "DocWorkspace" else
-                (roots.firstOrNull { it.rootId == rootId }?.name ?: "DocWorkspace"),
-            title = if (path.isEmpty()) "Files" else path.last(),
-            subtitle = when {
-                controller.syncing -> "Syncing with $hostname…"
-                connected -> "From $hostname · live"
-                error != null -> "PC unreachable · showing verified copies on this phone"
-                else -> "Last known listing from $hostname"
-            },
-            trailing = {
-                var actionsOpen by remember { mutableStateOf(false) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (currentRoot?.canEdit == true && currentRoot.isFile != true) {
-                        Row(
-                            Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(DocRadii.pill))
-                                .background(DocColors.Ink)
-                                .pressable(label = "Create or import on the PC", onClick = { showCreate = true })
-                                .padding(horizontal = 13.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            DocIcon(DocIconKind.Plus, DocColors.OnInk, size = 15.dp, strokeWidth = 2f)
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                "New",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = DocColors.OnInk,
-                                maxLines = 1,
-                            )
-                        }
-                        Spacer(Modifier.width(2.dp))
-                    }
-                    Box {
-                        IconAction(
-                            icon = DocIconKind.More,
-                            label = "File actions",
-                            onClick = { actionsOpen = true },
-                        )
-                        DropdownMenu(
-                            expanded = actionsOpen,
-                            onDismissRequest = { actionsOpen = false },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(DocRadii.xl))
-                                .background(DocColors.Elevated),
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(if (selectionMode) "Done selecting" else "Select items") },
-                                enabled = !singleFileRoot && error == null,
-                                onClick = {
-                                    actionsOpen = false
-                                    selectionMode = !selectionMode
-                                    if (!selectionMode) selectedPaths = emptySet()
-                                },
-                            )
-                            if (!showKeepSharePrompt) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            if (path.isEmpty()) {
-                                                "Keep this share on the phone"
-                                            } else {
-                                                "Keep this folder on the phone"
-                                            },
-                                        )
-                                    },
-                                    enabled = currentRoot != null && !sharePlanning && error == null,
-                                    onClick = {
-                                        actionsOpen = false
-                                        currentRoot?.let { openShareKeeping(it) }
-                                    },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(if (controller.syncing) "Syncing…" else "Sync now") },
-                                enabled = !controller.syncing,
-                                onClick = {
-                                    actionsOpen = false
-                                    controller.syncNow(force = true, manual = true)
-                                },
-                            )
-                        }
-                    }
-                }
-            },
-        )
+        val browseTrailing: @Composable () -> Unit = {
+            BrowseHeaderActions(
+                canCreate = currentRoot?.canEdit == true && currentRoot.isFile != true,
+                onCreate = { showCreate = true },
+                selectionMode = selectionMode,
+                canSelect = !singleFileRoot && error == null,
+                onToggleSelection = {
+                    selectionMode = !selectionMode
+                    if (!selectionMode) selectedPaths = emptySet()
+                },
+                showKeepAction = !showKeepSharePrompt,
+                keepLabel = if (path.isEmpty()) "Keep this share on the phone" else "Keep this folder on the phone",
+                canKeep = currentRoot != null && !sharePlanning && error == null,
+                onKeepShare = { currentRoot?.let { openShareKeeping(it) } },
+                syncing = controller.syncing,
+                onSync = { controller.syncNow(force = true, manual = true) },
+            )
+        }
+
+        val headerSubtitle = when {
+            controller.syncing -> "Syncing with $hostname…"
+            connected -> "From $hostname · live"
+            error != null -> "PC unreachable · showing verified copies on this phone"
+            else -> "Last known listing from $hostname"
+        }
+        if (path.isEmpty()) {
+            ScreenHeader(
+                eyebrow = "DocWorkspace",
+                title = "Files",
+                subtitle = headerSubtitle,
+                trailing = browseTrailing,
+            )
+        } else {
+            BrowsePathHeader(
+                eyebrow = roots.firstOrNull { it.rootId == rootId }?.name ?: "DocWorkspace",
+                title = path.last(),
+                subtitle = headerSubtitle,
+                onBack = {
+                    val parent = path.dropLast(1)
+                    path = parent
+                    rootId?.let { loadDir(it, parent.joinToString("/")) }
+                },
+                trailing = browseTrailing,
+            )
+        }
 
         val keeping = shareJob
         // The strip is a compact proxy for the sheet, not a second truth. While
@@ -2299,36 +2399,26 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             )
         }
 
-        if (path.isNotEmpty()) {
+        if (path.size > 1) {
+            val crumbs = path.dropLast(1)
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconAction(
-                    icon = DocIconKind.Back,
-                    label = "Back to the parent folder",
-                    onClick = {
-                        val parent = path.dropLast(1)
-                        path = parent
-                        rootId?.let { loadDir(it, parent.joinToString("/")) }
-                    },
-                )
                 val breadcrumbState = rememberLazyListState()
                 LaunchedEffect(path) {
-                    if (path.isNotEmpty()) {
-                        breadcrumbState.scrollToItem(path.size)
-                        // The current segment matters more than the root when horizontal
-                        // space is scarce. Measure its real overflow after layout and
-                        // scroll exactly far enough for the end to be visible.
-                        withFrameNanos { }
-                        val layout = breadcrumbState.layoutInfo
-                        val current = layout.visibleItemsInfo.firstOrNull { it.index == path.size }
-                        if (current != null) {
-                            val overflow = current.offset + current.size - layout.viewportEndOffset
-                            if (overflow > 0) breadcrumbState.scrollBy(overflow.toFloat())
-                        }
+                    breadcrumbState.scrollToItem(crumbs.size)
+                    // The nearest parent matters more than the root when horizontal
+                    // space is scarce. Measure its real overflow after layout and
+                    // scroll exactly far enough for the end to be visible.
+                    withFrameNanos { }
+                    val layout = breadcrumbState.layoutInfo
+                    val nearest = layout.visibleItemsInfo.firstOrNull { it.index == crumbs.size }
+                    if (nearest != null) {
+                        val overflow = nearest.offset + nearest.size - layout.viewportEndOffset
+                        if (overflow > 0) breadcrumbState.scrollBy(overflow.toFloat())
                     }
                 }
                 LazyRow(
@@ -2355,7 +2445,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                         )
                     }
-                    itemsIndexed(path) { index, segment ->
+                    itemsIndexed(crumbs) { index, segment ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "/",
@@ -2363,28 +2453,23 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 color = DocColors.Faint,
                                 modifier = Modifier.padding(horizontal = 3.dp),
                             )
-                            val current = index == path.lastIndex
                             Text(
                                 segment,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (current) DocColors.Muted else DocColors.Accent,
+                                color = DocColors.Accent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = if (current) {
-                                    Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
-                                } else {
-                                    Modifier
-                                        .clip(RoundedCornerShape(DocRadii.sm))
-                                        .pressable(
-                                            label = "Go to $segment",
-                                            onClick = {
-                                                val target = path.take(index + 1)
-                                                path = target
-                                                rootId?.let { loadDir(it, target.joinToString("/")) }
-                                            },
-                                        )
-                                        .padding(horizontal = 4.dp, vertical = 8.dp)
-                                },
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(DocRadii.sm))
+                                    .pressable(
+                                        label = "Go to $segment",
+                                        onClick = {
+                                            val target = path.take(index + 1)
+                                            path = target
+                                            rootId?.let { loadDir(it, target.joinToString("/")) }
+                                        },
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
                             )
                         }
                     }
@@ -2630,6 +2715,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             if (selectionMode && !entry.missing) {
                                 toggleSelection(entry)
                             } else if (entry.isDir) {
+                                // A row tap is a decision to browse that folder. Keeping
+                                // the old folder's query active would hide its contents
+                                // behind a filter the person cannot see anymore.
+                                query = ""
+                                typeFilter = "all"
                                 path = path + entry.name
                                 rootId?.let { loadDir(it, path.joinToString("/")) }
                             } else {
