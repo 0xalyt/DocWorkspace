@@ -1343,19 +1343,23 @@ class Repository(
             }
         }
 
-    suspend fun mirrorJob(rootId: String): MirrorEntity? = withContext(Dispatchers.IO) { mirror.job(rootId) }
+    suspend fun mirrorJob(rootId: String, dirPath: String): MirrorEntity? =
+        withContext(Dispatchers.IO) { mirror.job(rootId, dirPath) }
 
     suspend fun mirrorJobs(): List<MirrorEntity> = withContext(Dispatchers.IO) { mirror.jobs() }
 
-    suspend fun pauseShare(rootId: String) = withContext(Dispatchers.IO) { mirror.pause(rootId) }
+    suspend fun pauseShare(rootId: String, dirPath: String) =
+        withContext(Dispatchers.IO) { mirror.pause(rootId, dirPath) }
 
-    suspend fun cancelShare(rootId: String) = withContext(Dispatchers.IO) { mirror.cancel(rootId) }
+    suspend fun cancelShare(rootId: String, dirPath: String) =
+        withContext(Dispatchers.IO) { mirror.cancel(rootId, dirPath) }
 
-    suspend fun forgetShare(rootId: String) = withContext(Dispatchers.IO) { mirror.forget(rootId) }
+    suspend fun forgetShare(rootId: String, dirPath: String) =
+        withContext(Dispatchers.IO) { mirror.forget(rootId, dirPath) }
 
-    suspend fun resumeShare(rootId: String): MirrorEngine.Report = withContext(Dispatchers.IO) {
+    suspend fun resumeShare(rootId: String, dirPath: String): MirrorEngine.Report = withContext(Dispatchers.IO) {
         try {
-            mirror.resume(rootId)
+            mirror.resume(rootId, dirPath)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {

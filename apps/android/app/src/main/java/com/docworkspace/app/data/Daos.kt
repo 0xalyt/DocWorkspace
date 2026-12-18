@@ -210,8 +210,8 @@ interface MirrorDao {
     @Query("SELECT state AS state, COUNT(*) AS count FROM mirrors GROUP BY state ORDER BY state")
     suspend fun stateCounts(): List<StateCount>
 
-    @Query("SELECT * FROM mirrors WHERE rootId = :rootId")
-    suspend fun find(rootId: String): MirrorEntity?
+    @Query("SELECT * FROM mirrors WHERE rootId = :rootId AND dirPath = :dirPath")
+    suspend fun find(rootId: String, dirPath: String): MirrorEntity?
 
     /** Shares that stay in step: their new PC files are pulled on each sync. */
     @Query("SELECT * FROM mirrors WHERE mode = 'KEEP' AND state != 'CANCELLED'")
@@ -220,8 +220,8 @@ interface MirrorDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(job: MirrorEntity)
 
-    @Query("DELETE FROM mirrors WHERE rootId = :rootId")
-    suspend fun delete(rootId: String)
+    @Query("DELETE FROM mirrors WHERE rootId = :rootId AND dirPath = :dirPath")
+    suspend fun delete(rootId: String, dirPath: String)
 
     /** A pass interrupted by the app closing is parked, never shown as running. */
     @Query("UPDATE mirrors SET state = 'PAUSED' WHERE state = 'RUNNING'")

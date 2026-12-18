@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         IncomingShareEntity::class,
         ExternalEditEntity::class,
     ],
-    version = 16,
+    version = 17,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -232,6 +232,41 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // A mirror request belongs to a folder scope inside a share, not
+                // merely to the share. Recreate the table because SQLite cannot
+                // change a primary key in place. Existing rows keep their exact
+                // scope, bytes and state; no download intent is discarded.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS mirrors_new (" +
+                        "rootId TEXT NOT NULL, " +
+                        "rootName TEXT NOT NULL, " +
+                        "dirPath TEXT NOT NULL, " +
+                        "mode TEXT NOT NULL, " +
+                        "state TEXT NOT NULL, " +
+                        "total INTEGER NOT NULL, " +
+                        "done INTEGER NOT NULL, " +
+                        "skipped INTEGER NOT NULL, " +
+                        "failed INTEGER NOT NULL, " +
+                        "bytesTotal INTEGER NOT NULL, " +
+                        "bytesDone INTEGER NOT NULL, " +
+                        "message TEXT, " +
+                        "updatedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(rootId, dirPath))",
+                )
+                db.execSQL(
+                    "INSERT INTO mirrors_new (" +
+                        "rootId, rootName, dirPath, mode, state, total, done, skipped, failed, " +
+                        "bytesTotal, bytesDone, message, updatedAt" +
+                        ") SELECT rootId, rootName, dirPath, mode, state, total, done, skipped, failed, " +
+                        "bytesTotal, bytesDone, message, updatedAt FROM mirrors",
+                )
+                db.execSQL("DROP TABLE mirrors")
+                db.execSQL("ALTER TABLE mirrors_new RENAME TO mirrors")
+            }
+        }
+
         internal val MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -248,6 +283,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_13_14,
             MIGRATION_14_15,
             MIGRATION_15_16,
+            MIGRATION_16_17,
         )
 
         @Volatile

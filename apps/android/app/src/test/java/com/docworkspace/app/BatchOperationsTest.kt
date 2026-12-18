@@ -1,6 +1,7 @@
 package com.docworkspace.app
 
 import com.docworkspace.app.core.BatchOperations
+import com.docworkspace.app.core.MirrorScope
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -47,6 +48,16 @@ class BatchOperationsTest {
         )
 
         assertEquals(setOf("folder", "folder/doc.txt"), paths)
+    }
+
+
+    @Test
+    fun mirrorScopeUsesRealPathBoundaries() {
+        assertEquals(true, MirrorScope.containsPath("", "anything.txt"))
+        assertEquals(true, MirrorScope.containsPath("Photos", "Photos/2026/a.jpg"))
+        assertEquals(true, MirrorScope.containsPath("/Photos/", "Photos/a.jpg"))
+        assertEquals(false, MirrorScope.containsPath("Photos", "Photos-archive/a.jpg"))
+        assertEquals(false, MirrorScope.containsPath("Photos/2026", "Photos/a.jpg"))
     }
 
     @Test

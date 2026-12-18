@@ -1,5 +1,6 @@
 package com.docworkspace.app.sync
 
+import com.docworkspace.app.core.MirrorScope
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.data.AppDatabase
 import com.docworkspace.app.data.CacheEntry
@@ -20,7 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Keeps a whole approved share on the phone.
+ * Keeps an approved share, or one folder scope inside it, on the phone.
  *
  * The rules are the same as every other download in this app, only repeated:
  * bytes go to a sibling temp file, are verified against the PC's size, and are
@@ -159,8 +160,8 @@ class MirrorEngine(
         }
 
     /** Resume after a pause, the app restarting, or a storage limit bump. */
-    suspend fun resume(rootId: String): Report = gate.withLock {
-        val job = db.mirrorDao().find(rootId)
+    suspend fun resume(rootId: String, dirPath: String): Report = gate.withLock {
+        val job = db.mirrorDao().find(rootId, dirPath.trim('/'))
             ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Nothing to resume")
         val client = api() ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Your PC is not reachable")
         val resumed = job.copy(state = STATE_RUNNING, message = null, updatedAt = System.currentTimeMillis())
@@ -197,24 +198,25 @@ class MirrorEngine(
         downloaded
     }
 
-    suspend fun pause(rootId: String) {
-        val job = db.mirrorDao().find(rootId) ?: return
+    suspend fun pause(rootId: String, dirPath: String) {
+        val job = db.mirrorDao().find(rootId, dirPath.trim('/')) ?: return
         db.mirrorDao().upsert(
             job.copy(state = STATE_PAUSED, message = "Paused. Nothing already downloaded was removed.", updatedAt = System.currentTimeMillis()),
         )
     }
 
-    /** Stop and forget the setting; verified copies stay usable as offline files. */
-    suspend fun cancel(rootId: String) {
-        val job = db.mirrorDao().find(rootId) ?: return
+    /** Stop future keeping for this scope; verified copies stay usable as offline files. */
+    suspend fun cancel(rootId: String, dirPath: String) {
+        val job = db.mirrorDao().find(rootId, dirPath.trim('/')) ?: return
         db.mirrorDao().upsert(
             job.copy(state = STATE_CANCELLED, message = "Stopped. Files already here stay on this phone.", updatedAt = System.currentTimeMillis()),
         )
     }
 
-    suspend fun forget(rootId: String) = db.mirrorDao().delete(rootId)
+    suspend fun forget(rootId: String, dirPath: String) = db.mirrorDao().delete(rootId, dirPath.trim('/'))
 
-    suspend fun job(rootId: String): MirrorEntity? = db.mirrorDao().find(rootId)
+    suspend fun job(rootId: String, dirPath: String): MirrorEntity? =
+        db.mirrorDao().find(rootId, dirPath.trim('/'))
 
     suspend fun jobs(): List<MirrorEntity> = db.mirrorDao().all()
 
@@ -298,7 +300,7 @@ class MirrorEngine(
             if (position <= skipBatchMembersThrough) continue
             // The loop reads the row itself, so Pause and Stop from the UI take
             // effect between files without cancelling a coroutine mid-transfer.
-            val current = db.mirrorDao().find(job.rootId) ?: break
+            val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: break
             if (current.state != STATE_RUNNING) break
             val id = file.fileId ?: continue
             val name = file.name.ifBlank { "document" }
@@ -308,7 +310,7 @@ class MirrorEngine(
                 val batchBytes = group.sumOf { it.size.coerceAtLeast(0) }
                 val batchCheck = StoragePolicy.canPrepare(batchBytes, used, quota, files.freeBytes())
                 if (!batchCheck.allowed) {
-                    pause(job, batchCheck.reason ?: "There is not enough room to keep this share")
+                    pause(job, batchCheck.reason ?: "There is not enough room to keep these files")
                     break
                 }
                 val response = try {
@@ -400,7 +402,7 @@ class MirrorEngine(
 
             val check = StoragePolicy.canPrepare(file.size, used, quota, files.freeBytes())
             if (!check.allowed) {
-                pause(job, check.reason ?: "There is not enough room to keep this share")
+                pause(job, check.reason ?: "There is not enough room to keep these files")
                 break
             }
 
@@ -417,7 +419,7 @@ class MirrorEngine(
                             val written = writtenInFile.get()
                             if (written > 0 && written != lastReported) {
                                 lastReported = written
-                                db.mirrorDao().find(job.rootId)?.let { row ->
+                                db.mirrorDao().find(job.rootId, job.dirPath)?.let { row ->
                                     if (row.state == STATE_RUNNING) {
                                         db.mirrorDao().upsert(
                                             row.copy(
@@ -516,17 +518,21 @@ class MirrorEngine(
         val remaining = (plan.pending.size - downloaded - skipped - failed).coerceAtLeast(0)
         val done = (plan.present + downloaded).coerceAtMost(plan.files.size)
         val bytesDone = (plan.totalBytes - plan.pendingBytes + bytes + partialByFile.values.sum()).coerceAtLeast(0)
-        val paused = db.mirrorDao().find(job.rootId)?.state == STATE_PAUSED
+        val paused = db.mirrorDao().find(job.rootId, job.dirPath)?.state == STATE_PAUSED
         if (paused) {
-            return Report(downloaded, skipped, failed, bytes, STATE_PAUSED, db.mirrorDao().find(job.rootId)?.message)
+            return Report(downloaded, skipped, failed, bytes, STATE_PAUSED, db.mirrorDao().find(job.rootId, job.dirPath)?.message)
         }
         val message = when {
             remaining > 0 && job.mode == MODE_KEEP -> "$remaining more will arrive on the next sync"
             remaining > 0 -> "$remaining still to download"
             skipped > 0 -> "$done of ${plan.files.size} on this phone · $skipped skipped"
-            else -> "All ${plan.files.size} files are on this phone"
+            else -> when (plan.files.size) {
+                0 -> "This scope has no files to copy"
+                1 -> "The file is on this phone"
+                else -> "All ${plan.files.size} files are on this phone"
+            }
         }
-        val finished = db.mirrorDao().find(job.rootId)?.copy(
+        val finished = db.mirrorDao().find(job.rootId, job.dirPath)?.copy(
             total = plan.files.size,
             done = done,
             skipped = skipped,
@@ -555,7 +561,7 @@ class MirrorEngine(
         val remaining = (requested - downloaded - skipped - failed).coerceAtLeast(0)
         // Pause/Stop can be written while a large file is still moving. Progress
         // must never resurrect the old RUNNING row over that user decision.
-        val current = db.mirrorDao().find(job.rootId) ?: job
+        val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: job
         db.mirrorDao().upsert(
             current.copy(
                 total = plan.files.size,
@@ -575,7 +581,7 @@ class MirrorEngine(
     }
 
     private suspend fun pause(job: MirrorEntity, message: String) {
-        val current = db.mirrorDao().find(job.rootId) ?: return
+        val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: return
         db.mirrorDao().upsert(
             current.copy(state = STATE_PAUSED, message = message, updatedAt = System.currentTimeMillis()),
         )
@@ -583,10 +589,14 @@ class MirrorEngine(
 
     private suspend fun markRemoved(job: MirrorEntity, plan: Plan) {
         val listed = plan.files.mapNotNull { it.fileId }.toSet()
+        val listedPaths = plan.files.map { it.relPath }.toSet()
         for (entry in db.cacheDao().all()) {
             if (entry.rootId != job.rootId || entry.hostDeleted) continue
-            val stillThere = entry.fileId in listed ||
-                plan.files.any { it.relPath == entry.relPath }
+            // A scoped folder pass is evidence only inside that folder. Without
+            // this boundary, finishing `Projects` would falsely mark every
+            // sibling document in the share as removed from the PC.
+            if (!MirrorScope.containsPath(job.dirPath, entry.relPath)) continue
+            val stillThere = entry.fileId in listed || entry.relPath in listedPaths
             if (!stillThere) db.cacheDao().upsert(entry.copy(hostDeleted = true))
         }
     }

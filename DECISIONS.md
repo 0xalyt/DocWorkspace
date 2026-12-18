@@ -1422,3 +1422,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Keep-awake is process-scoped and cannot wake a powered-off PC; sign-in autostart does not replace user power control.
 - Opening Tailscale is only a navigation action. The pinned-route probe remains the proof boundary.
 - Android's prior private-route proof is evidence, not a reason to hide the current missing transport step.
+
+---
+
+## A-65 — Offline mirror intent is scoped to the exact folder requested
+
+**Decision.** Android mirror rows are identified by `(rootId, dirPath)`, not by share alone. A folder-scope download, pause, resume, stop or completion applies to that exact share-relative folder scope; the whole share remains a separate empty-path scope.
+
+**Why.** The interface already offered the offline-copy action inside folders, but the database could hold only one row per share. Showing progress from another folder under the current folder's title would be false evidence, and treating a subfolder pass as proof about sibling files could mark healthy cache entries as removed.
+
+**Rules.**
+
+- Scope keys are normalized share-relative paths; root scope is the empty path. Path membership uses real `/` boundaries, never string-prefix guesses such as treating `Photos-archive` as inside `Photos`.
+- Multiple folder scopes may coexist in one share. The download engine still runs one pass at a time in the process, but their durable intent and progress are independent.
+- A scoped completion may reconcile removals only inside that scope. Whole-share completion remains the only pass that can reconcile the entire share.
+- Upgrades must preserve existing mirror rows and their exact state through an explicit database migration; cached bytes and unsent work are never migration collateral.
+- Overlapping scopes share the same verified file cache. Starting an overlapping scope is not a harmful duplicate byte transfer when the file is already current, but stopping one scope does not delete bytes or claim the other scope stopped.

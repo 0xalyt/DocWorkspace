@@ -134,13 +134,13 @@ data class IncomingShareEntity(
 )
 
 /**
- * One row per share the person asked to keep on this phone. It is the durable
- * record of intent and progress: a process death never loses the request, and
- * the next pass resumes from what is already verified on disk.
+ * One row per share or folder scope the person asked to keep on this phone.
+ * It is the durable record of intent and progress: a process death never loses
+ * the request, and the next pass resumes from what is already verified on disk.
  */
-@Entity(tableName = "mirrors")
+@Entity(tableName = "mirrors", primaryKeys = ["rootId", "dirPath"])
 data class MirrorEntity(
-    @PrimaryKey val rootId: String,
+    val rootId: String,
     val rootName: String,
     /** Folder inside the share; empty means the whole share. */
     val dirPath: String,
