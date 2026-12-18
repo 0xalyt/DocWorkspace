@@ -1189,3 +1189,66 @@ h1 {
     display: none;
   }
 }
+
+/* Phone-width windows need width more than they need another vertical strip.
+   The rail becomes the same bottom navigation people already know from the
+   Android app; every destination remains a real labelled button. */
+@media (max-width: 640px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  main {
+    order: 1;
+  }
+
+  .rail {
+    order: 2;
+    flex-direction: row;
+    align-items: stretch;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    border-right: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .rail-brand,
+  .rail-foot {
+    display: none;
+  }
+
+  .rail-nav {
+    flex-direction: row;
+    gap: 2px;
+    width: 100%;
+  }
+
+  .rail-item {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 2px;
+    font-size: 10.5px;
+    line-height: 1.1;
+    text-align: center;
+  }
+
+  .rail-item > span:not(.count) {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .rail-item svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .rail-item .count {
+    top: 2px;
+    right: calc(50% - 22px);
+  }
+}
