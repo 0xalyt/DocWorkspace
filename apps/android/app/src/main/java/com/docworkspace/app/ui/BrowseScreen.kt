@@ -3275,39 +3275,40 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PrimaryButton(if (shown.missing) "Restore" else "Open", Modifier.weight(1f)) {
+                PrimaryButton(if (shown.missing) "Restore" else "Open", Modifier.fillMaxWidth()) {
+                    detail = null
+                    open(shown, imageSequenceEntries = visibleImageEntries)
+                }
+                Spacer(Modifier.height(8.dp))
+                if (pinned) {
+                    DetailActionRow(
+                        icon = DocIconKind.Cloud,
+                        text = "Remove offline copy",
+                    ) {
+                        val id = shown.fileId ?: return@DetailActionRow
                         detail = null
-                        open(shown, imageSequenceEntries = visibleImageEntries)
+                        scope.launch {
+                            val removed = withContext(Dispatchers.IO) { repo.unpin(id) }
+                            loadDir(rootId ?: "", path.joinToString("/"))
+                            loadOffline()
+                            controller.setNotice(
+                                if (removed) "Protection removed" else "Protection still active",
+                                if (removed) {
+                                    "${shown.name} can now be cleaned up when space is needed."
+                                } else {
+                                    "Finish or discard the unsent edit before removing protection. The copy is still here."
+                                },
+                                if (removed) Tone.INFO else Tone.WARNING,
+                            )
+                        }
                     }
-                    if (pinned) {
-                        QuietButton("Remove offline copy") {
-                            val id = shown.fileId ?: return@QuietButton
-                            detail = null
-                            scope.launch {
-                                val removed = withContext(Dispatchers.IO) { repo.unpin(id) }
-                                loadDir(rootId ?: "", path.joinToString("/"))
-                                loadOffline()
-                                controller.setNotice(
-                                    if (removed) "Protection removed" else "Protection still active",
-                                    if (removed) {
-                                        "${shown.name} can now be cleaned up when space is needed."
-                                    } else {
-                                        "Finish or discard the unsent edit before removing protection. The copy is still here."
-                                    },
-                                    if (removed) Tone.INFO else Tone.WARNING,
-                                )
-                            }
-                        }
-                    } else if (shown.fileId != null) {
-                        QuietButton("Keep offline") {
-                            detail = null
-                            pendingKeep = shown
-                        }
+                } else if (shown.fileId != null) {
+                    DetailActionRow(
+                        icon = DocIconKind.Cloud,
+                        text = "Keep offline",
+                    ) {
+                        detail = null
+                        pendingKeep = shown
                     }
                 }
                 val shownFormat = Capabilities.resolve(shown.capability, shown.name)
@@ -3315,63 +3316,66 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 val canEditExternally = currentRoot?.canEdit == true && !shown.missing && !shown.isDir &&
                     shown.fileId != null && ExternalEditPolicy.canWriteBack(shownFormat, shown.size)
                 if (activeExternalEdit != null || canEditExternally) {
-                    Row(Modifier.fillMaxWidth()) {
-                        QuietButton(
-                            if (activeExternalEdit != null) "Return to external editing" else "Edit in another app",
-                            modifier = Modifier.weight(1f),
-                            enabled = externalBusy.isEmpty(),
-                        ) {
-                            val active = activeExternalEdit
-                            detail = null
-                            if (active != null) {
-                                openExternalEditSession(active)
-                            } else {
-                                beginExternalEdit(shown, rootId ?: "")
-                            }
+                    DetailActionRow(
+                        icon = DocIconKind.Pen,
+                        text = if (activeExternalEdit != null) "Return to external editing" else "Edit in another app",
+                        enabled = externalBusy.isEmpty(),
+                    ) {
+                        val active = activeExternalEdit
+                        detail = null
+                        if (active != null) {
+                            openExternalEditSession(active)
+                        } else {
+                            beginExternalEdit(shown, rootId ?: "")
                         }
                     }
                 }
                 if (!shown.missing && !shown.isDir && shown.fileId != null) {
-                    Row(Modifier.fillMaxWidth()) {
-                        QuietButton(
-                            if (detailHasDraft) "Save unsent copy" else "Save a copy",
-                            modifier = Modifier.weight(1f),
-                            enabled = exportBusy.isEmpty(),
-                        ) {
-                            detail = null
-                            beginSaveCopy(shown)
-                        }
+                    DetailActionRow(
+                        icon = DocIconKind.Download,
+                        text = if (detailHasDraft) "Save unsent copy" else "Save a copy",
+                        enabled = exportBusy.isEmpty(),
+                    ) {
+                        detail = null
+                        beginSaveCopy(shown)
                     }
                 }
                 if (currentRoot?.canEdit == true && !shown.missing) {
-                    Spacer(Modifier.height(2.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Spacer(Modifier.height(8.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(4.dp))
+                    DetailActionRow(
+                        icon = DocIconKind.Pen,
+                        text = "Rename",
+                        enabled = changeBusy.isEmpty(),
                     ) {
-                        QuietButton("Rename", enabled = changeBusy.isEmpty()) {
-                            detail = null
-                            renaming = shown
-                        }
-                        QuietButton("Copy", enabled = changeBusy.isEmpty()) {
-                            detail = null
-                            copying = shown
-                        }
+                        detail = null
+                        renaming = shown
                     }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    DetailActionRow(
+                        icon = DocIconKind.Copy,
+                        text = "Copy",
+                        enabled = changeBusy.isEmpty(),
                     ) {
-                        QuietButton("Move", enabled = changeBusy.isEmpty()) {
-                            detail = null
-                            moving = shown
-                        }
-                        QuietButton("Delete", enabled = changeBusy.isEmpty(), destructive = true) {
-                            detail = null
-                            deleting = shown
-                        }
+                        detail = null
+                        copying = shown
+                    }
+                    DetailActionRow(
+                        icon = DocIconKind.Move,
+                        text = "Move",
+                        enabled = changeBusy.isEmpty(),
+                    ) {
+                        detail = null
+                        moving = shown
+                    }
+                    DetailActionRow(
+                        icon = DocIconKind.Trash,
+                        text = "Delete",
+                        enabled = changeBusy.isEmpty(),
+                        destructive = true,
+                    ) {
+                        detail = null
+                        deleting = shown
                     }
                     if (changeBusy.isNotEmpty()) {
                         Text(
@@ -3382,7 +3386,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Details",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Faint,
+                )
+                Spacer(Modifier.height(3.dp))
                 if (shown.isDir) {
                     KeyValueRow("Kind", "Folder")
                     KeyValueRow("Workspace path", shown.relPath.ifBlank { shown.name })
@@ -3730,6 +3740,49 @@ private fun ExternalEditSessions(
                 }
             }
         }
+    }
+}
+
+/** One quiet, full-width action in a file details sheet. Icon, label and a
+ * real pressed state stay together instead of scattering loose text buttons. */
+@Composable
+private fun DetailActionRow(
+    icon: DocIconKind,
+    text: String,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val fg = when {
+        !enabled -> DocColors.Faint
+        destructive -> DocColors.Danger
+        else -> DocColors.Foreground
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .pressable(enabled = enabled, label = text, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (destructive) DocColors.DangerSoft else DocColors.Subtle),
+            contentAlignment = Alignment.Center,
+        ) {
+            DocIcon(icon, fg, size = 18.dp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.titleSmall,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -47,6 +47,10 @@ enum class DocIconKind {
     Review,
     MediaAudio,
     MediaVideo,
+    Pen,
+    Copy,
+    Download,
+    Move,
 }
 
 /** The document glyph that matches the format family. */
@@ -443,6 +447,71 @@ fun DocIcon(
                     moveTo(19.4f * s, 12f * s)
                     lineTo(11.4f * s, 12f * s)
                     cubicTo(7.2f * s, 12f * s, 4.6f * s, 14.4f * s, 4.6f * s, 18.4f * s)
+                }
+                drawPath(p, tint, style = stroke)
+            }
+
+
+            DocIconKind.Pen -> {
+                val body = path {
+                    moveTo(4.5f * s, 19.5f * s)
+                    lineTo(5.3f * s, 15.6f * s)
+                    lineTo(15.4f * s, 5.5f * s)
+                    lineTo(18.5f * s, 8.6f * s)
+                    lineTo(8.4f * s, 18.7f * s)
+                    close()
+                    moveTo(14.2f * s, 6.7f * s)
+                    lineTo(17.3f * s, 9.8f * s)
+                }
+                drawPath(body, tint, style = stroke)
+            }
+
+            DocIconKind.Copy -> {
+                val back = path {
+                    moveTo(8.5f * s, 8.5f * s)
+                    lineTo(8.5f * s, 5.5f * s)
+                    lineTo(19f * s, 5.5f * s)
+                    lineTo(19f * s, 16f * s)
+                    lineTo(16f * s, 16f * s)
+                }
+                val front = path {
+                    moveTo(5f * s, 8.5f * s)
+                    lineTo(15.5f * s, 8.5f * s)
+                    lineTo(15.5f * s, 19f * s)
+                    lineTo(5f * s, 19f * s)
+                    close()
+                }
+                drawPath(back, tint, style = stroke)
+                drawPath(front, tint, style = stroke)
+            }
+
+            DocIconKind.Download -> {
+                val p = path {
+                    moveTo(12f * s, 4.5f * s)
+                    lineTo(12f * s, 15f * s)
+                    moveTo(8.3f * s, 11.5f * s)
+                    lineTo(12f * s, 15.2f * s)
+                    lineTo(15.7f * s, 11.5f * s)
+                    moveTo(5f * s, 18.8f * s)
+                    lineTo(19f * s, 18.8f * s)
+                }
+                drawPath(p, tint, style = stroke)
+            }
+
+            DocIconKind.Move -> {
+                val p = path {
+                    moveTo(3.5f * s, 8f * s)
+                    lineTo(3.5f * s, 19f * s)
+                    lineTo(12f * s, 19f * s)
+                    moveTo(3.5f * s, 8f * s)
+                    lineTo(9f * s, 8f * s)
+                    lineTo(11f * s, 10.5f * s)
+                    lineTo(17f * s, 10.5f * s)
+                    moveTo(15f * s, 13f * s)
+                    lineTo(20.5f * s, 13f * s)
+                    moveTo(18f * s, 10.8f * s)
+                    lineTo(20.5f * s, 13f * s)
+                    lineTo(18f * s, 15.2f * s)
                 }
                 drawPath(p, tint, style = stroke)
             }
