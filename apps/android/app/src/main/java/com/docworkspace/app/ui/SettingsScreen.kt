@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -254,6 +256,7 @@ fun SettingsScreen(controller: AppController) {
                         Switch(
                             checked = !controller.syncPaused,
                             onCheckedChange = { controller.setSyncPause(!it) },
+                            modifier = Modifier.semantics { contentDescription = "Automatic sync" },
                         )
                     }
                     if (controller.pendingCount > 0 || controller.conflictCount > 0) {
