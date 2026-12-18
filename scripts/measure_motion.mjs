@@ -15,22 +15,12 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { findChrome } from './chrome_path.mjs';
 
 const URL_TARGET = process.argv[2] ?? 'http://127.0.0.1:5173/#/overview';
 const PORT = 9333;
-const CANDIDATES = [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-];
 
-const browser = CANDIDATES.find((path) => existsSync(path));
-if (!browser) {
-  console.error('No Chromium binary found.');
-  process.exit(2);
-}
-
+const browser = findChrome();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitForTarget(deadlineMs) {
