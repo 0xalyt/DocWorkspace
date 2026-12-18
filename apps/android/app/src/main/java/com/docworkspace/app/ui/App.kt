@@ -146,7 +146,8 @@ fun DocWorkspaceApp(controller: AppController) {
                 val viewing = controller.viewing
                 when {
                     !controller.hostLoaded -> WorkspaceOpening()
-                    controller.host == null -> OnboardingScreen(controller)
+                    controller.host == null || controller.pairingRecovery ->
+                        OnboardingScreen(controller, pairingRecovery = controller.pairingRecovery)
                     viewing != null -> ViewerScreen(controller, viewing)
                     editing != null -> EditorScreen(controller, editing)
                     else -> MainShell(controller)

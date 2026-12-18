@@ -77,6 +77,33 @@ data class RouteTest(
     val detail: String?,
 )
 
+/**
+ * Re-pairing may repair the credential for exactly the same pinned workspace.
+ * It must never become a silent way to point preserved offline work at another
+ * PC or at a certificate the person has not chosen to trust.
+ */
+internal fun validatePairingIdentity(previous: HostEntity?, hostId: String, fingerprint: String) {
+    if (previous != null && previous.id != hostId) {
+        throw HostFailure(
+            kind = FailureKind.ACCESS,
+            title = "This phone is still paired with another PC",
+            detail = "The scan reached a different workspace. Pairing it here would mix that PC with offline copies and drafts from ${previous.name}.",
+            action = "Sync or copy any unsent work first. Changing PCs still requires the explicit unpair step.",
+            canRetry = false,
+        )
+    }
+    if (previous != null && previous.fingerprint != fingerprint) {
+        throw HostFailure(
+            kind = FailureKind.ACCESS,
+            title = "The PC identity changed",
+            detail = "The workspace id matches this phone, but the certificate does not. That can happen after reinstalling the PC app, or if another device is impersonating it.",
+            action = "Check the PC before trusting it. Do not replace the pairing until you know why the certificate changed.",
+            canRetry = false,
+            needsPairing = true,
+        )
+    }
+}
+
 class Repository(
     context: Context,
     private val db: AppDatabase,
@@ -559,6 +586,11 @@ class Repository(
                 val (url, probed) = HostAddress.firstRoute(routes) { probe(it) }
                 routeSelected = true
                 val (client, health) = probed
+                val previous = db.hostDao().first()
+                // Check the unauthenticated workspace identity before spending
+                // the one-time code. A wrong PC or changed certificate must fail
+                // here, not after the valid code has been consumed.
+                validatePairingIdentity(previous, health.hostId, normalizedFingerprint)
                 val response = try {
                     client.pair(
                         code = code.filter { it.isDigit() }.take(6),
@@ -572,19 +604,41 @@ class Repository(
                     throw IllegalStateException(pairingMessage(response.error))
                 }
                 val hostId = response.hostId ?: health.hostId
+                validatePairingIdentity(previous, hostId, normalizedFingerprint)
+                val visibleRoutes = previous?.let { HostAddress.routes(it.baseUrl, it.routes) } ?: emptyList()
+                val hiddenRoutes = previous?.let { HostAddress.routeList(it.hiddenRoutes) } ?: emptyList()
+                val mergedRoutes = if (previous == null) {
+                    // Health normally reports the same interfaces again. Keep
+                    // QR candidates too: an interface can disappear from the
+                    // host list without making the pinned route foreign.
+                    HostAddress.encodeRoutes(url, health.urls + routes)
+                } else {
+                    HostAddress.mergeObservedRoutes(
+                        primary = url,
+                        reported = health.urls + routes,
+                        existing = visibleRoutes,
+                        hidden = hiddenRoutes,
+                    )
+                }
+                val mergedRouteMeta = HostAddress.encodeRouteMeta(
+                    (previous?.let { HostAddress.decodeRouteMeta(it.routeMeta) } ?: emptyMap()) +
+                        routeInterfaces +
+                        HostRouteStore.healthRouteMeta(health),
+                )
                 val host = HostEntity(
                     id = hostId,
                     name = response.hostName ?: health.hostName,
                     baseUrl = url,
-                    // Health normally reports the same interfaces again. Keep
-                    // QR candidates too: an interface can disappear from the
-                    // host list without making the pinned route foreign.
-                    routes = HostAddress.encodeRoutes(url, health.urls + routes),
-                    routeMeta = HostAddress.encodeRouteMeta(routeInterfaces + HostRouteStore.healthRouteMeta(health)),
+                    routes = mergedRoutes,
+                    routeMeta = mergedRouteMeta,
+                    hiddenRoutes = previous?.hiddenRoutes ?: "",
+                    manualRoutes = previous?.manualRoutes ?: "",
                     fingerprint = normalizedFingerprint,
                     pairedAt = System.currentTimeMillis(),
                 )
-                db.hostDao().clear()
+                // REPLACE is atomic for the same host id. Clearing first would
+                // leave a crash window with no pairing even though every local
+                // copy and draft was deliberately preserved.
                 db.hostDao().insert(host)
                 secrets.saveToken(host.id, response.token)
                 host

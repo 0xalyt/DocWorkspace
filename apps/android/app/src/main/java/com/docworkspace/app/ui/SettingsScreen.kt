@@ -217,6 +217,14 @@ fun SettingsScreen(controller: AppController) {
                             ) { controller.checkConnection() }
                         }
                     }
+                    if (controller.connection == Connection.ACCESS_REFUSED) {
+                        Spacer(Modifier.height(10.dp))
+                        QuietButton(
+                            "Pair again safely",
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !controller.syncing,
+                        ) { controller.startPairingRecovery() }
+                    }
                     Spacer(Modifier.height(12.dp))
                     DividerLine()
                     Spacer(Modifier.height(12.dp))
