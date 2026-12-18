@@ -36,6 +36,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -1859,44 +1861,79 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 else -> "Last known listing from $hostname"
             },
             trailing = {
+                var actionsOpen by remember { mutableStateOf(false) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconAction(
-                        icon = DocIconKind.Check,
-                        label = if (selectionMode) "Done selecting" else "Select items",
-                        tint = if (selectionMode) DocColors.Accent else DocColors.Faint,
-                        enabled = !singleFileRoot && error == null,
-                        onClick = {
-                            selectionMode = !selectionMode
-                            if (!selectionMode) selectedPaths = emptySet()
-                        },
-                    )
-                    if (!showKeepSharePrompt) {
-                        IconAction(
-                            icon = DocIconKind.Cloud,
-                            label = if (path.isEmpty()) {
-                                "Keep this share on the phone"
-                            } else {
-                                "Keep this folder on the phone"
-                            },
-                            enabled = currentRoot != null && !sharePlanning && error == null,
-                            onClick = {
-                                currentRoot?.let { openShareKeeping(it) }
-                            },
-                        )
-                    }
                     if (currentRoot?.canEdit == true && currentRoot.isFile != true) {
-                        IconAction(
-                            icon = DocIconKind.Plus,
-                            label = "Create or import on the PC",
-                            onClick = { showCreate = true },
-                        )
+                        Row(
+                            Modifier
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(DocRadii.pill))
+                                .background(DocColors.Ink)
+                                .pressable(label = "Create or import on the PC", onClick = { showCreate = true })
+                                .padding(horizontal = 13.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DocIcon(DocIconKind.Plus, DocColors.OnInk, size = 15.dp, strokeWidth = 2f)
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                "New",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DocColors.OnInk,
+                                maxLines = 1,
+                            )
+                        }
+                        Spacer(Modifier.width(2.dp))
                     }
-                    IconAction(
-                        icon = DocIconKind.Sync,
-                        label = "Sync now",
-                        enabled = !controller.syncing,
-                        onClick = { controller.syncNow(force = true, manual = true) },
-                    )
+                    Box {
+                        IconAction(
+                            icon = DocIconKind.More,
+                            label = "File actions",
+                            onClick = { actionsOpen = true },
+                        )
+                        DropdownMenu(
+                            expanded = actionsOpen,
+                            onDismissRequest = { actionsOpen = false },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(DocRadii.xl))
+                                .background(DocColors.Elevated),
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (selectionMode) "Done selecting" else "Select items") },
+                                enabled = !singleFileRoot && error == null,
+                                onClick = {
+                                    actionsOpen = false
+                                    selectionMode = !selectionMode
+                                    if (!selectionMode) selectedPaths = emptySet()
+                                },
+                            )
+                            if (!showKeepSharePrompt) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (path.isEmpty()) {
+                                                "Keep this share on the phone"
+                                            } else {
+                                                "Keep this folder on the phone"
+                                            },
+                                        )
+                                    },
+                                    enabled = currentRoot != null && !sharePlanning && error == null,
+                                    onClick = {
+                                        actionsOpen = false
+                                        currentRoot?.let { openShareKeeping(it) }
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (controller.syncing) "Syncing…" else "Sync now") },
+                                enabled = !controller.syncing,
+                                onClick = {
+                                    actionsOpen = false
+                                    controller.syncNow(force = true, manual = true)
+                                },
+                            )
+                        }
+                    }
                 }
             },
         )
