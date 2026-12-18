@@ -75,4 +75,5 @@ windows-sys = { version = "0.52", features = [
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_System_Memory",
+    "Win32_System_Power",
 ] }

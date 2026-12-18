@@ -1326,3 +1326,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Omitting `limit` preserves the legacy complete response for already-paired older clients.
 - A partial listing may paint in the host's name order, but recent/size ordering, counts and “nothing matches” states are incomplete until the final page. Refreshing an already visible folder must not blank it while pages arrive.
 - This is incremental metadata loading only. It does not download document contents and does not make folder filtering share-wide.
+
+---
+
+## A-59 — Sleep prevention is explicit, thread-owned and process-scoped
+
+**Decision.** Windows may prevent system sleep only through an explicit Settings control. The request applies only while the DocWorkspace host process is running, may still allow the display to sleep, and is never a Wake-on-LAN or powered-off recovery claim.
+
+**Why.** Away-from-home access is impossible once the PC sleeps, but silently changing power behavior would betray user control and battery expectations. The correct product behavior is an understandable switch with truthful scope.
+
+**Rules.**
+
+- The default is off. The setting is stored locally and restored when the host starts.
+- Windows execution-state requests are made on one dedicated long-lived thread because they are thread-scoped; a transient Tauri command worker must not own the power state.
+- The display is not forced on. The request uses `ES_SYSTEM_REQUIRED`, not a claim that the screen or machine can never power down.
+- If applying the OS request or saving the setting fails, the machine must not be left in the opposite state from the durable setting; rollback is required where possible.
+- Closing the window is still safe because the host continues in the tray. Quitting the app, shutdown, or sleep after the setting is disabled can still make every route unreachable.

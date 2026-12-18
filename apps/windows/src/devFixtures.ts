@@ -110,6 +110,7 @@ const roots: Root[] = [
 
 const createdDocuments = new Map<string, string>();
 let createdCounter = 0;
+let fixtureKeepAwake = false;
 
 const entries: Record<string, Entry[]> = {
   'root-docs::': [
@@ -616,6 +617,11 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       return { path: `${String(args.directory)}\\docworkspace-index-backup.db`, bytes: stats.db_bytes };
     case 'stage_index_restore':
       return { path: 'C:\\Users\\Ada\\AppData\\Roaming\\DocWorkspace\\docworkspace.db.restore', restart_required: true };
+    case 'power_state':
+      return { supported: true, enabled: fixtureKeepAwake, settings_error: null, error: null };
+    case 'set_keep_awake':
+      fixtureKeepAwake = args.enabled === true;
+      return { supported: true, enabled: fixtureKeepAwake, settings_error: null, error: null };
     case 'list_roots':
       return roots;
     case 'list_dir':

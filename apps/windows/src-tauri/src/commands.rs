@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{auto_backup, backup, db, diagnostics, editor_journal, identity, index, ops, recovery, util, versions, SERVER_PORT};
+use crate::{auto_backup, backup, db, diagnostics, editor_journal, identity, index, ops, power, recovery, util, versions, SERVER_PORT};
 use crate::index::HOST_DEVICE_ID;
 
 #[derive(Serialize)]
@@ -885,6 +885,18 @@ pub fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, Strin
         launcher.disable().map_err(|e| e.to_string())?;
     }
     launcher.is_enabled().map_err(|e| e.to_string())
+}
+
+/// Current explicit system-sleep prevention state. This is process-scoped power
+/// behavior, not a Wake-on-LAN or powered-off recovery promise.
+#[tauri::command]
+pub fn power_state() -> serde_json::Value {
+    power::state()
+}
+
+#[tauri::command]
+pub fn set_keep_awake(enabled: bool) -> Result<serde_json::Value, String> {
+    power::set_enabled(enabled).map_err(|e| format!("{e:#}"))
 }
 
 #[cfg(test)]

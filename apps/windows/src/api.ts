@@ -19,6 +19,7 @@ import type {
   HostInfo,
   IndexState,
   PairingSession,
+  PowerState,
   RecentFile,
   RemoteAccessStatus,
   ResourceDevice,
@@ -63,6 +64,11 @@ export const autostartEnabled = () => invoke<boolean>('autostart_enabled');
 
 /** Returns what the operating system actually recorded, not what was asked. */
 export const setAutostart = (enabled: boolean) => invoke<boolean>('set_autostart', { enabled });
+
+/** User-controlled system-sleep prevention while DocWorkspace is running. */
+export const powerState = () => invoke<PowerState>('power_state');
+export const setKeepAwake = (enabled: boolean) =>
+  invoke<PowerState>('set_keep_awake', { enabled });
 export const serverStatus = () => invoke<ServerStatus>('server_status');
 export const remoteAccessStatus = () => invoke<RemoteAccessStatus>('remote_access_status');
 export const openTailscaleDownload = (url: string) => openUrl(url);

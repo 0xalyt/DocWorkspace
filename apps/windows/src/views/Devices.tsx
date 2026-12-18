@@ -515,7 +515,7 @@ export function Devices({ host }: Props) {
                 </ol>
 
                 <p className="small faint" style={{ marginTop: 10, maxWidth: '68ch' }}>
-                  Keep this PC awake and DocWorkspace running. Closing the DocWorkspace window is fine; sleep or shutdown stops every route.
+                  Keep this PC awake and DocWorkspace running. Closing the DocWorkspace window is fine; sleep or shutdown stops every route. Settings has an explicit keep-awake control when this PC supports it.
                 </p>
 
                 {recommendedRemoteRoute ? (

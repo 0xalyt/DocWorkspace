@@ -9,6 +9,7 @@ mod identity;
 mod index;
 mod ops;
 mod paths;
+mod power;
 #[cfg(test)]
 mod failure_tests;
 #[cfg(test)]
@@ -105,6 +106,7 @@ pub fn run() {
     identity::get();
     watch::start();
     auto_backup::start();
+    power::restore();
 
     tauri::async_runtime::spawn(async move {
         // A port can be held briefly by a crashed instance or the stack can be
@@ -244,6 +246,8 @@ pub fn run() {
             commands::reveal_document,
             commands::autostart_enabled,
             commands::set_autostart,
+            commands::power_state,
+            commands::set_keep_awake,
         ])
         .on_window_event(|window, event| {
             // Closing the window is not quitting. Rust owns the unconditional

@@ -25,11 +25,13 @@ const api = vi.hoisted(() => ({
   pickIndexBackupFile: vi.fn(),
   pickWorkspaceBackupDestination: vi.fn(),
   pickWorkspaceBackupFolder: vi.fn(),
+  powerState: vi.fn(),
   removeRoots: vi.fn(),
   runAutomaticBackupNow: vi.fn(),
   setAutomaticBackupEnabled: vi.fn(),
   setAutomaticBackupRetention: vi.fn(),
   setAutostart: vi.fn(),
+  setKeepAwake: vi.fn(),
   setResourceDevice: vi.fn(),
   setRootAccess: vi.fn(),
   setRootPaused: vi.fn(),
@@ -81,7 +83,35 @@ beforeEach(() => {
   });
   api.automaticBackupState.mockResolvedValue(state);
   api.autostartEnabled.mockResolvedValue(false);
+  api.powerState.mockResolvedValue({ supported: true, enabled: false, settings_error: null, error: null });
+  api.setKeepAwake.mockImplementation(async (enabled: boolean) => ({ supported: true, enabled, settings_error: null, error: null }));
   api.setAutomaticBackupEnabled.mockImplementation(async (enabled: boolean) => ({ ...state, enabled }));
+});
+
+
+describe('Settings availability surface', () => {
+  it('turns system sleep prevention on through the explicit power control', async () => {
+    const notify = vi.fn();
+    render(<Settings host={null} notify={notify} onChanged={vi.fn()} />);
+
+    const control = await screen.findByRole('switch', { name: 'Keep this PC awake while DocWorkspace runs' });
+    expect(screen.getByText(/Off — sleep or shutdown makes every route unreachable/)).toBeTruthy();
+    fireEvent.click(control);
+
+    await waitFor(() => expect(api.setKeepAwake).toHaveBeenCalledWith(true));
+    expect(await screen.findByText(/On — system sleep is prevented; the display may still sleep/)).toBeTruthy();
+    expect(screen.getByText(/it does not wake a PC that is already off/)).toBeTruthy();
+    expect(notify).toHaveBeenCalledWith('This PC will stay awake while DocWorkspace is running.', 'success');
+  });
+
+  it('does not offer power control where the platform cannot provide it', async () => {
+    api.powerState.mockResolvedValue({ supported: false, enabled: false, settings_error: null, error: null });
+    render(<Settings host={null} notify={vi.fn()} onChanged={vi.fn()} />);
+
+    const control = await screen.findByRole('switch', { name: 'Keep this PC awake while DocWorkspace runs' });
+    expect((control as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Not available on this system')).toBeTruthy();
+  });
 });
 
 describe('Settings automatic backup surface', () => {

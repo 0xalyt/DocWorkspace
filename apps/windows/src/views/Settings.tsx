@@ -3,7 +3,7 @@ import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, SkeletonRows } from '../components';
 import { formatBytes, formatTime, plural, timeAgo } from '../format';
 import { getAppearance, setAppearance, type Appearance } from '../theme';
-import type { AutoBackupState, HostInfo, ResourceDevice, Root, WorkspaceBackupSummary, WorkspaceStats } from '../types';
+import type { AutoBackupState, HostInfo, PowerState, ResourceDevice, Root, WorkspaceBackupSummary, WorkspaceStats } from '../types';
 import fontLicense from '../assets/fonts/OFL.txt?raw';
 
 interface Props {
@@ -93,7 +93,9 @@ function AppearanceCard({
  */
 function AvailabilityCard({ notify }: { notify: Props['notify'] }) {
   const [autostart, setAutostartState] = useState<boolean | null>(null);
+  const [power, setPower] = useState<PowerState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [powerBusy, setPowerBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,6 +106,14 @@ function AvailabilityCard({ notify }: { notify: Props['notify'] }) {
       })
       .catch(() => {
         if (!cancelled) setAutostartState(null);
+      });
+    api
+      .powerState()
+      .then((value) => {
+        if (!cancelled) setPower(value);
+      })
+      .catch(() => {
+        if (!cancelled) setPower(null);
       });
     return () => {
       cancelled = true;
@@ -126,6 +136,25 @@ function AvailabilityCard({ notify }: { notify: Props['notify'] }) {
       notify(api.errorText(e), 'danger');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const togglePower = async () => {
+    if (!power?.supported || powerBusy) return;
+    setPowerBusy(true);
+    try {
+      const next = await api.setKeepAwake(!power.enabled);
+      setPower(next);
+      notify(
+        next.enabled
+          ? 'This PC will stay awake while DocWorkspace is running.'
+          : 'This PC can sleep normally again.',
+        'success',
+      );
+    } catch (e) {
+      notify(api.errorText(e), 'danger');
+    } finally {
+      setPowerBusy(false);
     }
   };
 
@@ -161,6 +190,39 @@ function AvailabilityCard({ notify }: { notify: Props['notify'] }) {
         >
           {busy ? 'Saving…' : autostart ? 'Turn off' : 'Turn on'}
         </button>
+      </div>
+      <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 14 }}>
+        <div>
+          <strong>Keep this PC awake while DocWorkspace runs</strong>
+          <div className="small faint">
+            {power === null
+              ? 'Checking power control…'
+              : !power.supported
+                ? 'Not available on this system'
+                : power.enabled
+                  ? 'On — system sleep is prevented; the display may still sleep'
+                  : 'Off — sleep or shutdown makes every route unreachable'}
+          </div>
+          {power?.error ? (
+            <div className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>{power.error}</div>
+          ) : null}
+          {power?.settings_error ? (
+            <div className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>{power.settings_error}</div>
+          ) : null}
+        </div>
+        <button
+          className="btn"
+          role="switch"
+          aria-checked={power?.enabled === true}
+          aria-label="Keep this PC awake while DocWorkspace runs"
+          disabled={!power?.supported || powerBusy}
+          onClick={() => void togglePower()}
+        >
+          {powerBusy ? 'Saving…' : power?.enabled ? 'Turn off' : 'Turn on'}
+        </button>
+      </div>
+      <div className="small faint" style={{ marginTop: 10 }}>
+        Use this when you need access away from home. It affects only system sleep while this app is running; it does not wake a PC that is already off.
       </div>
     </section>
   );

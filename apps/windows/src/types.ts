@@ -30,6 +30,13 @@ export interface Root {
 }
 
 
+export interface PowerState {
+  supported: boolean;
+  enabled: boolean;
+  settings_error: string | null;
+  error: string | null;
+}
+
 export interface RemoteAccessStatus {
   /** ready, sign_in, start_tailscale, install_tailscale or unknown. */
   state: 'ready' | 'sign_in' | 'start_tailscale' | 'install_tailscale' | 'unknown';
