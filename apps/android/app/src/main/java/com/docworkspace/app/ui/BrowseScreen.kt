@@ -824,11 +824,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         scope.launch {
             var succeeded = 0
             val failedPaths = mutableSetOf<String>()
+            var firstError: String? = null
             targets.forEach { entry ->
                 val result = withContext(Dispatchers.IO) {
                     repo.moveEntry(owner, entry.relPath.ifBlank { entry.name }, destination)
                 }
-                if (result.isSuccess) succeeded += 1 else failedPaths += entry.relPath
+                if (result.isSuccess) {
+                    succeeded += 1
+                } else {
+                    failedPaths += entry.relPath
+                    if (firstError == null) firstError = result.exceptionOrNull()?.message
+                }
             }
             changeBusy = ""
             selectedPaths = failedPaths
@@ -838,9 +844,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 selectionMode = false
                 controller.showTransient("Moved on the PC")
             } else {
+                val reason = firstError?.lineSequence()?.firstOrNull()?.take(180)?.let { "\n\nFirst problem: $it" } ?: ""
                 controller.setNotice(
                     "Some selected items were not moved",
-                    "$succeeded moved; ${failedPaths.size} failed. Rows that failed stay selected so you can retry.",
+                    "$succeeded moved; ${failedPaths.size} failed. Rows that failed stay selected so you can retry.$reason",
                     Tone.WARNING,
                 )
             }
@@ -859,6 +866,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         scope.launch {
             var succeeded = 0
             val failedPaths = mutableSetOf<String>()
+            var firstError: String? = null
             targets.forEach { entry ->
                 val result = withContext(Dispatchers.IO) {
                     repo.copyEntry(
@@ -873,7 +881,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         destination,
                     )
                 }
-                if (result.isSuccess) succeeded += 1 else failedPaths += entry.relPath
+                if (result.isSuccess) {
+                    succeeded += 1
+                } else {
+                    failedPaths += entry.relPath
+                    if (firstError == null) firstError = result.exceptionOrNull()?.message
+                }
             }
             changeBusy = ""
             selectedPaths = failedPaths
@@ -883,9 +896,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 selectionMode = false
                 controller.showTransient("Copied on the PC")
             } else {
+                val reason = firstError?.lineSequence()?.firstOrNull()?.take(180)?.let { "\n\nFirst problem: $it" } ?: ""
                 controller.setNotice(
                     "Some selected items were not copied",
-                    "$succeeded copied; ${failedPaths.size} failed. Rows that failed stay selected so you can retry; existing items were not replaced.",
+                    "$succeeded copied; ${failedPaths.size} failed. Rows that failed stay selected so you can retry; existing items were not replaced.$reason",
                     Tone.WARNING,
                 )
             }

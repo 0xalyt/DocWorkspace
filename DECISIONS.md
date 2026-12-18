@@ -1342,3 +1342,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - The display is not forced on. The request uses `ES_SYSTEM_REQUIRED`, not a claim that the screen or machine can never power down.
 - If applying the OS request or saving the setting fails, the machine must not be left in the opposite state from the durable setting; rollback is required where possible.
 - Closing the window is still safe because the host continues in the tray. Quitting the app, shutdown, or sleep after the setting is disabled can still make every route unreachable.
+
+---
+
+## A-60 — Recursive folder copies are staged and links are not followed
+
+**Decision.** Copying a folder first builds a hidden sibling staging folder, publishes the chosen target name only after the recursive copy succeeds, and removes the staging folder after a copy error. Symbolic links inside the source folder are refused rather than followed.
+
+**Why.** A partial target folder can masquerade as a complete duplicate, which is a data-integrity failure. Following links can also copy bytes from outside the approved share without the user understanding that boundary was crossed.
+
+**Rules.**
+
+- The target name is still checked before copying and is never replaced. If the name appears during the copy, the operation fails and staging is removed.
+- A process crash may leave a hidden `.docworkspace-copy-*` staging folder, but never a partial folder under the user's chosen copy name. The workspace scan ignores hidden names.
+- Cleanup failure is not hidden as copy success. The original copy error remains the user-facing outcome.
+- Links are not silently skipped or dereferenced. The user gets a truthful refusal and can copy the real item instead.
+- This is same-share duplication safety, not a cross-filesystem transaction, incremental copy engine, or progress-reporting large-folder transfer.

@@ -109,6 +109,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 - Whole-share inventory is cursor-paginated: `/v1/files` returns at most 5,000 visible indexed files plus `has_more`/`next_after`, and Android follows the path cursor before mirror planning or share-wide fallback search. Older/invalid incomplete responses still surface as truncated rather than pretending a partial share is complete.
 - Single-folder browsing is incrementally paginated when the client opts in: `/v1/tree` pages are bounded at 1,000 entries, Android requests 800-entry pages, and partial rows cannot masquerade as complete counts, empty results or fully sorted custom orderings. Omitting `limit` preserves the legacy complete response for old clients.
 - Whole-share mirroring batches consecutive small files into bounded verified content bundles instead of paying one HTTPS round trip per tiny document. Large files remain on the streaming single-file/ranged paths, and every batched member is independently authorized, BLAKE3-checked against the host index, SHA-256-checked on the phone, fsynced to staging and promoted before its cache row claims it.
+- Recursive folder copies are built in a hidden sibling staging folder and appear under the chosen name only after the recursive copy succeeds. Copying refuses links inside folders instead of following them outside the approved share; an interrupted process can leave hidden staging evidence, but not a partial folder masquerading under the chosen name.
 - Android has an in-workspace PDF/image viewer for verified cached copies, with bounded rendering, page navigation, zoom, integrity refusal, and explicit external handoff; it does not pretend those formats are editable in place.
 - Android also plays audio/video in place through Media3 ExoPlayer after the same verified-cache integrity checks. Playback is read-only, starts paused, survives rotation at the correct offset, pauses in the background, and reports unsupported codecs truthfully instead of pretending success.
 - Android external editing uses a separate verified staging copy, durable session record, SHA-256 scan, frozen outbox payload and host-side `payload_sha256` validation. Opaque replacements still require the original base revision; a PC-side change is a conflict, never a silent overwrite. Large binary replacements use fsync-confirmed resumable chunks and file-backed host apply, with no arbitrary 40 MiB ceiling. Rows show confirmed upload progress as “sent” without claiming the PC commit, and files above the ordinary 8 MiB snapshot boundary say plainly that edit history does not protect them.
@@ -122,10 +123,9 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 
 | Check | Result |
 | --- | --- |
-| Rust unit/integration | 69 passed, 2 ignored in the full suite; failure-injection suite 92/92 |
-| Rust full run in one process | 20 pass, 2 fail — cross-module DB interference, harness limitation |
-| Front end | `tsc` 0; vitest 94/94; production build passes; portable a11y probe reports 0 unnamed controls, 0 small targets and 0 contrast failures |
-| Android | 345 JVM tests, 0 failures; `assembleDebug` OK |
+| Rust unit/integration | 74 passed, 2 ignored in the full suite; failure-injection suite 92/92; wire-level failure harness 28/28 |
+| Front end | `tsc` 0; vitest 96/96; production build passes; portable a11y probe reports 0 unnamed controls, 0 small targets and 0 contrast failures |
+| Android | 350 JVM tests, 0 failures; `assembleDebug` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, real emulator large-download/mirror workflows, and real emulator 48/82 MiB replacement write-backs including force-stop resume from host-confirmed bytes |
 | Foreground liveness | emulator Files showed a PC-created file in 2.45 s, the open editor adopted a PC edit in 2.24 s, deletion became read-only in 2.15 s, and host stop showed checking in 2.15 s/unreachable in 9.30 s in single measured long-poll runs |
@@ -138,7 +138,7 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 
 ## 7. Structural weaknesses
 
-1. **Full listing per folder.** No pagination; a 20k-file directory is one response.
+1. **Page construction still inspects the live directory.** Browsing is incrementally paginated for new clients, but the host still scans/order-selects the current directory to construct each page; extremely large or slow directories remain a host-side cost.
 2. **No push channel.** Browse and the open editor use foreground long-polling for low latency, but there is no persistent push service, background realtime delivery, instant cross-device notification or collaborative presence.
 3. **No collaborative merge.** Simultaneous text edits are protected by revision conflicts, not merged character-by-character.
 4. **Snapshots are plaintext** and only on the same disk as the originals.
