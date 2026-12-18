@@ -987,6 +987,7 @@ fun SettingsScreen(controller: AppController) {
                     withContext(Dispatchers.IO) { controller.repo.unpair() }
                     busy = false
                     controller.closeEditor()
+                    controller.clearConnectionEvidence()
                     controller.refreshHost()
                     controller.setNotice(
                         "Unpaired",

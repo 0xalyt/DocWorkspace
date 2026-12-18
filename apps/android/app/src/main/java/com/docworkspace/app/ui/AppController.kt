@@ -15,6 +15,7 @@ import com.docworkspace.app.core.OnboardingStep
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.data.IncomingShareEntity
+import com.docworkspace.app.core.ContactRecency
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.ProbeSchedule
 import com.docworkspace.app.core.RemotePhoneAccess
@@ -129,6 +130,8 @@ class AppController(
         private set
     /** The precise reason access is not usable; null while online or still checking. */
     var connectionFailure by mutableStateOf<HostFailure?>(null)
+    /** Last authenticated proof that this exact pinned PC answered. Evidence, not a current reachability claim. */
+    var lastConnectedAt by mutableStateOf(prefs.getLong("last_connected_at", 0L).takeIf { it > 0 })
         private set
     private var connectionProbeGeneration = 0
     private var lastLoggedConnection: Connection? = null
@@ -463,6 +466,8 @@ class AppController(
                 is ConnectionProbe.Online -> {
                     val recovered = connection != Connection.ONLINE
                     connection = Connection.ONLINE
+                    lastConnectedAt = System.currentTimeMillis()
+                    prefs.edit().putLong("last_connected_at", lastConnectedAt ?: 0L).apply()
                     activeRoute = probe.route
                     activeRouteKind = HostAddress.routeKind(probe.route, routeMeta[probe.route])
                     connectionFailure = null
@@ -586,8 +591,12 @@ class AppController(
             }
         } ?: "Your PC is reachable."
         Connection.CHECKING -> "Trying the saved routes to your PC."
-        Connection.OFFLINE -> connectionFailure?.detail
-            ?: "No saved route to your PC answered. Offline documents and drafts remain safe here."
+        Connection.OFFLINE -> {
+            val base = connectionFailure?.detail
+                ?: "No saved route to your PC answered. Offline documents and drafts remain safe here."
+            val recency = ContactRecency.label(lastConnectedAt, System.currentTimeMillis())
+            if (recency == null || base.contains(recency)) base else "$base $recency"
+        }
         Connection.ACCESS_REFUSED -> connectionFailure?.detail
             ?: "The PC refused this phone's pairing credential."
         Connection.CERTIFICATE_REFUSED -> connectionFailure?.detail
@@ -597,6 +606,13 @@ class AppController(
     fun connectionAction(): String? = when (connection) {
         Connection.ONLINE, Connection.CHECKING -> null
         else -> connectionFailure?.action
+    }
+
+
+    /** Pairing evidence belongs to one host identity and must not leak into the next pairing. */
+    fun clearConnectionEvidence() {
+        lastConnectedAt = null
+        prefs.edit().remove("last_connected_at").apply()
     }
 
     fun selectTab(next: Tab) {
