@@ -1363,6 +1363,15 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         }
 
         DividerLine()
+        val footerAction = if (editable && !imeVisible && (dirty || DocumentStateResolver.mayNeedHostAction(state))) {
+            when {
+                busy -> "Sending…"
+                state == DocState.CONFLICT -> "Review conflict"
+                else -> "Send to Windows"
+            }
+        } else {
+            null
+        }
         SaveStatusFooter(
             visual = saveVisual,
             dirty = dirty,
@@ -1372,44 +1381,19 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             line = cursorPosition?.first,
             column = cursorPosition?.second,
             compact = imeVisible,
-        )
-
-        if (editable && !imeVisible && (dirty || DocumentStateResolver.mayNeedHostAction(state))) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (dirty) {
-                    QuietButton(
-                        "Save on this phone",
-                        enabled = !busy && !saving,
-                        onClick = { saveDraftNow() },
-                    )
+            actionLabel = footerAction,
+            actionEnabled = !busy && (state == DocState.CONFLICT || dirty || state != DocState.RECONCILED_WITH_HOST),
+            onAction = {
+                if (state == DocState.CONFLICT) {
+                    if (field.text != baseline) {
+                        controller.persistDraftInBackground(target.fileId, baseRev, field.text)
+                    }
+                    controller.selectTab(Tab.CONFLICTS)
+                } else {
+                    send()
                 }
-                Spacer(Modifier.weight(1f))
-                PrimaryButton(
-                    text = when {
-                        busy -> "Sending…"
-                        state == DocState.CONFLICT -> "Review conflict"
-                        else -> "Send to Windows"
-                    },
-                    enabled = !busy && (state == DocState.CONFLICT || dirty || state != DocState.RECONCILED_WITH_HOST),
-                    onClick = {
-                        if (state == DocState.CONFLICT) {
-                            if (field.text != baseline) {
-                                controller.persistDraftInBackground(target.fileId, baseRev, field.text)
-                            }
-                            controller.selectTab(Tab.CONFLICTS)
-                        } else {
-                            send()
-                        }
-                    },
-                )
-            }
-        }
+            },
+        )
     }
 
     if (showVersions) {
@@ -1578,6 +1562,9 @@ private fun SaveStatusFooter(
     line: Int?,
     column: Int?,
     compact: Boolean,
+    actionLabel: String?,
+    actionEnabled: Boolean,
+    onAction: () -> Unit,
 ) {
     val palette = DocColors.palette()
     val fg = when (visual.tone) {
@@ -1590,7 +1577,8 @@ private fun SaveStatusFooter(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 5.dp),
+            .heightIn(min = if (compact) 32.dp else TouchTarget)
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val statusText = when {
@@ -1613,7 +1601,14 @@ private fun SaveStatusFooter(
         } else {
             Spacer(Modifier.weight(1f))
         }
-        if (!compact && words != null && characters != null && line != null && column != null) {
+        if (actionLabel != null) {
+            Spacer(Modifier.width(8.dp))
+            EditorFooterAction(
+                label = actionLabel,
+                enabled = actionEnabled,
+                onClick = onAction,
+            )
+        } else if (!compact && words != null && characters != null && line != null && column != null) {
             Text(
                 "$words ${EditorTools.noun(words, "word", "words")} · " +
                     "${String.format(Locale.getDefault(), "%,d", characters)} " +
@@ -1626,6 +1621,37 @@ private fun SaveStatusFooter(
                 "Ln $line, Col $column",
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Faint,
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun EditorFooterAction(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(DocRadii.pill))
+            .semantics { contentDescription = label }
+            .pressable(enabled = enabled, label = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(DocRadii.pill))
+                .background(if (enabled) DocColors.Ink else DocColors.Subtle)
+                .padding(horizontal = 13.dp, vertical = 6.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (enabled) DocColors.OnInk else DocColors.Faint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
