@@ -18,6 +18,7 @@ import com.docworkspace.app.net.AllFilesResponse
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.FailureKind
+import com.docworkspace.app.net.FolderDeletionDto
 import com.docworkspace.app.net.FolderStatsDto
 import com.docworkspace.app.net.HostApi
 import com.docworkspace.app.net.HealthDto
@@ -1371,6 +1372,15 @@ class Repository(
     suspend fun versionContent(versionId: String): Result<VersionContentDto> =
         routed("GET /v1/version") { client -> client.versionContent(versionId) }
 
+
+    suspend fun recoverableFolders(rootId: String): Result<List<FolderDeletionDto>> =
+        routed("GET /v1/recovery/folders") { client -> client.folderRecovery(rootId).folders }
+
+    suspend fun restoreFolderRecovery(deletionId: String, opId: String): Result<OpResult> =
+        routed("POST /v1/recovery/folders/restore") { client -> client.restoreFolderRecovery(deletionId, opId) }
+
+    suspend fun purgeFolderRecovery(deletionId: String): Result<PurgeRecoveryResponse> =
+        routed("DELETE /v1/recovery/folders") { client -> client.purgeFolderRecovery(deletionId) }
 
     suspend fun purgeDeletedRecovery(fileId: String): Result<PurgeRecoveryResponse> =
         routed("DELETE /v1/recovery/deleted") { client -> client.purgeDeletedRecovery(fileId) }

@@ -1133,10 +1133,358 @@ fn index_copied_files(root_id: &str, target: &Path, new_rel: &str) -> Result<()>
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FolderTreeSummary {
+    pub file_count: i64,
+    pub folder_count: i64,
+    pub total_bytes: i64,
+    pub link_count: i64,
+}
+
+fn unknown_folder_tree_summary() -> FolderTreeSummary {
+    FolderTreeSummary {
+        file_count: -1,
+        folder_count: -1,
+        total_bytes: -1,
+        link_count: -1,
+    }
+}
+
+pub(crate) fn folder_tree_summary(root: &Path) -> Result<FolderTreeSummary> {
+    let mut summary = FolderTreeSummary {
+        file_count: 0,
+        folder_count: 0,
+        total_bytes: 0,
+        link_count: 0,
+    };
+    for item in walkdir::WalkDir::new(root).follow_links(false).min_depth(1) {
+        let entry = item.context("Windows refused to read part of the folder.")?;
+        let file_type = entry.file_type();
+        if file_type.is_symlink() {
+            summary.link_count += 1;
+        } else if file_type.is_dir() {
+            summary.folder_count += 1;
+        } else if file_type.is_file() {
+            summary.file_count += 1;
+            summary.total_bytes += entry.metadata().map(|m| m.len() as i64).unwrap_or(0);
+        }
+    }
+    Ok(summary)
+}
+
+/// Move a whole tree with the filesystem's atomic same-volume rename. A
+/// cross-volume copy-plus-delete fallback is deliberately not used for custody
+/// moves: a file created after the copy pass but before source removal could be
+/// lost, and refusing the move is safer than approximating deletion safety.
+pub(crate) fn move_tree_preserving(source: &Path, target: &Path) -> Result<()> {
+    if target.exists() {
+        anyhow::bail!("the destination already exists");
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(source, target).context(
+        "Windows could not move this folder safely.",
+    )?;
+    if let Some(parent) = target.parent() {
+        util::flush_dir(parent);
+    }
+    Ok(())
+}
+
+pub(crate) fn folder_recovery_paths(_root_id: &str, deletion_id: &str) -> (PathBuf, PathBuf) {
+    let base = db::folder_deletions_dir().join(deletion_id);
+    (base.clone(), base.join("tree"))
+}
+
+/// Host recovery storage is preferred because it is outside the shared tree.
+/// Windows users often share a second drive while application data stays on
+/// C:, and a rename cannot cross that boundary. The fallback sibling is still
+/// outside the approved folder but on the same filesystem, so custody can move
+/// atomically instead of using a racy copy-plus-delete approximation.
+fn fallback_folder_recovery_paths(root_id: &str, deletion_id: &str) -> Option<(PathBuf, PathBuf)> {
+    let root = root_path(root_id).ok()?.canonicalize().ok()?;
+    let base = root
+        .parent()?
+        .join(".docworkspace-folder-recovery")
+        .join(deletion_id);
+    Some((base.clone(), base.join("tree")))
+}
+
+pub(crate) fn folder_recovery_candidates(root_id: &str, deletion_id: &str) -> Vec<PathBuf> {
+    let (_host_base, host_tree) = folder_recovery_paths(root_id, deletion_id);
+    let mut candidates = vec![host_tree];
+    if let Some((_base, fallback_tree)) = fallback_folder_recovery_paths(root_id, deletion_id) {
+        if !candidates.contains(&fallback_tree) {
+            candidates.push(fallback_tree);
+        }
+    }
+    candidates
+}
+
+fn recorded_folder_recovery_path(deletion_id: &str) -> Option<PathBuf> {
+    let conn = db::db().read().ok()?;
+    let path: String = conn
+        .query_row(
+            "SELECT recovery_path FROM folder_deletions WHERE id = ?1",
+            [deletion_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    Some(PathBuf::from(path))
+}
+
+fn update_folder_recovery_path(deletion_id: &str, recovery_path: &Path) -> Result<()> {
+    let conn = db::db().conn();
+    conn.execute(
+        "UPDATE folder_deletions SET recovery_path = ?1, updated_at = ?2 WHERE id = ?3",
+        params![
+            recovery_path.to_string_lossy().to_string(),
+            db::now_ms(),
+            deletion_id
+        ],
+    )?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn hide_fallback_recovery_root(root_id: &str) {
+    if let Some(root) = root_path(root_id)
+        .ok()
+        .and_then(|path| path.canonicalize().ok())
+        .and_then(|path| path.parent().map(|parent| parent.join(".docworkspace-folder-recovery")))
+    {
+        let _ = std::process::Command::new("attrib")
+            .arg("+H")
+            .arg(root)
+            .status();
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_fallback_recovery_root(_root_id: &str) {}
+
+fn write_folder_delete_intent(
+    deletion_id: &str,
+    root_id: &str,
+    rel: &str,
+    name: &str,
+    recovery_path: &Path,
+    summary: FolderTreeSummary,
+    device_id: &str,
+) -> Result<()> {
+    let conn = db::db().conn();
+    conn.execute(
+        "INSERT INTO folder_deletions
+         (id, root_id, rel_path, name, recovery_path, file_count, folder_count, total_bytes,
+          link_count, state, device_id, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?11, 'PREPARING', ?9, ?10, ?10)
+         ON CONFLICT(id) DO UPDATE SET
+           root_id = excluded.root_id,
+           rel_path = excluded.rel_path,
+           name = excluded.name,
+           recovery_path = excluded.recovery_path,
+           file_count = excluded.file_count,
+           folder_count = excluded.folder_count,
+           total_bytes = excluded.total_bytes,
+           link_count = excluded.link_count,
+           state = 'PREPARING',
+           device_id = excluded.device_id,
+           updated_at = excluded.updated_at",
+        params![
+            deletion_id,
+            root_id,
+            rel,
+            name,
+            recovery_path.to_string_lossy().to_string(),
+            summary.file_count,
+            summary.folder_count,
+            summary.total_bytes,
+            device_id,
+            db::now_ms(),
+            summary.link_count,
+        ],
+    )?;
+    Ok(())
+}
+
+fn update_folder_delete_summary(deletion_id: &str, summary: FolderTreeSummary) -> Result<()> {
+    let conn = db::db().conn();
+    conn.execute(
+        "UPDATE folder_deletions
+            SET file_count = ?1, folder_count = ?2, total_bytes = ?3, link_count = ?4, updated_at = ?5
+          WHERE id = ?6",
+        params![
+            summary.file_count,
+            summary.folder_count,
+            summary.total_bytes,
+            summary.link_count,
+            db::now_ms(),
+            deletion_id
+        ],
+    )?;
+    Ok(())
+}
+
+fn mark_folder_delete_failed(deletion_id: &str) {
+    if let Ok(conn) = db::db().read() {
+        let _ = conn.execute(
+            "UPDATE folder_deletions SET state = 'FAILED', updated_at = ?1 WHERE id = ?2",
+            params![db::now_ms(), deletion_id],
+        );
+    }
+}
+
+fn mark_folder_delete_held(deletion_id: &str) -> Result<()> {
+    let conn = db::db().conn();
+    conn.execute(
+        "UPDATE folder_deletions SET state = 'HELD', updated_at = ?1 WHERE id = ?2",
+        params![db::now_ms(), deletion_id],
+    )?;
+    Ok(())
+}
+
+fn mark_indexed_folder_deleted(root_id: &str, rel: &str) {
+    let conn = db::db().conn();
+    let prefix = format!("{rel}/");
+    let ids: Vec<String> = match conn.prepare(
+        "SELECT id FROM files WHERE root_id = ?1 AND deleted = 0 AND (rel_path = ?2 OR substr(rel_path, 1, length(?3)) = ?3)",
+    ) {
+        Ok(mut stmt) => stmt
+            .query_map(params![root_id, rel, prefix], |row| row.get::<_, String>(0))
+            .map(|rows| rows.filter_map(|row| row.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    for id in ids {
+        let _ = conn.execute(
+            "UPDATE files SET deleted = 1, deleted_kind = 'api', updated_at = ?1 WHERE id = ?2",
+            params![db::now_ms(), id],
+        );
+        remove_text_index(&conn, &id);
+    }
+}
+
+fn delete_folder_with_recovery(
+    root_id: &str,
+    rel: &str,
+    source: &Path,
+    name: String,
+    parent: &Path,
+    deletion_id: &str,
+    device_id: &str,
+) -> Result<DeleteResult> {
+    // Counting is recovery metadata, not a precondition for custody. Walking a
+    // huge or partly unreadable tree before rename would make an otherwise
+    // atomic delete slow or impossible; the shape is counted best-effort after
+    // the tree is already safe in recovery.
+    let summary = unknown_folder_tree_summary();
+    let candidates = folder_recovery_candidates(root_id, deletion_id);
+    let recorded = recorded_folder_recovery_path(deletion_id);
+    let mut recovery_tree = recorded
+        .filter(|path| candidates.contains(path))
+        .or_else(|| candidates.iter().find(|path| path.is_dir()).cloned())
+        .or_else(|| candidates.first().cloned())
+        .context("folder recovery has no safe destination")?;
+    write_folder_delete_intent(
+        deletion_id,
+        root_id,
+        rel,
+        &name,
+        &recovery_tree,
+        summary,
+        device_id,
+    )?;
+
+    if recovery_tree.exists() {
+        // The custody move is rename-only. A present recovery tree is therefore
+        // complete; it can never be a partially copied tree. If something now
+        // exists at the original path it is newer user work, not residue that
+        // recovery is allowed to remove.
+        if source.exists() {
+            anyhow::bail!(
+                "The folder is already in recovery, but something new now exists at its original location. Move or rename that item before retrying."
+            );
+        }
+    } else {
+        let primary = recovery_tree.clone();
+        let mut moved_to = None;
+        let mut first_error = None;
+        for candidate in candidates {
+            if candidate != recovery_tree {
+                update_folder_recovery_path(deletion_id, &candidate)?;
+            }
+            match move_tree_preserving(source, &candidate) {
+                Ok(()) => {
+                    moved_to = Some(candidate);
+                    break;
+                }
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(format!("{error:#}"));
+                    }
+                }
+            }
+        }
+        let Some(destination) = moved_to else {
+            mark_folder_delete_failed(deletion_id);
+            anyhow::bail!(
+                "Windows could not move this folder into recovery safely. This attempt deleted nothing; another device may already have moved it. {}",
+                first_error.unwrap_or_else(|| "No recovery location was available.".to_string())
+            );
+        };
+        if destination != primary {
+            hide_fallback_recovery_root(root_id);
+        }
+        recovery_tree = destination;
+    }
+
+    if let Ok(final_summary) = folder_tree_summary(&recovery_tree) {
+        let _ = update_folder_delete_summary(deletion_id, final_summary);
+    }
+    mark_folder_delete_held(deletion_id)?;
+    // The recovery tree is the byte-level source of truth. Index rows are only
+    // browse/search state, so reconcile them best-effort here and let the scan
+    // correct any remnant rather than pretending a completed disk move failed.
+    mark_indexed_folder_deleted(root_id, rel);
+    util::flush_dir(parent);
+    Ok(DeleteResult {
+        name,
+        kind: "folder".into(),
+        restorable: true,
+    })
+}
+
 /// Delete a file, keeping its current bytes in version history so the existing
-/// restore path can bring it back. Folders are only removed when empty, which
-/// makes a recursive delete impossible from a single click.
+/// restore path can bring it back. Folders are moved whole into host-managed
+/// recovery storage so recursive deletion never needs to destroy bytes first.
 pub fn delete_entry(root_id: &str, rel_path: &str) -> Result<DeleteResult> {
+    delete_entry_internal(
+        root_id,
+        rel_path,
+        &uuid::Uuid::now_v7().to_string(),
+        HOST_DEVICE_ID,
+    )
+}
+
+/// Operation-scoped deletion keeps one deterministic recovery id. Replaying
+/// the same durable intent after a lost reply can finish interrupted cleanup
+/// instead of creating a second independent recovery copy.
+pub fn delete_entry_for_op(
+    root_id: &str,
+    rel_path: &str,
+    op_id: &str,
+    device_id: &str,
+) -> Result<DeleteResult> {
+    delete_entry_internal(root_id, rel_path, op_id, device_id)
+}
+
+fn delete_entry_internal(
+    root_id: &str,
+    rel_path: &str,
+    deletion_id: &str,
+    device_id: &str,
+) -> Result<DeleteResult> {
     if !root_edit_allowed(root_id) {
         anyhow::bail!("This share is View only or paused. Change its access in Settings first.");
     }
@@ -1148,19 +1496,15 @@ pub fn delete_entry(root_id: &str, rel_path: &str) -> Result<DeleteResult> {
         .context("That item has no name.")?;
     let parent = source.parent().context("That item has no parent folder.")?;
     if source.is_dir() {
-        let empty = std::fs::read_dir(&source)
-            .map(|mut it| it.next().is_none())
-            .unwrap_or(false);
-        if !empty {
-            anyhow::bail!("That folder is not empty. Move or delete the items inside it first.");
-        }
-        std::fs::remove_dir(&source).context("Windows refused to remove the folder.")?;
-        util::flush_dir(parent);
-        return Ok(DeleteResult {
+        return delete_folder_with_recovery(
+            root_id,
+            &rel,
+            &source,
             name,
-            kind: "folder".into(),
-            restorable: false,
-        });
+            parent,
+            deletion_id,
+            device_id,
+        );
     }
     let row = file_at_path(root_id, &rel);
     let restorable = match &row {
@@ -1200,6 +1544,7 @@ pub fn prove_entry_change(
     rel_path: &str,
     dest_dir: &str,
     new_name: &str,
+    op_id: &str,
 ) -> Result<Option<serde_json::Value>> {
     if root_is_file(root_id) || !matches!(kind, "rename" | "move" | "delete" | "copy") {
         return Ok(None);
@@ -1312,17 +1657,21 @@ pub fn prove_entry_change(
             })))
         }
         _ => {
-            // A deleted file keeps its row (marked deleted) so version history
-            // and restore can still find it. The bytes were not kept by any
-            // step that survived the crash, so `restorable` stays false.
             let row = file_at_path(root_id, &rel);
             let name = row
                 .as_ref()
                 .map(|f| f.name.clone())
                 .or_else(|| rel.rsplit('/').next().map(|s| s.to_string()))
                 .unwrap_or_default();
+            let folder_recovered = row.is_none()
+                && folder_recovery_candidates(root_id, op_id)
+                    .iter()
+                    .any(|path| path.is_dir());
             let entry_kind = if row.is_some() { "file" } else { "folder" };
-            if let Some(file) = row {
+            if folder_recovered {
+                mark_indexed_folder_deleted(root_id, &rel);
+                let _ = mark_folder_delete_held(op_id);
+            } else if let Some(file) = row {
                 let conn = db::db().conn();
                 let _ = conn.execute(
                     "UPDATE files SET deleted = 1, deleted_kind = 'api', updated_at = ?1 WHERE id = ?2",
@@ -1334,7 +1683,7 @@ pub fn prove_entry_change(
                 "rel_path": rel,
                 "name": name,
                 "entry_kind": entry_kind,
-                "restorable": false,
+                "restorable": folder_recovered,
                 "kind": "delete",
             })))
         }
@@ -1650,6 +1999,20 @@ pub fn scan_roots() -> Result<ScanSummary> {
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     scan_roots_locked()
+}
+
+/// Reconcile one root after a host workflow already knows its filesystem
+/// changed. This keeps a completed restore visible immediately without making
+/// the caller wait for the periodic whole-workspace pass.
+pub fn scan_root_id(root_id: &str) -> Result<bool> {
+    let _guard = SCAN_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let Some(root) = list_roots()?.into_iter().find(|root| root.root_id == root_id) else {
+        return Ok(false);
+    };
+    scan_root(&root)?;
+    Ok(true)
 }
 
 /// Periodic reconciliation: returns None when a scan is already running, so a

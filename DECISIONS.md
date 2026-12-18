@@ -1389,3 +1389,21 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - One scan advances the epoch once for a folder-shape change; it is a freshness counter, not a folder revision or event history.
 - Folder entries are reconciliation state only. They do not make folders independently addressable documents, do not follow links, and do not replace the live share-boundary checks used by Browse or writes.
 - Filesystem watching remains a latency optimization and periodic scanning remains the correctness fallback; neither becomes proof that every folder-only change is delivered in realtime.
+
+---
+
+## A-63 — Recursive folder deletion moves whole trees into recovery
+
+**Decision.** Deleting a folder moves the complete tree into recovery storage with a filesystem rename before it leaves the visible workspace. Recovery preserves empty folders, hidden files, unindexed files and links as links because the tree is moved rather than enumerated for deletion. Restore stages the complete tree beside its original name and publishes it only when complete.
+
+**Why.** “Empty the folder first” is a dead end, while recursively deleting files one by one can destroy unindexed bytes and cannot be made recoverable as one folder. A same-filesystem rename is the only primitive here that changes custody without a copy-delete window in which new bytes could be stranded.
+
+**Rules.**
+
+- The delete intent is recorded before custody moves; the operation id is the recovery id, so a lost reply cannot create independent duplicate recovery trees. Shape metadata is counted best-effort after custody moves because walking a huge or partly unreadable tree must not delay or veto an otherwise atomic delete.
+- Host recovery storage is preferred because it is outside the shared tree. If it is on another filesystem, the host may use a `.docworkspace-folder-recovery` sibling outside the approved share but on the same filesystem; on Windows that directory is hidden best-effort. A cross-filesystem copy-plus-delete fallback is never used. If neither atomic location is available, the delete is refused and the original folder remains in place.
+- A present recovery tree is complete because only rename moves it. If something new occupies the original path during a retry, recovery must not remove it.
+- Indexed descendant file rows are marked deliberately deleted best-effort after custody moves; scans remain the reconciliation fallback. They do not also appear as separate deleted-file choices; purging the folder copy must not make its contents look recoverable again merely because older independent edit snapshots exist. Metadata counts are recovery/display evidence, not a revision history or integrity proof.
+- Restore refuses an occupied original location rather than replacing it. Interrupted restore staging is hidden; because custody moves are rename-only, a present staging tree is complete. Conflicting duplicate recovery/staging evidence stops the restore rather than being deleted or guessed away.
+- Restoring a nested folder requires its original parent path to exist or be restored first. Permanent purge is a separate explicit action and removes only the recovery copy.
+- This is crash-safe local recovery, not an off-device backup, a recycle-bin integration, or a promise that filesystem permissions can never prevent the move.

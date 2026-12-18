@@ -210,6 +210,30 @@ class HostApi(
         DeletedRecoveryResponse::class.java,
     )
 
+    fun folderRecovery(rootId: String): FolderRecoveryResponse = ApiJson.decode(
+        "/v1/recovery/folders",
+        get("/v1/recovery/folders?root_id=${encode(rootId)}"),
+        gson,
+        FolderRecoveryResponse::class.java,
+    )
+
+    fun restoreFolderRecovery(deletionId: String, opId: String): OpResult = ApiJson.decode(
+        "/v1/recovery/folders/$deletionId/restore",
+        post(
+            "/v1/recovery/folders/${encode(deletionId)}/restore",
+            gson.toJson(mapOf("op_id" to opId)),
+        ),
+        gson,
+        OpResult::class.java,
+    )
+
+    fun purgeFolderRecovery(deletionId: String): PurgeRecoveryResponse = ApiJson.decode(
+        "/v1/recovery/folders/$deletionId",
+        deleteJson("/v1/recovery/folders/${encode(deletionId)}"),
+        gson,
+        PurgeRecoveryResponse::class.java,
+    )
+
     override fun meta(fileId: String): FileMetaDto =
         ApiJson.decode("/v1/file/$fileId", get("/v1/file/$fileId"), gson, FileMetaDto::class.java)
 

@@ -122,8 +122,8 @@ only one line changes; this needs TalkBack review.
 
 - The guard dialog is modal, labelled, keyboard-closable and focus-restoring.
 - Validation and failure copy is specific: “Conflict — your version was kept as
-  a separate file”, “That folder is not empty…”, “This document is larger than
-  the 64 MiB transfer limit”, rather than a generic “Error”.
+  a separate file”, “If that recovery move cannot be made safely, the delete is
+  refused instead”, “This document is larger than the stated transfer limit”, rather than a generic “Error”.
 - Failed downloads and saves keep the user’s bytes and offer a next step.
 
 ## Android source review

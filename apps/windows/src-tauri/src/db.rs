@@ -87,6 +87,27 @@ CREATE TABLE IF NOT EXISTS versions (
 );
 CREATE INDEX IF NOT EXISTS idx_versions_file ON versions(file_id);
 
+-- Folder recovery is deliberately separate from per-file version history. A
+-- recursive delete moves the real folder tree into host-managed recovery
+-- storage, including empty folders and unindexed/hidden files that the file
+-- index does not know. root_id is evidence rather than a cascading foreign
+-- key: removing a share must not silently orphan the only recovery copy.
+CREATE TABLE IF NOT EXISTS folder_deletions (
+    id            TEXT PRIMARY KEY,
+    root_id       TEXT NOT NULL,
+    rel_path      TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    recovery_path TEXT NOT NULL,
+    file_count    INTEGER NOT NULL DEFAULT 0,
+    folder_count  INTEGER NOT NULL DEFAULT 0,
+    total_bytes   INTEGER NOT NULL DEFAULT 0,
+    link_count    INTEGER NOT NULL DEFAULT 0,
+    state         TEXT NOT NULL,
+    device_id     TEXT NOT NULL DEFAULT '',
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ops (
     op_id            TEXT PRIMARY KEY,
     device_id        TEXT NOT NULL,
@@ -285,6 +306,28 @@ fn migrate(conn: &Connection) -> Result<()> {
     ] {
         if !op_cols.iter().any(|c| c == name) {
             conn.execute(&format!("ALTER TABLE ops ADD COLUMN {ddl}"), [])?;
+        }
+    }
+
+    // Folder recovery predates release, but development databases may already
+    // have the first shape of this table. Links are part of the tree shape even
+    // though they are never followed or counted as file bytes.
+    let folder_table_exists = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'folder_deletions'",
+        [],
+        |row| row.get::<_, i64>(0),
+    )? > 0;
+    if folder_table_exists {
+        let folder_cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(folder_deletions)")?;
+            let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            names.flatten().collect()
+        };
+        if !folder_cols.iter().any(|c| c == "link_count") {
+            conn.execute(
+                "ALTER TABLE folder_deletions ADD COLUMN link_count INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
         }
     }
 
@@ -629,6 +672,12 @@ pub fn uploads_dir() -> PathBuf {
 
 pub fn backups_dir() -> PathBuf {
     let dir = data_dir().join("backups");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn folder_deletions_dir() -> PathBuf {
+    let dir = backups_dir().join("folder-deletions");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }

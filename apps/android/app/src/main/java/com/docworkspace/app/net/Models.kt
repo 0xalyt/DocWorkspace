@@ -311,6 +311,26 @@ data class DeletedRecoveryResponse(
     val deleted: List<RecoverableDeleteDto> get() = deletedRaw ?: emptyList()
 }
 
+data class FolderDeletionDto(
+    @SerializedName("deletion_id") val deletionId: String = "",
+    @SerializedName("rel_path") val relPath: String = "",
+    @SerializedName("name") val name: String = "",
+    @SerializedName("file_count") val fileCount: Long = 0,
+    @SerializedName("folder_count") val folderCount: Long = 0,
+    @SerializedName("total_bytes") val totalBytes: Long = 0,
+    @SerializedName("link_count") val linkCount: Long = 0,
+    @SerializedName("backup_available") val backupAvailable: Boolean = false,
+    @SerializedName("state") val state: String = "",
+    @SerializedName("deleted_at") val deletedAt: Long = 0,
+    @SerializedName("device_name") val deviceName: String = "",
+)
+
+data class FolderRecoveryResponse(
+    @SerializedName("folders") private val foldersRaw: List<FolderDeletionDto>? = null,
+) {
+    val folders: List<FolderDeletionDto> get() = foldersRaw ?: emptyList()
+}
+
 data class PurgeRecoveryResponse(
     @SerializedName("file_id") val fileId: String = "",
     @SerializedName("rel_path") val relPath: String = "",

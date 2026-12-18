@@ -176,6 +176,15 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/search", post(search_share))
         .route("/v1/recovery/deleted", get(deleted_recovery))
         .route("/v1/recovery/deleted/:file_id", delete(purge_deleted_recovery))
+        .route("/v1/recovery/folders", get(folder_recovery))
+        .route(
+            "/v1/recovery/folders/:deletion_id/restore",
+            post(restore_folder_recovery),
+        )
+        .route(
+            "/v1/recovery/folders/:deletion_id",
+            delete(purge_folder_recovery),
+        )
         .route("/v1/file/:file_id", get(file_meta))
         .route("/v1/file/:file_id/download-info", get(download_info))
         .route("/v1/file/:file_id/content", get(file_content))
@@ -1028,6 +1037,108 @@ async fn purge_deleted_recovery(
             .into_response();
     }
     match versions::purge_deleted(&file_id) {
+        Ok(value) => Json(value).into_response(),
+        Err(detail) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "ok": false, "error": "PURGE_FAILED", "detail": detail })),
+        )
+            .into_response(),
+    }
+}
+
+/// Explicit recovery inventory for whole folders moved into host-managed
+/// recovery storage. It uses the same per-device share authorization as file
+/// recovery; folder metadata is never exposed merely because the host has it.
+async fn folder_recovery(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !index::device_can_access(&q.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "Windows paused sharing, or this phone no longer has access",
+        )
+        .into_response();
+    }
+    Json(json!({
+        "root_id": q.root_id,
+        "folders": versions::folder_deletions(&q.root_id),
+    }))
+    .into_response()
+}
+
+fn folder_recovery_access(
+    headers: &HeaderMap,
+    deletion_id: &str,
+) -> Result<(String, String), Response> {
+    let device = authorize(headers).map_err(|error| error.into_response())?;
+    let Some(root_id) = versions::folder_deletion_root(deletion_id) else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_RECOVERY" })),
+        )
+            .into_response());
+    };
+    if !index::device_can_access(&root_id, &device) {
+        return Err(ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "Windows paused sharing, or this phone no longer has access",
+        )
+        .into_response());
+    }
+    if !index::root_edit_allowed(&root_id) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "ok": false,
+                "error": "READ_ONLY",
+                "detail": "this resource is shared as View only",
+            })),
+        )
+            .into_response());
+    }
+    Ok((device, root_id))
+}
+
+async fn restore_folder_recovery(
+    headers: HeaderMap,
+    AxumPath(deletion_id): AxumPath<String>,
+    Json(body): Json<RestoreVersionBody>,
+) -> Response {
+    let (device, _root_id) = match folder_recovery_access(&headers, &deletion_id) {
+        Ok(pair) => pair,
+        Err(response) => return response,
+    };
+    let op_id = body
+        .op_id
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+    if op_id.chars().count() > 128 || op_id.chars().any(char::is_control) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "BAD_OP_ID", "detail": "op_id must be at most 128 printable characters" })),
+        )
+            .into_response();
+    }
+    match versions::restore_folder(&deletion_id, &device, &op_id) {
+        Ok(value) => Json(value).into_response(),
+        Err(detail) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "ok": false, "error": "RESTORE_FAILED", "detail": detail })),
+        )
+            .into_response(),
+    }
+}
+
+async fn purge_folder_recovery(
+    headers: HeaderMap,
+    AxumPath(deletion_id): AxumPath<String>,
+) -> Response {
+    if let Err(response) = folder_recovery_access(&headers, &deletion_id) {
+        return response;
+    }
+    match versions::purge_folder(&deletion_id) {
         Ok(value) => Json(value).into_response(),
         Err(detail) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -2201,6 +2312,9 @@ struct OpPushBody {
     file_id: String,
     #[serde(default)]
     base_rev: i64,
+    // Entry operations (rename/move/delete/copy) carry paths rather than a
+    // content payload, so the field is optional at the protocol boundary.
+    #[serde(default)]
     content_b64: String,
     #[serde(default)]
     content_hash: Option<String>,

@@ -15,6 +15,9 @@ const api = vi.hoisted(() => ({
   addFolder: vi.fn(),
   listVersions: vi.fn(),
   listDeletedRecovery: vi.fn(),
+  listFolderRecovery: vi.fn(),
+  restoreFolderRecovery: vi.fn(),
+  purgeFolderRecovery: vi.fn(),
   readVersion: vi.fn(),
   restoreVersion: vi.fn(),
   purgeDeletedRecovery: vi.fn(),
@@ -124,6 +127,7 @@ beforeEach(() => {
   });
   api.indexRoots.mockResolvedValue({ roots: 1, files: 2, changed: 0, removed: 0, errors: [] });
   api.listDeletedRecovery.mockResolvedValue([]);
+  api.listFolderRecovery.mockResolvedValue([]);
 });
 
 // Portalled dialogs and the suspense fallback can take longer than the default
@@ -355,6 +359,46 @@ describe('Files workspace', () => {
 
     expect(await within(region).findByText('the copy that comes back', {}, FIND)).toBeTruthy();
     expect(api.readVersion).toHaveBeenCalledWith('version-1');
+  });
+
+  it('shows a recoverable folder and confirms whole-tree restore', async () => {
+    api.listFolderRecovery.mockResolvedValue([
+      {
+        deletion_id: 'folder-delete-1',
+        rel_path: 'Notes/Old drafts',
+        name: 'Old drafts',
+        file_count: 3,
+        folder_count: 1,
+        total_bytes: 512,
+        link_count: 0,
+        backup_available: true,
+        state: 'HELD',
+        deleted_at: Date.now() - 60_000,
+        device_name: 'This PC',
+      },
+    ]);
+    api.restoreFolderRecovery.mockResolvedValue({
+      status: 'APPLIED',
+      result: 'APPLIED',
+      deletion_id: 'folder-delete-1',
+      rel_path: 'Notes/Old drafts',
+      name: 'Old drafts',
+      file_count: 3,
+      folder_count: 1,
+      total_bytes: 512,
+    });
+    renderBrowse();
+
+    const region = await screen.findByRole('region', { name: 'Recover deleted items' }, FIND);
+    expect(within(region).getByText('1 deleted folder can be restored')).toBeTruthy();
+    fireEvent.click(within(region).getByRole('button', { name: 'Show' }));
+    expect(within(region).getByText('Old drafts')).toBeTruthy();
+    fireEvent.click(within(region).getByRole('button', { name: 'Restore' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Restore folder “Old drafts”?' }, FIND);
+    expect(dialog.textContent).toContain('The whole folder returns');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore folder' }));
+    await waitFor(() => expect(api.restoreFolderRecovery).toHaveBeenCalledWith('folder-delete-1'));
   });
 
   it('asks for confirmation before restoring a deleted file', async () => {
