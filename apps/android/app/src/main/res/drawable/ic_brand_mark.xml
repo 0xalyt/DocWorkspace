@@ -2,14 +2,42 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp" android:height="48dp"
     android:viewportWidth="1024" android:viewportHeight="1024">
-    <path android:fillColor="#FF0C1633" android:fillAlpha="1.00"
+    <path android:fillColor="#FF17202E"
         android:pathData="M232 0 H792 A232 232 0 0 1 1024 232 V792 A232 232 0 0 1 792 1024 H232 A232 232 0 0 1 0 792 V232 A232 232 0 0 1 232 0 Z"/>
-    <group android:rotation="-7" android:pivotX="512" android:pivotY="512">
-    <path android:fillColor="#FFDCE8FC" android:fillAlpha="0.45"
-        android:pathData="M269.7 132.6 H628.7 L794.2 298.2 V787.4 A80.0 80.0 0 0 1 714.3 867.4 H269.7 A80.0 80.0 0 0 1 189.8 787.4 V212.6 A80.0 80.0 0 0 1 269.7 132.6 Z"/>
+    <group android:scaleX="9.48148" android:scaleY="9.48148">
+    <!-- Quiet companion sheet: the workspace behind the document. -->
+    <group android:rotation="-7" android:pivotX="54" android:pivotY="54">
+        <path
+            android:fillColor="#2F5D8A"
+            android:fillAlpha="0.15"
+            android:pathData="M36 25h24l12 12v43c0 4.4-3.6 8-8 8H36c-4.4 0-8-3.6-8-8V33c0-4.4 3.6-8 8-8z" />
     </group>
-    <path android:fillColor="#FFFFFFFF" android:fillAlpha="1.00"
-        android:pathData="M283.0 143.0 H669.0 L847.0 321.0 V847.0 A86.0 86.0 0 0 1 761.0 933.0 H283.0 A86.0 86.0 0 0 1 197.0 847.0 V229.0 A86.0 86.0 0 0 1 283.0 143.0 Z"/>
-    <path android:fillColor="#FFFFB65A" android:fillAlpha="1.00"
-        android:pathData="M669.0 143.0 L847.0 321.0 H669.0 Z"/>
+
+    <!-- One confident document, large enough to survive circular masking and
+         small launcher sizes. The fold is the single slate accent. -->
+    <path
+        android:fillColor="#FFFEFA"
+        android:strokeColor="#17202E"
+        android:strokeWidth="2.4"
+        android:pathData="M35 19h27l15 15v51c0 5-4 9-9 9H35c-5 0-9-4-9-9V28c0-5 4-9 9-9z" />
+    <path
+        android:fillColor="#2F5D8A"
+        android:pathData="M62 19l15 15H62z" />
+
+    <!-- Ink lines: enough to read as a document, sparse enough not to become
+         noise at 48px. -->
+    <path
+        android:fillColor="#17202E"
+        android:fillAlpha="0.82"
+        android:pathData="M36 52h22c1.1 0 2 0.9 2 2s-0.9 2-2 2H36c-1.1 0-2-0.9-2-2s0.9-2 2-2z" />
+    <path
+        android:fillColor="#17202E"
+        android:fillAlpha="0.56"
+        android:pathData="M36 63h29c1.1 0 2 0.9 2 2s-0.9 2-2 2H36c-1.1 0-2-0.9-2-2s0.9-2 2-2z" />
+    <path
+        android:fillColor="#17202E"
+        android:fillAlpha="0.36"
+        android:pathData="M36 74h18c1.1 0 2 0.9 2 2s-0.9 2-2 2H36c-1.1 0-2-0.9-2-2s0.9-2 2-2z" />
+
+    </group>
 </vector>
