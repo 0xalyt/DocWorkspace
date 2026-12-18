@@ -328,7 +328,7 @@ export function Devices({ host }: Props) {
   })();
 
   return (
-    <div className="page flat-sections">
+    <div className="page flat-sections devices-page">
       <div className="page-head">
         <div>
           <h1>Devices</h1>
