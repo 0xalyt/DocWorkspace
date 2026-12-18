@@ -2349,41 +2349,51 @@ export function Browse({
 
             {selectedEntries.length > 1 ? (
               <div className="details-multi">
-                <span className="details-glyph">
-                  <Icon name="files" size={20} />
-                </span>
-                <div className="details-title">
-                  <span className="details-name">
-                    {selectedEntries.length} items selected
+                <div className="details-main">
+                  <span className="details-glyph">
+                    <Icon name="files" size={20} />
                   </span>
-                  <span className="small faint">
-                    {plural(
-                      selectedEntries.filter((entry) => entry.kind === 'file').length,
-                      'document',
-                    )}
-                    {' · '}
-                    {plural(
-                      selectedEntries.filter((entry) => entry.kind === 'folder').length,
-                      'folder',
-                    )}
-                  </span>
+                  <div className="details-title">
+                    <span className="details-name">
+                      {selectedEntries.length} items selected
+                    </span>
+                    <span className="small faint">
+                      {[
+                        selectedEntries.filter((entry) => entry.kind === 'file').length > 0
+                          ? plural(
+                              selectedEntries.filter((entry) => entry.kind === 'file').length,
+                              'document',
+                            )
+                          : null,
+                        selectedEntries.filter((entry) => entry.kind === 'folder').length > 0
+                          ? plural(
+                              selectedEntries.filter((entry) => entry.kind === 'folder').length,
+                              'folder',
+                            )
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </div>
                 </div>
-                <div className="details-actions">
+                <div className="details-action-list" aria-label="Actions for the selected items">
+                  <button className="detail-action" onClick={clearSelection}>
+                    <span className="detail-action-icon"><Icon name="close" size={15} /></span>
+                    <span>Clear selection</span>
+                  </button>
+                  {editableRoot ? <div className="detail-action-separator" /> : null}
                   <button
-                    className="btn btn-sm btn-danger"
+                    className="detail-action is-danger"
                     onClick={() => setDeleting(selectedEntries)}
                     disabled={!editableRoot}
                   >
-                    <Icon name="trash" size={14} />
-                    Delete selected
-                  </button>
-                  <button className="btn btn-sm" onClick={clearSelection}>
-                    Clear selection
+                    <span className="detail-action-icon"><Icon name="trash" size={16} /></span>
+                    <span>Delete selected</span>
                   </button>
                 </div>
                 <p className="small faint details-hint">
-                  Rename and move work on one item at a time. Ctrl-click adds, Shift-click selects a
-                  range.
+                  Ctrl-click adds · Shift-click selects a range
                 </p>
               </div>
             ) : primaryEntry ? (
