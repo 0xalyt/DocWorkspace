@@ -10,6 +10,7 @@ class BatchOperationsTest {
         assertEquals("report copy.pdf", BatchOperations.copyName("report.pdf", "Projects", "Projects"))
         assertEquals("notes copy", BatchOperations.copyName("notes", "", ""))
         assertEquals(".env copy", BatchOperations.copyName(".env", "", ""))
+        assertEquals("Photos.2024 copy", BatchOperations.copyName("Photos.2024", "", "", isDir = true))
     }
 
     @Test
@@ -22,6 +23,15 @@ class BatchOperationsTest {
         assertEquals("Projects/2026", BatchOperations.parentDir("Projects/2026/report.pdf", "report.pdf"))
         assertEquals("", BatchOperations.parentDir("report.pdf", "report.pdf"))
         assertEquals("", BatchOperations.parentDir("", "report.pdf"))
+    }
+
+    @Test
+    fun selectionNounStaysPlainForDocumentsFoldersAndMixedItems() {
+        assertEquals("document", BatchOperations.selectionNoun(1, 0))
+        assertEquals("documents", BatchOperations.selectionNoun(2, 0))
+        assertEquals("folder", BatchOperations.selectionNoun(0, 1))
+        assertEquals("folders", BatchOperations.selectionNoun(0, 2))
+        assertEquals("items", BatchOperations.selectionNoun(1, 1))
     }
 
 }
