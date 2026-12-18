@@ -881,19 +881,35 @@ fun SkeletonRows(rows: Int = 4) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 11.dp),
+                    .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(DocRadii.sm))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(DocColors.Subtle),
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     SkeletonBlock(height = 11, widthFraction = if (index % 3 == 1) 0.5f else 0.68f)
                     SkeletonBlock(height = 9, widthFraction = 0.28f)
+                }
+                // Browse rows normally end in two 48dp touch actions. Reserving
+                // that space keeps the text measure from jumping sideways when
+                // the real cloud and overflow controls arrive.
+                repeat(2) {
+                    Box(
+                        Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(DocRadii.pill))
+                                .background(DocColors.Subtle),
+                        )
+                    }
                 }
             }
         }
