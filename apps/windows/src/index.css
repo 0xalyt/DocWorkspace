@@ -2486,7 +2486,7 @@ button.status-pill {
 .editor-prose {
   font-family: 'Newsreader', Georgia, 'Times New Roman', serif;
   font-size: 16.5px;
-  line-height: 1.78;
+  line-height: 1.58;
   letter-spacing: -0.003em;
   padding: 30px max(34px, calc((100% - 74ch) / 2)) 48px;
   tab-size: 4;

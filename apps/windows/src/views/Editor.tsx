@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import * as api from '../api';
-import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
+import { Banner, Dialog, Empty, Icon, Spinner } from '../components';
 import { formatBytes, formatTime, textStats } from '../format';
 import {
   findMatches,
@@ -235,7 +235,6 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
           setRev(journal.base_rev);
           setRecoveredJournal(journal);
           setSavedAt(null);
-          notify('Recovered unsaved edits from before the app closed.', 'warning');
         }
         setJournalReady(true);
       })
@@ -630,7 +629,6 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
 
   const data = isDataFormat(doc.name);
   const markdown = isMarkdownFormat(doc.name);
-  const ext = doc.name.split('.').pop()?.toUpperCase() ?? 'TEXT';
   // One sentence for the save state, rendered once: in the footer, where it
   // reports rather than competes with the document's name.
   const saveLabel = saving
@@ -667,10 +665,10 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
         <div style={{ minWidth: 0 }}>
           <h1 className="doc-title">{doc.name}</h1>
           <p className="subtitle">
-            Revision {rev} · {formatBytes(doc.size)} · {doc.content_hash.slice(0, 12)}
+            Revision {rev} · {formatBytes(doc.size)}
           </p>
         </div>
-        <div className="row" style={{ flexWrap: 'wrap' }}>
+        <div className="row doc-actions">
           {markdown && !tooLarge ? (
             <div className="segmented editor-mode" role="group" aria-label="Editor mode">
               <button
@@ -694,9 +692,11 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               className="btn"
               onClick={() => setFindOpen((open) => !open)}
               aria-pressed={findOpen}
+              aria-label="Find"
               title="Find and replace (Ctrl+F)"
             >
-              Find
+              <Icon name="search" size={15} />
+              <span className="doc-action-label">Find</span>
             </button>
           ) : null}
           {json && !tooLarge ? (
@@ -709,8 +709,9 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               Format JSON
             </button>
           ) : null}
-          <button className="btn" onClick={() => void loadVersions()} disabled={saving}>
-            History
+          <button className="btn" aria-label="History" onClick={() => void loadVersions()} disabled={saving}>
+            <Icon name="clock" size={15} />
+            <span className="doc-action-label">History</span>
           </button>
           <button
             className="btn btn-primary"
@@ -987,13 +988,11 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
             </div>
           )}
 
-          {/* Chrome belongs under the page, not over it: format, measure and
-              save state report here so the document is the only thing above. */}
+          {/* Chrome belongs under the page, not over it: measure and save
+              state report here so the document is the only thing above. */}
           <div className="editor-foot">
-            <Badge tone="accent">{ext}</Badge>
             <span className="small faint">
-              {lines} {lines === 1 ? 'line' : 'lines'} · {words} {words === 1 ? 'word' : 'words'} ·{' '}
-              UTF-8
+              {lines} {lines === 1 ? 'line' : 'lines'} · {words} {words === 1 ? 'word' : 'words'}
             </span>
             {json ? (
               <span
@@ -1008,12 +1007,6 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
             <span className={`save-state ${saveTone}`}>
               <span className="dot" aria-hidden />
               {saveLabel}
-            </span>
-            <span
-              className="small faint editor-note"
-              title="Writes are atomic: the file is replaced in one step and never left half-written."
-            >
-              Autosaves when you pause · Ctrl+S saves now
             </span>
           </div>
         </div>
