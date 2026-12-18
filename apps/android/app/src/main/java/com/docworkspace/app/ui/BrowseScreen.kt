@@ -1438,6 +1438,31 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     val hostname = controller.host?.name ?: "your PC"
     val connected = controller.connected
 
+    fun openShareKeeping(owner: RootDto) {
+        showShareSync = true
+        if (shareJob != null || sharePlanning) return
+        sharePlanning = true
+        sharePlan = null
+        scope.launch {
+            val dir = path.joinToString("/")
+            val result = withContext(Dispatchers.IO) {
+                repo.planShare(owner.rootId, dir)
+            }
+            sharePlanning = false
+            result.onSuccess { sharePlan = it }.onFailure {
+                controller.setNotice(
+                    "Could not read this share",
+                    "Your PC did not answer. Nothing was downloaded.",
+                    Tone.WARNING,
+                )
+            }
+            loadShareJob()
+        }
+    }
+
+    val showKeepSharePrompt = path.isEmpty() && currentRoot != null &&
+        (shareJob == null || shareJob?.state == MirrorEngine.STATE_CANCELLED) && error == null
+
     Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
         ScreenHeader(
@@ -1462,36 +1487,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             if (!selectionMode) selectedPaths = emptySet()
                         },
                     )
-                    IconAction(
-                        icon = DocIconKind.Cloud,
-                        label = "Keep this share on the phone",
-                        enabled = currentRoot != null && !sharePlanning && error == null,
-                        onClick = {
-                            val owner = currentRoot
-                            if (owner != null) {
-                                showShareSync = true
-                                if (shareJob == null) {
-                                    sharePlanning = true
-                                    sharePlan = null
-                                    scope.launch {
-                                        val dir = path.joinToString("/")
-                                        val result = withContext(Dispatchers.IO) {
-                                            repo.planShare(owner.rootId, dir)
-                                        }
-                                        sharePlanning = false
-                                        result.onSuccess { sharePlan = it }.onFailure {
-                                            controller.setNotice(
-                                                "Could not read this share",
-                                                "Your PC did not answer. Nothing was downloaded.",
-                                                Tone.WARNING,
-                                            )
-                                        }
-                                        loadShareJob()
-                                    }
-                                }
-                            }
-                        },
-                    )
+                    if (!showKeepSharePrompt) {
+                        IconAction(
+                            icon = DocIconKind.Cloud,
+                            label = "Keep this share on the phone",
+                            enabled = currentRoot != null && !sharePlanning && error == null,
+                            onClick = {
+                                currentRoot?.let { openShareKeeping(it) }
+                            },
+                        )
+                    }
                     if (currentRoot?.canEdit == true && currentRoot.isFile != true) {
                         IconAction(
                             icon = DocIconKind.Plus,
@@ -1513,7 +1518,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         // The strip is a compact proxy for the sheet, not a second truth. While
         // the sheet is open it would lag by a frame in its separate window and
         // can appear to disagree, so the detailed surface replaces it.
-        if (keeping != null && keeping.state != MirrorEngine.STATE_CANCELLED && !showShareSync) {
+        val stripVisible = keeping != null && keeping.state != MirrorEngine.STATE_CANCELLED &&
+            (keeping.state == MirrorEngine.STATE_RUNNING || keeping.state == MirrorEngine.STATE_PAUSED || keeping.mode == MirrorEngine.MODE_KEEP)
+        if (keeping != null && stripVisible && !showShareSync) {
             MirrorStrip(job = keeping, onOpen = { showShareSync = true })
         }
         if (importBusy.isNotEmpty()) {
@@ -1529,6 +1536,46 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 null,
                 Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
+        }
+
+        if (showKeepSharePrompt) {
+            val owner = currentRoot
+            if (owner != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                        .clip(RoundedCornerShape(DocRadii.xl))
+                        .background(DocColors.Elevated)
+                        .pressable(label = "Keep this share on the phone", onClick = { openShareKeeping(owner) })
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(DocRadii.md))
+                            .background(DocColors.Subtle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 20.dp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Keep this share on this phone",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = DocColors.Foreground,
+                        )
+                        Text(
+                            "Verified copies stay available without a connection.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Faint,
+                        )
+                    }
+                    DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 18.dp)
+                }
+            }
         }
 
         if (currentRoot?.isFile == true && path.isEmpty()) {
@@ -2049,21 +2096,23 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         loadShareJob()
                         loadOffline()
                         val result = report
-                        controller.setNotice(
-                            when {
-                                result == null -> "Share not copied"
-                                result.state == MirrorEngine.STATE_PAUSED -> "Paused, nothing lost"
-                                result.failed > 0 -> "Copied, with a few gaps"
-                                mode == MirrorEngine.MODE_KEEP -> "This share stays in step"
-                                else -> "This share is on your phone"
-                            },
-                            result?.message ?: "Your PC did not answer. Nothing was downloaded.",
-                            if (result == null || result.failed > 0 || result.state == MirrorEngine.STATE_PAUSED) {
-                                Tone.WARNING
-                            } else {
-                                Tone.SUCCESS
-                            },
-                        )
+                        val title = when {
+                            result == null -> "Share not copied"
+                            result.state == MirrorEngine.STATE_PAUSED -> "Paused, nothing lost"
+                            result.failed > 0 -> "Copied, with a few gaps"
+                            mode == MirrorEngine.MODE_KEEP -> "This share stays in step"
+                            else -> "This share is on your phone"
+                        }
+                        val body = result?.message ?: "Your PC did not answer. Nothing was downloaded."
+                        val attention = result == null || result.failed > 0 || result.state == MirrorEngine.STATE_PAUSED
+                        if (attention) {
+                            controller.setNotice(title, body, Tone.WARNING)
+                        } else {
+                            // A completed copy is routine success, not a decision,
+                            // so it must not demand an OK tap before the person
+                            // can use the files they just downloaded.
+                            controller.showTransient(body, Tone.SUCCESS)
+                        }
                     }
                 }
             },
