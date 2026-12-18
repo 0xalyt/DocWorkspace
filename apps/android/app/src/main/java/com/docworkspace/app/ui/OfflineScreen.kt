@@ -1,6 +1,7 @@
 package com.docworkspace.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,6 +44,13 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private data class IntegrityScan(
+    val byFileId: Map<String, OfflineIntegrity>,
+    val presentBytes: Long,
+    val actualBytesByFileId: Map<String, Long>,
+    val presenceByFileId: Map<String, Boolean>,
+)
 
 private enum class OfflineGroup(val label: String, val hint: String) {
     ATTENTION("Copies needing attention", "A copy or change cannot be trusted yet."),
@@ -73,39 +82,51 @@ fun OfflineScreen(controller: AppController) {
     suspend fun reload() {
         val stats = withContext(Dispatchers.IO) { repo.storageStats() }
         val ops = withContext(Dispatchers.IO) { repo.pendingOps() }
-        val map = withContext(Dispatchers.IO) {
-            stats.entries.associate { it.fileId to repo.stateFor(it.fileId) }
-        }
-        val integrityResult = withContext(Dispatchers.IO) {
+        val integrityScan = withContext(Dispatchers.IO) {
             var presentBytes = 0L
             val actualById = mutableMapOf<String, Long>()
-            val map = stats.entries.associate { entry ->
-                val file = File(entry.localPath)
-                val actualBytes = if (file.isFile) file.length() else 0
-                presentBytes += actualBytes
+            val presenceById = mutableMapOf<String, Boolean>()
+            val byFileId = stats.entries.associate { entry ->
+                val path = File(entry.localPath).absolutePath
+                val present = stats.entryFileBytes.containsKey(path)
+                val actualBytes = stats.entryFileBytes[path] ?: 0
+                if (present) presentBytes += actualBytes
                 actualById[entry.fileId] = actualBytes
+                presenceById[entry.fileId] = present
                 entry.fileId to OfflineIntegrity.inspect(
-                    filePresent = file.isFile,
+                    filePresent = present,
                     actualBytes = actualBytes,
                     recordedBytes = entry.size,
                 )
             }
-            Triple(map, presentBytes, actualById)
+            IntegrityScan(byFileId, presentBytes, actualById, presenceById)
+        }
+        val map = withContext(Dispatchers.IO) {
+            repo.statesFor(
+                stats.entries.map { it.fileId },
+                localFilePresence = integrityScan.presenceByFileId,
+                entryEvidence = stats.entries,
+            )
         }
         entries = stats.entries.sortedWith(
             compareByDescending<CacheEntry> { it.pinned }.thenByDescending { it.lastAccess },
         )
-        totalBytes = integrityResult.second
+        totalBytes = integrityScan.presentBytes
         pending = ops
         states = map
-        integrity = integrityResult.first
-        integrityBytes = integrityResult.third
+        integrity = integrityScan.byFileId
+        integrityBytes = integrityScan.actualBytesByFileId
         loading = false
     }
 
+    var handledSyncAt by remember { mutableStateOf(controller.lastSyncedAt) }
     LaunchedEffect(Unit) { reload() }
     LaunchedEffect(controller.lastSyncedAt) {
-        if (controller.lastSyncedAt != null) reload()
+        val completedAt = controller.lastSyncedAt
+        if (completedAt != null && completedAt != handledSyncAt) {
+            handledSyncAt = completedAt
+            reload()
+        }
     }
 
     fun setPinned(entry: CacheEntry, pin: Boolean) {
@@ -227,7 +248,7 @@ fun OfflineScreen(controller: AppController) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.Top,
         ) {
             if (pending.isNotEmpty()) {
                 item(key = "pending-card") {
@@ -355,36 +376,40 @@ fun OfflineScreen(controller: AppController) {
                         )
                     }
                 }
-                item(key = "rows-${group.name}") {
-                    CardSurface(padding = 0) {
-                        Column {
-                            rows.forEachIndexed { index, entry ->
-                                OfflineRow(
-                                    entry = entry,
-                                    state = states[entry.fileId],
-                                    integrity = integrity[entry.fileId] ?: OfflineIntegrity.MISSING,
-                                    actualBytes = integrityBytes[entry.fileId] ?: 0,
-                                    busy = busy,
-                                    onOpen = {
-                                        controller.openEditor(
-                                            EditTarget(
-                                                fileId = entry.fileId,
-                                                name = entry.name,
-                                                rootId = entry.rootId,
-                                                relPath = entry.relPath,
-                                                editable = true,
-                                            ),
-                                        )
-                                    },
-                                    onTogglePin = { setPinned(entry, !entry.pinned) },
-                                    onDownloadAgain = { downloadAgain(entry) },
-                                    onReview = { controller.selectTab(Tab.CONFLICTS) },
+                itemsIndexed(
+                    rows,
+                    key = { _, entry -> "row-${group.name}-${entry.fileId}" },
+                    contentType = { _, _ -> "offline-row" },
+                ) { index, entry ->
+                    OfflineGroupRow(
+                        first = index == 0,
+                        last = index == rows.lastIndex,
+                        showDivider = index < rows.lastIndex,
+                    ) {
+                        OfflineRow(
+                            entry = entry,
+                            state = states[entry.fileId],
+                            integrity = integrity[entry.fileId] ?: OfflineIntegrity.MISSING,
+                            actualBytes = integrityBytes[entry.fileId] ?: 0,
+                            busy = busy,
+                            onOpen = {
+                                controller.openEditor(
+                                    EditTarget(
+                                        fileId = entry.fileId,
+                                        name = entry.name,
+                                        rootId = entry.rootId,
+                                        relPath = entry.relPath,
+                                        editable = true,
+                                    ),
                                 )
-                                if (index < rows.lastIndex) DividerLine(insetStart = 58)
-                            }
-                        }
+                            },
+                            onTogglePin = { setPinned(entry, !entry.pinned) },
+                            onDownloadAgain = { downloadAgain(entry) },
+                            onReview = { controller.selectTab(Tab.CONFLICTS) },
+                        )
                     }
                 }
+                item(key = "space-${group.name}") { Spacer(Modifier.height(6.dp)) }
             }
 
             item(key = "footer") {
@@ -395,6 +420,33 @@ fun OfflineScreen(controller: AppController) {
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun OfflineGroupRow(
+    first: Boolean,
+    last: Boolean,
+    showDivider: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val shape = when {
+        first && last -> RoundedCornerShape(DocRadii.lg)
+        first -> RoundedCornerShape(topStart = DocRadii.lg, topEnd = DocRadii.lg)
+        last -> RoundedCornerShape(bottomStart = DocRadii.lg, bottomEnd = DocRadii.lg)
+        else -> RoundedCornerShape(0.dp)
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DocColors.Elevated)
+            .border(1.dp, DocColors.Border, shape),
+    ) {
+        Column {
+            content()
+            if (showDivider) DividerLine(insetStart = 58)
         }
     }
 }

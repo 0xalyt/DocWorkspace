@@ -831,10 +831,15 @@ class Repository(
      * round trips before the list could settle. The four tables are small, and
      * one pass over each is cheaper than thousands of indexed lookups.
      */
-    suspend fun statesFor(fileIds: Collection<String>): Map<String, DocState> = withContext(Dispatchers.IO) {
+    suspend fun statesFor(
+        fileIds: Collection<String>,
+        localFilePresence: Map<String, Boolean>? = null,
+        entryEvidence: List<CacheEntry>? = null,
+    ): Map<String, DocState> = withContext(Dispatchers.IO) {
         val wanted = fileIds.toSet()
         if (wanted.isEmpty()) return@withContext emptyMap()
-        val entries = db.cacheDao().all().filter { it.fileId in wanted }.associateBy { it.fileId }
+        val sourceEntries = entryEvidence ?: db.cacheDao().all()
+        val entries = sourceEntries.filter { it.fileId in wanted }.associateBy { it.fileId }
         val drafts = db.draftDao().all().filter { it.fileId in wanted }.associateBy { it.fileId }
         val active = setOf("QUEUED", "SYNCING", "UNKNOWN", "ACKNOWLEDGED")
         val outbox = db.outboxDao().all()
@@ -848,7 +853,16 @@ class Repository(
             .toSet()
         val paused = syncPaused()
         wanted.associateWith { id ->
-            resolveState(entries[id], drafts[id], outbox[id], id in conflicts, id in externallyChanged, false, paused)
+            resolveState(
+                entries[id],
+                drafts[id],
+                outbox[id],
+                id in conflicts,
+                id in externallyChanged,
+                false,
+                paused,
+                localFilePresence?.get(id),
+            )
         }
     }
 
@@ -860,9 +874,10 @@ class Repository(
         externallyChanged: Boolean,
         hostDeleted: Boolean,
         paused: Boolean,
+        localFilePresent: Boolean? = null,
     ): DocState {
         val signals = DocSignals(
-            hasLocalContent = entry != null && File(entry.localPath).isFile,
+            hasLocalContent = entry != null && (localFilePresent ?: File(entry.localPath).isFile),
             offlinePrepared = entry?.pinned == true,
             hasUnsyncedDraft = (draft != null || externallyChanged) && outbox == null,
             hostAcknowledged = entry?.acknowledged == true && draft == null && outbox == null,
@@ -2578,26 +2593,39 @@ class Repository(
         val journal: Long,
         val copies: List<File>,
         val entries: List<CacheEntry>,
+        /** One-pass byte evidence for cache/offline files, keyed by absolute path. */
+        val entryFileBytes: Map<String, Long>,
         val partials: List<FileStore.PartialDownload>,
         val partialBytes: Long,
     )
 
     suspend fun storageStats(): StorageStats = withContext(Dispatchers.IO) {
         val partials = files.partialDownloads()
-        fun bytesIn(dir: File): Long = partials
+        val contentBytes = files.contentFileSizes()
+        fun bytesUnder(dir: File): Long {
+            val prefix = dir.absolutePath + File.separator
+            return contentBytes.filterKeys { it.startsWith(prefix) }.values.sum()
+        }
+        fun partialBytesIn(dir: File): Long = partials
             .filter { it.file.parentFile == dir }
             .sumOf { it.bytes + it.progressFile.length() }
-        val cachePartialBytes = bytesIn(files.cacheDir)
-        val offlinePartialBytes = bytesIn(files.offlineDir)
+        val cacheTotal = bytesUnder(files.cacheDir)
+        val offlineTotal = bytesUnder(files.offlineDir)
+        val cachePartialBytes = partialBytesIn(files.cacheDir)
+        val offlinePartialBytes = partialBytesIn(files.offlineDir)
+        val copiesBytes = files.sizeOf(files.copiesDir)
+        val journalBytes = files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir) + files.sizeOf(files.externalEditDir)
+        val conflictBytes = files.sizeOf(files.conflictDir)
         StorageStats(
-            used = files.usedBytes(),
+            used = cacheTotal + offlineTotal + copiesBytes + journalBytes + conflictBytes,
             quota = secrets.storageQuotaBytes,
             free = files.freeBytes(),
-            cache = files.sizeOf(files.cacheDir) - cachePartialBytes,
-            offline = files.sizeOf(files.offlineDir) - offlinePartialBytes,
-            journal = files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir) + files.sizeOf(files.externalEditDir),
+            cache = cacheTotal - cachePartialBytes,
+            offline = offlineTotal - offlinePartialBytes,
+            journal = journalBytes,
             copies = files.localCopies(),
             entries = db.cacheDao().all(),
+            entryFileBytes = contentBytes,
             partials = partials,
             partialBytes = partials.sumOf { it.bytes + it.progressFile.length() },
         )

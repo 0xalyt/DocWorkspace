@@ -1469,3 +1469,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - A control may look compact, but its interactive bounds must not be compact merely because its text or icon is small.
 - Do not bypass `pressable` with a raw clickable label unless the target is inherently large, such as the editor document surface.
 - Increased target size must not be treated as permission to crowd controls; dense toolbars still need visual spacing, truncation rules and enlarged-text verification.
+
+---
+
+## A-68 — Large Android inventories must be lazy and shared-evidence based
+
+**Decision.** Screens that can show every locally cached document must use batched state evidence, one shared filesystem evidence pass, lazy row composition, and deduplicated reload triggers.
+
+**Why.** The Offline screen previously combined thousands of per-document Room round trips, repeated recursive storage walks, duplicate file stat calls, eager composition of every row and a duplicate initial reload. With a 12,376-copy emulator library this did not merely feel slow; Android raised an application-not-responding dialog.
+
+**Rules.**
+
+- Never call a per-document repository state/query method in a loop for a large inventory. Add a batch API or pass already loaded evidence explicitly.
+- Never compose every row of an unbounded inventory inside one lazy item. Rows themselves must be lazy items with stable keys/content types.
+- Storage accounting and integrity checks for the same bytes must share one filesystem pass. Presence of a zero-byte file is still evidence and must not be confused with absence.
+- A screen's initial load and “reload after sync” effect must not both perform the same expensive scan for the same already-known sync timestamp.
+- Performance claims for these screens need before/after runtime evidence on a large library, not merely a small fixture.

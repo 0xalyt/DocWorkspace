@@ -72,4 +72,21 @@ class FileStoreTest {
         assertTrue(target.isFile)
         assertEquals("previous verified bytes", target.readText())
     }
+
+    @Test
+    fun contentFileSizesShareOnePassAndKeepZeroByteEvidence() {
+        val files = FileStore(context)
+        val zero = File(files.cacheDir, "size-map-zero.bin")
+        val small = File(files.offlineDir, "size-map-small.bin")
+        zero.writeBytes(byteArrayOf())
+        small.writeBytes(byteArrayOf(1, 2, 3))
+
+        val sizes = files.contentFileSizes()
+
+        assertTrue(sizes.containsKey(zero.absolutePath))
+        assertEquals(0L, sizes[zero.absolutePath])
+        assertEquals(3L, sizes[small.absolutePath])
+        zero.delete()
+        small.delete()
+    }
 }
