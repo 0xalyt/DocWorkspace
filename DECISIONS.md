@@ -1611,3 +1611,20 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Pull-to-refresh and live change refreshes may restore already-loaded depth, because those pages were already needed by the person, but they must not eagerly fetch pages that were never reached.
 - Selection labels must remain explicit: partial completeness is “Select visible”, never “Select all”.
 - A continuation failure must preserve the rows already loaded and offer retry; it must not blank a useful partial folder merely because a later page failed.
+
+---
+
+## A-78 — Image row thumbnails are derived previews, never document bytes
+
+**Decision.** The Windows host may render bounded fixed-size JPEG thumbnails for approved image files so Android can scan mixed folders visually without downloading originals merely to paint rows. A thumbnail is derived presentation evidence only: it is revision-scoped, hash-checked against the indexed source before rendering, and never treated as the document's authoritative bytes.
+
+**Why.** The filesystem vision requires browsing without unnecessary download. Fetching every multi-megabyte image just to show a row would make visual browsing expensive, while downloading thumbnails blindly would weaken the product's byte-truth discipline. Host-side rendering is the correct split because the PC already owns the source file and can prove it still matches the index before decoding it.
+
+**Rules.**
+
+- Only image formats the host actually decodes may produce a preview; unsupported, corrupt or over-limit files fall back to the normal type icon without pretending a preview exists.
+- Source bytes, pixel dimensions and concurrent decode work must remain bounded. Thumbnail rendering must never become an unbounded memory or CPU surface for a paired device.
+- The source file is hash-checked against the workspace index before decoding. A mismatch is external-modification evidence, not a thumbnail.
+- Android cache keys include file id and revision. A preview may be cached because it is derived, but opening, editing, sharing and integrity verification still use the original document path.
+- Transparency is flattened deliberately onto the workspace paper color before JPEG encoding; transparent pixels must not become black or imply content the source did not have. EXIF orientation is applied before resizing so a preview does not present a rotated version of the source.
+- A verified offline copy may paint its own sampled preview when the PC is unreachable. That local preview is still presentation only and does not relax the original copy's byte verification.

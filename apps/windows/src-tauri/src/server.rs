@@ -20,7 +20,7 @@ use tokio_rustls::TlsAcceptor;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
 
-use crate::{db, identity, index, ops, util, versions};
+use crate::{db, identity, index, ops, thumbs, util, versions};
 
 pub const PROTO_VERSION: &str = "1.0.0";
 /// The largest document the host will hand to a phone in one whole response.
@@ -162,7 +162,8 @@ pub(crate) fn router(state: AppState) -> Router {
     // document bytes stay untouched because Office/PDF/media are usually
     // already compressed and must not pay a second CPU pass for no gain.
     let compression_predicate = DefaultPredicate::new()
-        .and(NotForContentType::const_new("application/octet-stream"));
+        .and(NotForContentType::const_new("application/octet-stream"))
+        .and(NotForContentType::const_new("image/jpeg"));
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/pair", post(pair))
@@ -188,6 +189,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/file/:file_id", get(file_meta))
         .route("/v1/file/:file_id/download-info", get(download_info))
         .route("/v1/file/:file_id/content", get(file_content))
+        .route("/v1/file/:file_id/thumbnail", get(file_thumbnail))
         .route("/v1/file/:file_id/versions", get(file_versions))
         .route("/v1/version/:version_id", get(version_content))
         .route("/v1/version/:version_id/restore", post(restore_version))
@@ -1339,6 +1341,137 @@ async fn file_meta(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> R
         )
             .into_response(),
     }
+}
+
+enum ThumbRenderFailure {
+    Modified(String),
+    Render(thumbs::ThumbError),
+}
+
+fn thumbnail_permits() -> &'static tokio::sync::Semaphore {
+    static PERMITS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    PERMITS.get_or_init(|| tokio::sync::Semaphore::new(1))
+}
+
+/// Small derived previews let Android browse image folders without downloading
+/// originals merely to paint rows. The source is still hash-checked against the
+/// index before decoding, symlinks stay inside the share, dimensions/bytes are
+/// bounded, and one decode at a time prevents a paired client from turning a
+/// preview pass into a host memory spike.
+async fn file_thumbnail(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if file.deleted {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "ok": false, "error": "DELETED_ON_HOST" })),
+        )
+            .into_response();
+    }
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "Windows paused sharing, or this phone no longer has access",
+        )
+        .into_response();
+    }
+    if index::capability_for(&file.name) != "image" {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(json!({ "ok": false, "error": "NOT_AN_IMAGE" })),
+        )
+            .into_response();
+    }
+    let Ok(path) = index::resolve_read_target(&file.root_id, &file.rel_path) else {
+        return ApiError::not_allowed("file is outside the approved share").into_response();
+    };
+
+    let _permit = match thumbnail_permits().acquire().await {
+        Ok(permit) => permit,
+        Err(_) => return ApiError::internal("thumbnail rendering is unavailable").into_response(),
+    };
+    let expected_hash = file.content_hash.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        match thumbs::render_thumbnail(&path) {
+            Ok(rendered) if rendered.source_hash == expected_hash => Ok(rendered),
+            Ok(rendered) => Err(ThumbRenderFailure::Modified(rendered.source_hash)),
+            Err(error) => Err(ThumbRenderFailure::Render(error)),
+        }
+    })
+    .await;
+
+    let rendered = match outcome {
+        Ok(Ok(rendered)) => rendered,
+        Ok(Err(ThumbRenderFailure::Modified(actual))) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "error": "EXTERNAL_MODIFIED",
+                    "current_hash": actual,
+                    "indexed_hash": file.content_hash,
+                })),
+            )
+                .into_response()
+        }
+        Ok(Err(ThumbRenderFailure::Render(error))) => {
+            return match error {
+                thumbs::ThumbError::TooLarge => (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    Json(json!({ "ok": false, "error": "IMAGE_TOO_LARGE" })),
+                )
+                    .into_response(),
+                thumbs::ThumbError::Unsupported => (
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    Json(json!({ "ok": false, "error": "UNSUPPORTED_IMAGE" })),
+                )
+                    .into_response(),
+                thumbs::ThumbError::DecodeFailed => (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({ "ok": false, "error": "IMAGE_DECODE_FAILED" })),
+                )
+                    .into_response(),
+                thumbs::ThumbError::EncodeFailed | thumbs::ThumbError::ReadFailed => {
+                    ApiError::internal("thumbnail rendering failed").into_response()
+                }
+            }
+        }
+        Err(_) => return ApiError::internal("thumbnail rendering failed").into_response(),
+    };
+
+    let mut response = Response::new(axum::body::Body::from(rendered.bytes));
+    let h = response.headers_mut();
+    h.insert("content-type", HeaderValue::from_static("image/jpeg"));
+    h.insert(
+        "x-file-rev",
+        HeaderValue::from_str(&file.rev.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    h.insert(
+        "x-content-hash",
+        HeaderValue::from_str(&file.content_hash).unwrap_or(HeaderValue::from_static("")),
+    );
+    h.insert(
+        "x-thumbnail-width",
+        HeaderValue::from_str(&rendered.width.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    h.insert(
+        "x-thumbnail-height",
+        HeaderValue::from_str(&rendered.height.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    h.insert(
+        "x-thumbnail-source-size",
+        HeaderValue::from_str(&file.size.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    response
 }
 
 fn parse_bytes_range(value: &str, disk_size: u64) -> Option<(u64, u64)> {

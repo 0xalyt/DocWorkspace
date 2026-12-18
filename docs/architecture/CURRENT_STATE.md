@@ -44,6 +44,7 @@ machine. Nothing is described as working without a pointer to evidence.
 | POST | `/v1/files/content-batch` | bounded small-file content bundle for mirror copies: ≤100 files, ≤256 KiB each, ≤4 MiB payload, per-file authorization and hashes |
 | POST | `/v1/search` | bounded share-wide name/path plus UTF-8/PDF/Office Open XML content search with snippets, unreadable-extraction and index-completeness truth |
 | GET | `/v1/file/:id/download-info` | streaming integrity proof for ranged large download |
+| GET | `/v1/file/:id/thumbnail` | bounded host-rendered JPEG row preview for supported images; hash-checked, revision-headed, never authoritative document bytes |
 | GET | `/v1/file/:id/content` | bytes, hash headers; whole response ≤64 MiB, bounded byte ranges above it |
 | POST | `/v1/ops` | replace_content / create_file / create_folder / rename / move / copy / delete; small binary payloads |
 | POST/PUT/DELETE | `/v1/uploads*` | resumable binary create staging; fsync-confirmed chunks, completion folds into normal ops |

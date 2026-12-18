@@ -404,6 +404,117 @@ async fn files_inventory_follows_a_stable_path_cursor() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn image_thumbnail_is_derived_small_and_authorized() {
+    let data_dir = test_data_dir("image-thumbnails");
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(&root_dir).unwrap();
+    let image = image::RgbImage::from_pixel(640, 320, image::Rgb([30, 90, 160]));
+    image.save(root_dir.join("photo.png")).unwrap();
+    std::fs::write(root_dir.join("note.txt"), b"not an image").unwrap();
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+    index::scan_roots().unwrap();
+    let entries = index::list_dir(&root.root_id, "").unwrap();
+    let image_id = entries
+        .iter()
+        .find(|entry| entry.name == "photo.png")
+        .and_then(|entry| entry.file_id.clone())
+        .unwrap();
+    let text_id = entries
+        .iter()
+        .find(|entry| entry.name == "note.txt")
+        .and_then(|entry| entry.file_id.clone())
+        .unwrap();
+
+    let code = "626262";
+    db::db()
+        .conn()
+        .execute(
+            "INSERT INTO pairing_sessions (id, code, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![uuid::Uuid::now_v7().to_string(), code, db::now_ms() + 60_000, db::now_ms()],
+        )
+        .unwrap();
+    let router = server::router(server::AppState { port: 47821 });
+    let (status, body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({ "code": code, "device_id": "device-thumbs", "device_name": "Pixel", "proto_version": "1.0.0" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = body["token"].as_str().unwrap().to_string();
+
+    let response = router
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/file/{image_id}/thumbnail"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "image/jpeg");
+    assert_eq!(response.headers()["x-thumbnail-width"], "192");
+    assert_eq!(response.headers()["x-thumbnail-height"], "96");
+    assert_eq!(response.headers()["x-file-rev"], "1");
+    assert_eq!(
+        response.headers()["x-thumbnail-source-size"],
+        std::fs::metadata(root_dir.join("photo.png")).unwrap().len().to_string().as_str(),
+    );
+    assert!(response.headers().contains_key("x-content-hash"));
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    assert_eq!(&bytes[..2], &[0xff, 0xd8]);
+    assert!(bytes.len() < 40_000, "a 640x320 flat test image should compress to a small thumbnail");
+
+    // A write after the index scan must not be turned into a trusted preview.
+    image::RgbImage::from_pixel(320, 320, image::Rgb([200, 20, 20]))
+        .save(root_dir.join("photo.png"))
+        .unwrap();
+    let response = router
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/file/{image_id}/thumbnail"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    image::RgbImage::from_pixel(640, 320, image::Rgb([30, 90, 160]))
+        .save(root_dir.join("photo.png"))
+        .unwrap();
+    let response = router
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/file/{text_id}/thumbnail"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    let response = router
+        .oneshot(request(
+            "GET",
+            &format!("/v1/file/{image_id}/thumbnail"),
+            None,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn host_protocol_end_to_end() {
     // Isolated data dir: no user state is touched.
     let data_dir = test_data_dir("e2e");

@@ -23,6 +23,7 @@ mod remote_access;
 mod secure_store;
 mod server;
 mod text_extract;
+mod thumbs;
 mod util;
 mod versions;
 mod watch;

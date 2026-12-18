@@ -55,6 +55,7 @@ The app's private directory is
 | `shared_prefs/docworkspace_secure.xml` | Device id, per-host bearer token, storage quota | Authentication and settings | `EncryptedSharedPreferences` backed by an Android Keystore AES-256-GCM master key; keys AES-256-SIV, values AES-256-GCM |
 | Room database | Host, cache index, drafts, outbox, conflicts | UI state and durable sync | App sandbox; plaintext database; no backup/transfer |
 | `files/docworkspace/cache/` | Downloaded copies of browsed documents | Fast reopen | App sandbox; plaintext; evictable |
+| `cache/thumbs/` | Small derived JPEG image previews, revision-scoped and capped at 24 MiB | Visual file rows without downloading originals | App sandbox/cache; plaintext derived representation; deleted on unpair; never authoritative document bytes |
 | `files/docworkspace/offline/` | Copies the user pinned for offline use | Offline reading/editing | App sandbox; plaintext; protected from automatic eviction |
 | `files/docworkspace/journal/` | Recoverable editor journals | Recover unsaved text after process death | App sandbox; plaintext; cleared on unpair |
 | `files/docworkspace/local-copies/` | "Keep both" copies | Conflict resolution | App sandbox; plaintext; cleared on unpair |
@@ -130,6 +131,7 @@ device. The Android UI also hides denied items, but the host is the control.
 | --- | --- | --- |
 | Token | Until unpair/revoke | `unpair()` removes it; host revoke makes it unusable |
 | Cache copies | Until the user clears them or the entry is replaced | The storage quota refuses new downloads; Storage screen "clear cached files" evicts least-recently-used unpinned copies. There is no automatic age-based eviction. |
+| Derived image thumbnails | Until revision replacement, cache pressure, unpair, uninstall or OS cache clearing | Bounded at 24 MiB; cleanup can evict them; unpair deletes them explicitly |
 | Offline/pinned copies | Until unpinned or unpaired | Explicit unpin; `clearAll()` on unpair |
 | Journals | Until saved/discarded or unpaired | Cleared on successful save/unpair |
 | Outbox | Until applied/rejected/discarded | Cleared on unpair |
@@ -137,7 +139,7 @@ device. The Android UI also hides denied items, but the host is the control.
 | Room rows | Until unpair/uninstall | `unpair()` clears host, cache, drafts, outbox and conflict rows |
 
 Unpair is the in-app privacy boundary: it removes the token and every
-app-private document copy/journal/partial file. It does not and cannot remove
+app-private document copy, derived thumbnail, journal and partial file. It does not and cannot remove
 files the user previously exported to another app, nor files in a third-party
 viewer's cache.
 
@@ -170,7 +172,7 @@ viewer's cache.
 | Revoke a device | Token hash cleared; that device gets 401 on every route |
 | Remove a share | Removes the grant/index; documents remain on disk |
 | Unpair (phone) | Deletes token and all app-private copies; server-side device row remains until revoked/removed |
-| Clear cached files (phone) | Evicts least-recently-used non-pinned cached copies; keeps offline pins, drafts and queued edits |
+| Clear cached files (phone) | Evicts derived thumbnails and least-recently-used non-pinned cached copies; keeps offline pins, drafts and queued edits. |
 | Delete a document | Host records a version (≤ 8 MiB) where possible; the file is removed from the share |
 
 ## 8. What is deliberately absent
