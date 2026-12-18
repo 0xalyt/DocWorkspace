@@ -337,15 +337,16 @@ fun CardSurface(
     elevated: Boolean = false,
     tint: Color? = null,
     glow: Color? = null,
+    flat: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(DocRadii.lg)
+    val shape = RoundedCornerShape(if (flat) 0.dp else DocRadii.lg)
     Box(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(tint ?: DocColors.Elevated)
-            .border(1.dp, DocColors.Border, shape)
+            .background(if (flat) Color.Transparent else tint ?: DocColors.Elevated)
+            .then(if (flat) Modifier else Modifier.border(1.dp, DocColors.Border, shape))
             .then(if (onClick != null) Modifier.pressable(onClick = onClick) else Modifier)
             .padding(padding.dp),
     ) { content() }
