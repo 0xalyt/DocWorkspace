@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -4261,85 +4264,154 @@ private fun BrowseToolbar(
     sort: String,
     onSort: (String) -> Unit,
 ) {
+    var controlsOpen by rememberSaveable { mutableStateOf(false) }
+    val controlsActive = scope != "folder" || filter != "all" || sort != "name"
+    val activeSummary = buildList {
+        if (scope != "folder") add("Whole-share search")
+        when (filter) {
+            "text" -> add("Text filter")
+            "pdf" -> add("PDF filter")
+            "image" -> add("Images filter")
+            "office" -> add("Office filter")
+            "offline" -> add("Offline filter")
+        }
+        when (sort) {
+            "recent" -> add("Recent first")
+            "size" -> add("Largest first")
+        }
+    }.joinToString(" · ")
+
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SearchField(
-            value = query,
-            onValueChange = onQuery,
-            placeholder = if (scope == "share") "Search this share" else "Filter this folder",
-        )
-
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Search",
-                style = MaterialTheme.typography.labelSmall,
-                color = DocColors.Faint,
+            SearchField(
+                value = query,
+                onValueChange = onQuery,
+                placeholder = if (scope == "share") "Search this share" else "Filter this folder",
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(4.dp))
-            listOf("folder" to "This folder", "share" to "Whole share").forEach { (id, label) ->
-                val active = scope == id
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold
-                        else androidx.compose.ui.text.font.FontWeight.Normal,
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .height(48.dp)
+                    .widthIn(min = 48.dp)
+                    .clip(RoundedCornerShape(DocRadii.md))
+                    .background(if (controlsOpen) DocColors.AccentSoft else DocColors.Elevated)
+                    .border(
+                        1.dp,
+                        if (controlsActive || controlsOpen) DocColors.Accent.copy(alpha = 0.42f) else DocColors.BorderStrong,
+                        RoundedCornerShape(DocRadii.md),
+                    )
+                    .pressable(
+                        label = if (controlsOpen) "Hide search, filter and sort controls" else "Show search, filter and sort controls",
+                        onClick = { controlsOpen = !controlsOpen },
                     ),
-                    color = if (active) DocColors.Foreground else DocColors.Faint,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(DocRadii.sm))
-                        .pressable(label = "Search $label", onClick = { onScope(id) })
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                )
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DocIcon(
+                        DocIconKind.Adjust,
+                        if (controlsActive || controlsOpen) DocColors.Accent else DocColors.Faint,
+                        size = 16.dp,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Refine",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (controlsActive || controlsOpen) DocColors.Accent else DocColors.Muted,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
-        // Filters wrap at enlarged text sizes instead of clipping the last chip
-        // behind a hidden horizontal scroll position.
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val filters = listOf(
-                "all" to "All",
-                "text" to "Text",
-                "pdf" to "PDF",
-                "image" to "Images",
-                "office" to "Office",
-                "offline" to "Offline",
-            )
-            filters.forEach { (id, label) ->
-                Chip(text = label, active = filter == id, onClick = { onFilter(id) })
-            }
-        }
-        // Sorting is one quiet line: the words carry the state, and the active
-        // word sits in the text colour with a small rule under it. No third row
-        // of pills, and no sentence repeating that folders come first.
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!controlsOpen && controlsActive) {
             Text(
-                "Sort",
+                activeSummary,
                 style = MaterialTheme.typography.labelSmall,
-                color = DocColors.Faint,
+                color = DocColors.Accent,
+                modifier = Modifier.padding(start = 4.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(4.dp))
-            listOf("name" to "Name", "recent" to "Recent", "size" to "Size").forEach { (id, label) ->
-                val active = sort == id
+        }
+
+        if (controlsOpen) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold
-                        else androidx.compose.ui.text.font.FontWeight.Normal,
-                    ),
-                    color = if (active) DocColors.Foreground else DocColors.Faint,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(DocRadii.sm))
-                        .pressable(label = "Sort by $label", onClick = { onSort(id) })
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    "Search",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Faint,
                 )
+                Spacer(Modifier.width(4.dp))
+                listOf("folder" to "This folder", "share" to "Whole share").forEach { (id, label) ->
+                    val active = scope == id
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold
+                            else androidx.compose.ui.text.font.FontWeight.Normal,
+                        ),
+                        color = if (active) DocColors.Foreground else DocColors.Faint,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(DocRadii.sm))
+                            .pressable(label = "Search $label", onClick = { onScope(id) })
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            // Filters wrap at enlarged text sizes instead of clipping the last chip
+            // behind a hidden horizontal scroll position.
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val filters = listOf(
+                    "all" to "All",
+                    "text" to "Text",
+                    "pdf" to "PDF",
+                    "image" to "Images",
+                    "office" to "Office",
+                    "offline" to "Offline",
+                )
+                filters.forEach { (id, label) ->
+                    Chip(text = label, active = filter == id, onClick = { onFilter(id) })
+                }
+            }
+            // Sorting is one quiet line: the words carry the state, and the active
+            // word sits in the text colour with a small rule under it. No third row
+            // of pills, and no sentence repeating that folders come first.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Sort",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Faint,
+                )
+                Spacer(Modifier.width(4.dp))
+                listOf("name" to "Name", "recent" to "Recent", "size" to "Size").forEach { (id, label) ->
+                    val active = sort == id
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold
+                            else androidx.compose.ui.text.font.FontWeight.Normal,
+                        ),
+                        color = if (active) DocColors.Foreground else DocColors.Faint,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(DocRadii.sm))
+                            .pressable(label = "Sort by $label", onClick = { onSort(id) })
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }

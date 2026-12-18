@@ -25,6 +25,7 @@ enum class DocIconKind {
     Alert,
     Storage,
     Settings,
+    Adjust,
     Check,
     Back,
     Cloud,
@@ -205,7 +206,7 @@ fun DocIcon(
                 drawCircle(tint, radius = 1.1f * s, center = Offset(8f * s, 17.6f * s))
             }
 
-            DocIconKind.Settings -> {
+            DocIconKind.Settings, DocIconKind.Adjust -> {
                 // Sliders, not a sun-like gear: the destination is for adjusting
                 // this phone's connection, sync and storage behaviour.
                 val rows = listOf(7f to 9f, 12f to 15.4f, 17f to 7.2f)
