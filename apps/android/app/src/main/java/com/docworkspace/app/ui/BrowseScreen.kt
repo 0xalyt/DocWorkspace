@@ -820,6 +820,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         val noun = BatchOperations.selectionNoun(targets.count { !it.isDir }, targets.count { it.isDir })
         val destination = destinationInput.trim().trim('/')
         batchMoveTargets = null
+        if (targets.all { BatchOperations.parentDir(it.relPath, it.name) == destination }) {
+            controller.showTransient("Already in this folder", Tone.INFO)
+            return
+        }
         changeBusy = "Moving ${targets.size} $noun on the PC…"
         scope.launch {
             var succeeded = 0
@@ -2535,13 +2539,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     val moveBatch = batchMoveTargets
     if (moveBatch != null) {
         val moveNoun = BatchOperations.selectionNoun(moveBatch.count { !it.isDir }, moveBatch.count { it.isDir })
-        TextEntryDialog(
+        DestinationPickerDialog(
             title = "Move ${moveBatch.size} $moveNoun on the PC",
-            label = "Destination folder inside this share",
-            initial = "",
-            helper = "Type a folder path, for example Projects/2026. Leave it empty to move them to the share root. Each item keeps its name.",
-            confirmLabel = "Move",
-            allowBlank = true,
+            rootId = rootId ?: "",
+            repo = repo,
+            initialPath = path.joinToString("/"),
+            helper = "Open a folder to go inside it. Move uses the folder you are viewing. Each item keeps its name.",
+            confirmLabel = "Move here",
             onDismiss = { batchMoveTargets = null },
             onConfirm = { value -> moveSelected(moveBatch, value) },
         )
@@ -2550,13 +2554,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     val copyBatch = batchCopyTargets
     if (copyBatch != null) {
         val copyNoun = BatchOperations.selectionNoun(copyBatch.count { !it.isDir }, copyBatch.count { it.isDir })
-        TextEntryDialog(
+        DestinationPickerDialog(
             title = "Copy ${copyBatch.size} $copyNoun on the PC",
-            label = "Destination folder inside this share",
-            initial = path.joinToString("/"),
+            rootId = rootId ?: "",
+            repo = repo,
+            initialPath = path.joinToString("/"),
             helper = "The PC copies the bytes directly. In the same folder, copies get “copy” in their names; in another folder they keep their names. Existing items are never replaced.",
-            confirmLabel = "Copy",
-            allowBlank = true,
+            confirmLabel = "Copy here",
             onDismiss = { batchCopyTargets = null },
             onConfirm = { value -> copySelected(copyBatch, value) },
         )
@@ -2818,31 +2822,36 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     val moveTarget = moving
     if (moveTarget != null) {
-        TextEntryDialog(
+        DestinationPickerDialog(
             title = "Move on the PC",
-            label = "Destination folder inside this share",
-            initial = "",
-            helper = "Type a folder path, for example Projects/2026. Leave it empty to move the item to the share root.",
-            confirmLabel = "Move",
-            allowBlank = true,
+            rootId = rootId ?: "",
+            repo = repo,
+            initialPath = path.joinToString("/"),
+            helper = "Open a folder to go inside it. Move uses the folder you are viewing. The item keeps its name.",
+            confirmLabel = "Move here",
             onDismiss = { moving = null },
             onConfirm = { value ->
                 moving = null
-                val root = rootId ?: return@TextEntryDialog
+                val root = rootId ?: return@DestinationPickerDialog
+                val destination = value.trim().trim('/')
+                if (BatchOperations.parentDir(moveTarget.relPath, moveTarget.name) == destination) {
+                    controller.showTransient("Already in this folder", Tone.INFO)
+                    return@DestinationPickerDialog
+                }
                 val sourceDir = EntryRefresh.reloadAfterRenameOrMove(path.joinToString("/"))
                 scope.launch {
                     changeBusy = "Moving on the PC…"
                     val result = withContext(Dispatchers.IO) {
-                        repo.moveEntry(root, moveTarget.relPath.ifBlank { moveTarget.name }, value)
+                        repo.moveEntry(root, moveTarget.relPath.ifBlank { moveTarget.name }, destination)
                     }
-                    result.onSuccess { newPath ->
+                    result.onSuccess {
                         // Refresh the folder the item left. Reloading the
                         // result path loaded the moved item itself as a
                         // folder, so the source listing never updated.
                         val reload = loadDir(root, sourceDir)
                         reload.invokeOnCompletion { changeBusy = "" }
                         if (searchScope == "share") loadShareInventory(root, force = true)
-                        controller.setNotice("Moved on the PC", "Now saved as $newPath", Tone.INFO)
+                        controller.showTransient("Moved on the PC")
                     }.onFailure { error ->
                         changeBusy = ""
                         controller.setNotice(
@@ -4027,6 +4036,204 @@ private fun SingleFileShare(
             }
         }
     }
+}
+
+
+/** Drill-in destination picker. The folder being viewed is the destination. */
+@Composable
+private fun DestinationPickerDialog(
+    title: String,
+    rootId: String,
+    repo: Repository,
+    initialPath: String,
+    helper: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var currentPath by remember { mutableStateOf(initialPath.trim('/')) }
+    var folders by remember { mutableStateOf<List<EntryDto>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var reloadToken by remember { mutableStateOf(0) }
+
+    LaunchedEffect(currentPath, rootId, reloadToken) {
+        loading = true
+        loadError = null
+        folders = emptyList()
+        val collected = mutableListOf<EntryDto>()
+        var after: String? = null
+        var failed: String? = null
+        while (true) {
+            val result = repo.tree(rootId, currentPath, after = after, limit = 800)
+            val page = result.getOrNull()
+            if (page == null) {
+                failed = result.exceptionOrNull()?.message ?: "The PC could not open this folder."
+                break
+            }
+            collected += page.entries.filter { it.isDir && !it.missing }
+            // The host orders folders before files. Once the first file appears,
+            // no later page can contain another folder in this directory.
+            val reachedFiles = page.entries.any { !it.isDir }
+            if (reachedFiles || !page.hasMore || page.nextAfter.isNullOrBlank()) break
+            after = page.nextAfter
+        }
+        if (failed == null) {
+            folders = collected.distinctBy { it.relPath }
+        } else {
+            loadError = failed
+        }
+        loading = false
+    }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DocColors.Elevated,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .pressable(
+                                enabled = currentPath.isNotBlank(),
+                                label = "Go to the parent folder",
+                            ) {
+                                currentPath = currentPath.substringBeforeLast('/', "")
+                            }
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DocIcon(
+                            DocIconKind.Back,
+                            if (currentPath.isBlank()) DocColors.Faint else DocColors.Accent,
+                            size = 15.dp,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "Up",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (currentPath.isBlank()) DocColors.Faint else DocColors.Accent,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        currentPath.ifBlank { "Share root" },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DocColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    helper,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Muted,
+                )
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 300.dp)
+                        .clip(RoundedCornerShape(DocRadii.md))
+                        .background(DocColors.Background)
+                ) {
+                    when {
+                        loading -> Text(
+                            "Loading folders…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DocColors.Muted,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                        loadError != null -> Column(Modifier.padding(16.dp)) {
+                            Text(
+                                "This folder could not be opened",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = DocColors.Foreground,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                loadError ?: "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Retry",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DocColors.Accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .pressable(label = "Retry loading folders") { reloadToken += 1 }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                            )
+                        }
+                        folders.isEmpty() -> Text(
+                            "No folders inside here.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DocColors.Muted,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                        else -> LazyColumn {
+                            items(folders, key = { it.relPath }) { folder ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .pressable(label = "Open folder ${folder.name}") {
+                                            currentPath = folder.relPath.ifBlank {
+                                                if (currentPath.isBlank()) folder.name else "$currentPath/${folder.name}"
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    DocIcon(DocIconKind.Folder, DocColors.Muted, size = 18.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        folder.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = DocColors.Foreground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 15.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Text(
+                confirmLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (loading || loadError != null) DocColors.Faint else DocColors.Accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .pressable(enabled = !loading && loadError == null, label = confirmLabel) {
+                        onConfirm(currentPath)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            )
+        },
+        dismissButton = {
+            Text(
+                "Cancel",
+                style = MaterialTheme.typography.labelLarge,
+                color = DocColors.Muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .pressable(label = "Cancel") { onDismiss() }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            )
+        },
+    )
 }
 
 /** One text value, checked by the PC before anything changes on disk. */
