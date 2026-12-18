@@ -556,7 +556,7 @@ describe('Files workspace', () => {
     renderBrowse();
 
     fireEvent.click(await screen.findByRole('row', { name: /site-photo\.png/ }, FIND));
-    await waitFor(() => expect(api.imageThumbnail).toHaveBeenCalledWith('file-photo-test'));
+    await waitFor(() => expect(api.imageThumbnail).toHaveBeenCalledWith('file-photo-test', 384));
 
     const details = await screen.findByRole('complementary', { name: 'Selection details' }, FIND);
     const preview = details.querySelector('.details-image-preview img') as HTMLImageElement | null;
@@ -565,6 +565,49 @@ describe('Files workspace', () => {
     fireEvent.click(screen.getByRole('row', { name: /second-photo\.png/ }));
     const switched = details.querySelector('.details-image-preview img') as HTMLImageElement | null;
     expect(switched?.src ?? '').not.toContain('dGh1bWJuYWls');
+  });
+
+  it('double-clicking an image opens the in-workspace viewer instead of another app', async () => {
+    api.listDir.mockResolvedValue([photo]);
+    api.imageThumbnail.mockResolvedValue({
+      rev: 1,
+      width: 960,
+      height: 640,
+      source_size: 2400,
+      jpeg_base64: 'dGh1bWJuYWls',
+    });
+    renderBrowse();
+
+    fireEvent.click(await screen.findByRole('row', { name: /site-photo\.png/ }, FIND));
+    const details = await screen.findByRole('complementary', { name: 'Selection details' }, FIND);
+    expect(within(details).getByRole('button', { name: 'Open' })).toBeTruthy();
+    fireEvent.doubleClick(screen.getByRole('row', { name: /site-photo\.png/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'site-photo.png' }, FIND);
+    expect(api.openExternal).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.imageThumbnail).toHaveBeenCalledWith('file-photo-test', 1280));
+
+    const preview = within(dialog).getByAltText('Preview of site-photo.png') as HTMLImageElement;
+    expect(preview.src).toContain('data:image/jpeg;base64,dGh1bWJuYWls');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Zoom preview' }));
+    expect(dialog.querySelector('.image-viewer-stage.is-zoomed')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'site-photo.png' })).toBeNull());
+  });
+
+  it('shows an honest viewer failure instead of a permanent spinner', async () => {
+    api.listDir.mockResolvedValue([photoTwo]);
+    api.openExternal.mockResolvedValue(undefined);
+    api.imageThumbnail.mockImplementation((_fileId: string, edge?: number) => {
+      if (edge === 1280) return Promise.reject(new Error('decode failed'));
+      return new Promise(() => undefined);
+    });
+    renderBrowse();
+
+    fireEvent.doubleClick(await screen.findByRole('row', { name: /second-photo\.png/ }, FIND));
+    const dialog = await screen.findByRole('dialog', { name: 'second-photo.png' }, FIND);
+    expect(await within(dialog).findByText('Could not verify or decode this preview', {}, FIND)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open in default app' }));
+    expect(api.openExternal).toHaveBeenCalledWith('file-photo-two-test');
   });
 
   it('asks for confirmation before permanently removing a recovery copy', async () => {

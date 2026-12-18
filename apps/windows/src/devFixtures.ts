@@ -113,6 +113,51 @@ let createdCounter = 0;
 let fixtureKeepAwake = false;
 let fixtureAutostart = false;
 
+const FIXTURE_PHOTO_FALLBACK =
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDCooor3Tyj/9k=';
+let fixturePhotoJpegCache: string | null = null;
+
+/** Generate the review image in the browser instead of bundling a large base64
+ * fixture into the shipping interface. This is development evidence only. */
+function fixturePhotoJpeg(): string {
+  if (fixturePhotoJpegCache) return fixturePhotoJpegCache;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 960;
+    canvas.height = 640;
+    const context = canvas.getContext('2d');
+    if (!context) return FIXTURE_PHOTO_FALLBACK;
+    const sky = context.createLinearGradient(0, 0, 960, 640);
+    sky.addColorStop(0, '#2f8c87');
+    sky.addColorStop(0.55, '#7d68a6');
+    sky.addColorStop(1, '#d88978');
+    context.fillStyle = sky;
+    context.fillRect(0, 0, 960, 640);
+    context.fillStyle = '#e0a636';
+    context.beginPath();
+    context.arc(770, 140, 82, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#265f4e';
+    context.beginPath();
+    context.moveTo(40, 590);
+    context.lineTo(330, 210);
+    context.lineTo(560, 590);
+    context.closePath();
+    context.fill();
+    context.fillStyle = '#23527c';
+    context.beginPath();
+    context.moveTo(330, 590);
+    context.lineTo(610, 260);
+    context.lineTo(900, 590);
+    context.closePath();
+    context.fill();
+    fixturePhotoJpegCache = canvas.toDataURL('image/jpeg', 0.84).split(',')[1] || FIXTURE_PHOTO_FALLBACK;
+  } catch {
+    fixturePhotoJpegCache = FIXTURE_PHOTO_FALLBACK;
+  }
+  return fixturePhotoJpegCache ?? FIXTURE_PHOTO_FALLBACK;
+}
+
 const entries: Record<string, Entry[]> = {
   'root-docs::': [
     {
@@ -324,7 +369,7 @@ const entries: Record<string, Entry[]> = {
 
 const documentContent = `# Field notes\n\nA quiet workspace should feel like a desk, not a dashboard.\n\nThe PC holds the originals. The phone keeps a copy and sends edits back only\nwhen this computer confirms them.\n\n## This week\n\n- Tighten the file table so names stay readable at 1200px.\n- Give every destructive action a sentence, not just a red button.\n- Keep the mark small; let the documents carry the colour.\n\n> Nothing here leaves the local network.\n`;
 
-const document: DocumentView = {
+const documentFixture: DocumentView = {
   file_id: 'file-notes',
   name: 'Field notes.md',
   rel_path: 'Field notes.md',
@@ -632,14 +677,16 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       return { supported: true, enabled: fixtureKeepAwake, settings_error: null, error: null };
     case 'list_roots':
       return roots;
-    case 'image_thumbnail':
+    case 'image_thumbnail': {
+      const edge = Number(args.edge ?? 192);
       return {
         rev: 1,
-        width: 192,
-        height: 128,
+        width: edge,
+        height: Math.round(edge * 2 / 3),
         source_size: 2_904_064,
-        jpeg_base64: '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',
+        jpeg_base64: fixturePhotoJpeg(),
       };
+    }
     case 'list_dir':
       // Real Tauri replies deserialize a fresh array. Mirroring that matters:
       // created rows are inserted into the fixture backing list, and returning
@@ -731,7 +778,7 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         { device_id: 'dev-tablet', name: 'Galaxy Tab', paired_at: now - 21 * DAY, revoked: false, allowed: true },
       ];
     case 'read_document': {
-      if (args.fileId === document.file_id) return document;
+      if (args.fileId === documentFixture.file_id) return documentFixture;
       const fixtureEntry = Object.values(entries)
         .flat()
         .find((entry) => entry.kind === 'file' && entry.file_id === String(args.fileId));
@@ -740,14 +787,14 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
         ? '{\n  "paper": "#fffefa",\n  "ink": "#17202e",\n  "accent": "#2f5d8a"\n}\n'
         : documentContent);
       return {
-        ...document,
+        ...documentFixture,
         file_id: String(args.fileId),
         name: fixtureEntry?.name ?? 'Kickoff.md',
         rel_path: fixtureEntry?.rel_path ?? 'Projects/Kickoff.md',
         content,
         rev: fixtureEntry?.rev ?? 12,
         size: content.length,
-        content_hash: fixtureEntry?.content_hash ?? document.content_hash,
+        content_hash: fixtureEntry?.content_hash ?? documentFixture.content_hash,
         editable: fixtureEntry?.editable ?? true,
       };
     }

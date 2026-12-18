@@ -2230,6 +2230,60 @@ button.status-pill {
   overflow-wrap: anywhere;
 }
 
+.dialog.image-viewer-dialog {
+  width: 920px;
+  max-width: 90vw;
+}
+
+.image-viewer-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 62vh;
+  max-height: 620px;
+  margin-top: 14px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--canvas);
+}
+
+.image-viewer-stage:not(.is-zoomed) img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.image-viewer-stage.is-zoomed {
+  display: block;
+  padding: 14px;
+}
+
+.image-viewer-stage.is-zoomed img {
+  display: block;
+  width: auto;
+  height: auto;
+}
+
+.image-viewer-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 180px;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.image-viewer-note {
+  margin: 8px 2px 0;
+}
+
 .details-image-preview {
   margin: 0 16px;
   padding: 7px;
