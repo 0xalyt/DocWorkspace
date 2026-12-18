@@ -1295,3 +1295,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Once a pass starts, its client is fixed. A mid-pass failure follows the ordinary outbox/UNKNOWN/recovery rules rather than guessing on another route.
 - The same resolved client is reused inside one sync pass; probing must not duplicate once for push and again for pull.
 - This is route failover, not proof of cross-network reachability, a relay, or a background realtime channel.
+
+---
+
+## A-57 — JSON metadata may use gzip; document bytes may not
+
+**Decision.** The host may gzip JSON/API metadata responses when the client explicitly accepts gzip. `application/octet-stream` document content is excluded from compression.
+
+**Why.** Folder, inventory, search and metadata responses are repetitive and dominate remote bandwidth away from home. Document bytes are often already compressed Office/PDF/media formats, and compressing them again would spend PC and phone CPU for little or no gain.
+
+**Rules.**
+
+- Compression is an HTTP transport encoding only. It never changes response semantics, authorization, revision numbers, hashes, byte ranges or the meaning of a successful transfer.
+- Document integrity remains the existing BLAKE3/SHA-256 verification after decoding. A compressed transport representation is never treated as proof of content.
+- Large file streaming and ranged downloads keep their exact byte semantics; clients that do not accept gzip receive the same uncompressed responses as before.
+- This is bandwidth optimization, not a relay, delta sync or substitute for pagination/incremental loading.
