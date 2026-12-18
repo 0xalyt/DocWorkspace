@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docworkspace.app.core.Capabilities
@@ -503,6 +504,13 @@ private fun OfflineRow(
         entry.pinned -> "Remove offline protection from ${entry.name}"
         else -> "Keep ${entry.name} offline"
     }
+    val actionColor = when {
+        needsDecision || damaged -> DocColors.Accent
+        entry.pinned -> DocColors.Muted
+        else -> DocColors.Accent
+    }
+    val actionClick = if (needsDecision) onReview else if (damaged) onDownloadAgain else onTogglePin
+    val largeText = LocalConfiguration.current.fontScale >= 1.5f
 
     Column {
         Row(
@@ -551,21 +559,56 @@ private fun OfflineRow(
                 Spacer(Modifier.width(6.dp))
                 StatusPill(state!!)
             }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                actionText,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (needsDecision || damaged) DocColors.Accent else if (entry.pinned) DocColors.Muted else DocColors.Accent,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .pressable(
-                        enabled = !busy,
-                        label = actionDescription,
-                        onClick = if (needsDecision) onReview else if (damaged) onDownloadAgain else onTogglePin,
-                    )
-                    .padding(horizontal = 9.dp, vertical = 11.dp),
-            )
+            if (!largeText) {
+                Spacer(Modifier.width(4.dp))
+                OfflineRowAction(
+                    text = actionText,
+                    color = actionColor,
+                    enabled = !busy,
+                    description = actionDescription,
+                    onClick = actionClick,
+                )
+            }
+        }
+        if (largeText) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 13.dp, end = 5.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                OfflineRowAction(
+                    text = actionText,
+                    color = actionColor,
+                    enabled = !busy,
+                    description = actionDescription,
+                    onClick = actionClick,
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun OfflineRowAction(
+    text: String,
+    color: androidx.compose.ui.graphics.Color,
+    enabled: Boolean,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = color,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .pressable(
+                enabled = enabled,
+                label = description,
+                onClick = onClick,
+            )
+            .padding(horizontal = 9.dp, vertical = 11.dp),
+    )
 }
