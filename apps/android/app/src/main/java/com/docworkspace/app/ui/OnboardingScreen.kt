@@ -65,6 +65,7 @@ import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.HostEntity
 import com.docworkspace.app.net.FailureKind
 import com.docworkspace.app.net.HostFailure
+import com.docworkspace.app.net.PinnedCertificateChange
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
@@ -351,6 +352,8 @@ private fun PairPage(
     var busy by remember { mutableStateOf(false) }
     var busyLabel by remember { mutableStateOf("Checking your PC…") }
     var failure by remember { mutableStateOf<HostFailure?>(null) }
+    var approvedCertificateChange by remember { mutableStateOf<PinnedCertificateChange?>(null) }
+    var confirmingCertificateChange by remember { mutableStateOf<PinnedCertificateChange?>(null) }
     var showManual by remember { mutableStateOf(startWithManual) }
     var showCameraRationale by remember { mutableStateOf(false) }
     var cameraBlocked by remember { mutableStateOf(false) }
@@ -361,7 +364,11 @@ private fun PairPage(
         if (text.isNotBlank()) fingerprint = normalizeFingerprint(text)
     }
 
-    fun submit(routes: List<String>? = null, routeInterfaces: Map<String, String> = emptyMap()) {
+    fun submit(
+        routes: List<String>? = null,
+        routeInterfaces: Map<String, String> = emptyMap(),
+        approvedChange: PinnedCertificateChange? = null,
+    ) {
         if (busy) return
         failure = null
         val candidates = routes ?: listOf(url)
@@ -373,7 +380,14 @@ private fun PairPage(
         }
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                controller.repo.pair(url, code, fingerprint, candidates, routeInterfaces)
+                controller.repo.pair(
+                    baseUrl = url,
+                    code = code,
+                    fingerprint = fingerprint,
+                    candidateRoutes = candidates,
+                    routeInterfaces = routeInterfaces,
+                    approvedCertificateChange = approvedChange ?: approvedCertificateChange,
+                )
             }
             busy = false
             result.onSuccess { host ->
@@ -698,10 +712,19 @@ private fun PairPage(
                 body = shown.detail,
                 detail = shown.action,
                 tone = Tone.DANGER,
-                actionLabel = if (shown.canRetry) "Try again" else "Scan a new code",
+                actionLabel = when {
+                    shown.certificateChange != null -> "I checked this PC"
+                    shown.canRetry -> "Try again"
+                    else -> "Scan a new code"
+                },
                 onAction = {
-                    failure = null
-                    if (shown.canRetry) submit() else scan()
+                    val change = shown.certificateChange
+                    if (change != null) {
+                        confirmingCertificateChange = change
+                    } else {
+                        failure = null
+                        if (shown.canRetry) submit() else scan()
+                    }
                 },
                 onDismiss = { failure = null },
             )
@@ -726,6 +749,19 @@ private fun PairPage(
             }
         }
         Spacer(Modifier.height(12.dp))
+    }
+
+    confirmingCertificateChange?.let { change ->
+        CertificateTrustDialog(
+            change = change,
+            onTrust = {
+                approvedCertificateChange = change
+                failure = null
+                confirmingCertificateChange = null
+                submit(approvedChange = change)
+            },
+            onCancel = { confirmingCertificateChange = null },
+        )
     }
 
     if (showCameraRationale) {
@@ -761,6 +797,67 @@ private fun PairPage(
         )
     }
 }
+
+@Composable
+private fun CertificateTrustDialog(
+    change: PinnedCertificateChange,
+    onTrust: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        shape = RoundedCornerShape(22.dp),
+        containerColor = DocColors.Elevated,
+        title = { Text("Trust this PC key?", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column {
+                Text(
+                    "The PC now presents this fingerprint:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DocColors.Muted,
+                )
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    groupedFingerprint(change.nextFingerprint),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = DocColors.Foreground,
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "Before pairing, this phone trusted:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DocColors.Muted,
+                )
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    groupedFingerprint(change.previousFingerprint),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = DocColors.Foreground,
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "Continue only if you opened DocWorkspace on the PC yourself and the full fingerprint above matches its pairing screen. " +
+                        "Offline copies, drafts and saved routes stay on this phone. If you do not know why the key changed, cancel.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DocColors.Muted,
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onTrust) {
+                Text("Trust this PC key", style = MaterialTheme.typography.labelLarge, color = DocColors.Danger)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onCancel) {
+                Text("Cancel", style = MaterialTheme.typography.labelLarge, color = DocColors.Muted)
+            }
+        },
+    )
+}
+
+private fun groupedFingerprint(fingerprint: String): String =
+    fingerprint.uppercase().chunked(8).joinToString("  ")
 
 /** Keeps only the hex digits, so a pasted fingerprint with groups still works. */
 private fun normalizeFingerprint(raw: String): String =

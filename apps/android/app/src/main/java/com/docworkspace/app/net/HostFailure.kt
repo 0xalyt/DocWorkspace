@@ -9,6 +9,13 @@ import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import javax.net.ssl.SSLException
 
+/** A same-host pinned-certificate change the person explicitly chose to trust. */
+data class PinnedCertificateChange(
+    val hostId: String,
+    val previousFingerprint: String,
+    val nextFingerprint: String,
+)
+
 /** What actually went wrong between this phone and the PC. */
 enum class FailureKind {
     NOT_PAIRED,
@@ -37,6 +44,7 @@ class HostFailure(
     val action: String,
     val canRetry: Boolean,
     val needsPairing: Boolean = false,
+    val certificateChange: PinnedCertificateChange? = null,
 ) : Exception("$title — $detail") {
 
     /** Nothing in this app deletes drafts to satisfy a failed read. */

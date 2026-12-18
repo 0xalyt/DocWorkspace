@@ -1552,3 +1552,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Re-pairing may replace only the device credential for the same pinned workspace. It must not wipe cache entries, drafts, outbox rows, conflicts, saved routes or manual route evidence.
 - Manual routes, hidden routes and interface metadata survive credential repair; fresh PC-reported routes merge into them without resurrecting hidden routes.
 - A different host id is not a repair. A changed certificate is a new trust decision and must not be silently trusted merely because the host id matches.
+
+---
+
+## A-74 — Certificate renewal requires exact, explicit user trust
+
+**Decision.** A same-host certificate change may preserve Android offline work only after the person explicitly approves that exact `(host id, old fingerprint, new fingerprint)` transition in the pairing-recovery flow. Approval never generalizes to another fingerprint, never applies to a different host id, and is checked before the one-time pairing code is spent.
+
+**Why.** Reinstalling or resetting the PC app can legitimately replace its certificate. Refusing that forever would push people toward destructive unpairing; silently accepting it would let a network impersonator inherit preserved offline work. The safe boundary is an explicit, exact trust decision tied to the fingerprint shown by the PC.
+
+**Rules.**
+
+- The first mismatch remains a refusal, not a warning that retries can bypass accidentally.
+- The confirmation must show the new and previously trusted fingerprint evidence and tell the person to compare the PC's own pairing screen.
+- Approval is bound to the exact old/new fingerprint pair. Editing the fingerprint or contacting another workspace requires a new decision.
+- A successful renewal still updates the host row atomically and preserves cache entries, drafts, outbox rows, conflicts and routes exactly as same-certificate credential repair does.

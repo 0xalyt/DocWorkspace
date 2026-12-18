@@ -217,10 +217,16 @@ fun SettingsScreen(controller: AppController) {
                             ) { controller.checkConnection() }
                         }
                     }
-                    if (controller.connection == Connection.ACCESS_REFUSED) {
+                    if (controller.connection == Connection.ACCESS_REFUSED ||
+                        controller.connection == Connection.CERTIFICATE_REFUSED
+                    ) {
                         Spacer(Modifier.height(10.dp))
                         QuietButton(
-                            "Pair again safely",
+                            if (controller.connection == Connection.CERTIFICATE_REFUSED) {
+                                "Check PC key"
+                            } else {
+                                "Pair again safely"
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !controller.syncing,
                         ) { controller.startPairingRecovery() }
