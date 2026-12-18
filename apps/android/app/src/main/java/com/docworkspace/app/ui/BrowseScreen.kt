@@ -782,33 +782,42 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     fun deleteSelected(items: List<EntryDto>) {
         if (changeBusy.isNotEmpty()) return
         val owner = rootId ?: return
-        val targets = items.filter { !it.isDir && !it.missing }
+        val targets = items.filter { !it.missing }
         if (targets.isEmpty()) return
+        val noun = BatchOperations.selectionNoun(targets.count { !it.isDir }, targets.count { it.isDir })
         batchDeleteTargets = null
-        changeBusy = "Deleting ${targets.size} documents on the PC…"
+        changeBusy = "Deleting ${targets.size} $noun on the PC…"
         scope.launch {
             var succeeded = 0
             val failedPaths = mutableSetOf<String>()
+            var firstError: String? = null
             targets.forEach { entry ->
                 val result = withContext(Dispatchers.IO) {
                     repo.deleteEntry(owner, entry.relPath.ifBlank { entry.name })
                 }
-                if (result.isSuccess) succeeded += 1 else failedPaths += entry.relPath
+                if (result.isSuccess) {
+                    succeeded += 1
+                } else {
+                    failedPaths += entry.relPath
+                    if (firstError == null) firstError = result.exceptionOrNull()?.message
+                }
             }
             changeBusy = ""
             selectedPaths = failedPaths
             loadDir(owner, path.joinToString("/"))
             if (searchScope == "share") loadShareInventory(owner, force = true)
             loadPendingCreates()
-            controller.setNotice(
-                if (failedPaths.isEmpty()) "Deleted on the PC" else "Some documents were not deleted",
-                if (failedPaths.isEmpty()) {
-                    "$succeeded document${if (succeeded == 1) "" else "s"} removed from the Windows folder. Deleted files keep restorable copies in version history."
-                } else {
-                    "$succeeded deleted; ${failedPaths.size} failed. Rows that failed stay selected; nothing else was changed."
-                },
-                if (failedPaths.isEmpty()) Tone.SUCCESS else Tone.WARNING,
-            )
+            if (failedPaths.isEmpty()) {
+                selectionMode = false
+                controller.showTransient("Deleted on the PC")
+            } else {
+                val reason = firstError?.lineSequence()?.firstOrNull()?.take(180)?.let { "\n\nFirst problem: $it" } ?: ""
+                controller.setNotice(
+                    "Some selected items were not deleted",
+                    "$succeeded deleted; ${failedPaths.size} failed. Rows that failed stay selected; nothing else was changed.$reason",
+                    Tone.WARNING,
+                )
+            }
         }
     }
 
@@ -1807,7 +1816,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 count = selectedEntries.size,
                 totalBytes = selectedEntries.sumOf { it.size.coerceAtLeast(0) },
                 busy = changeBusy,
-                canDelete = currentRoot?.canEdit == true && selectedEntries.none { it.isDir },
+                canDelete = currentRoot?.canEdit == true,
                 showDocumentActions = selectedEntries.none { it.isDir },
                 includesFolders = selectedEntries.any { it.isDir },
                 canMoveCopy = currentRoot?.canEdit == true,
@@ -2514,9 +2523,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     val deleteBatch = batchDeleteTargets
     if (deleteBatch != null) {
         ConfirmDialog(
-            title = "Delete ${deleteBatch.size} documents on the PC?",
+            title = "Delete ${deleteBatch.size} ${BatchOperations.selectionNoun(deleteBatch.count { !it.isDir }, deleteBatch.count { it.isDir })} on the PC?",
             body = buildString {
-                append("These documents are removed from their Windows folder one at a time. Files with saved versions remain restorable from history.")
+                append("These items are removed from their Windows folder one at a time. Files with saved versions remain restorable from history. Folders must be empty and do not create restorable copies.")
                 append("\n\n")
                 append(deleteBatch.take(4).joinToString("\n") { it.name })
                 if (deleteBatch.size > 4) append("\nand ${deleteBatch.size - 4} more")
@@ -2902,16 +2911,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         val reload = loadDir(root, sourceDir)
                         reload.invokeOnCompletion { changeBusy = "" }
                         if (searchScope == "share") loadShareInventory(root, force = true)
-                        controller.setNotice(
-                            "Deleted on the PC",
-                            "${deleteTarget.name} is gone from its Windows folder." +
-                                (if (!deleteTarget.isDir && deleteTarget.fileId != null) {
-                                    " A verified copy remains in Review."
-                                } else {
-                                    ""
-                                }),
-                            Tone.INFO,
-                        )
+                        controller.showTransient("Deleted on the PC")
                     }.onFailure { error ->
                         changeBusy = ""
                         controller.setNotice(
@@ -3733,8 +3733,8 @@ private fun SelectionBar(
                 SelectionAction("Move", enabled = busy.isEmpty(), accessibilityLabel = "Move selected items", onClick = onMove)
                 SelectionAction("Copy", enabled = busy.isEmpty(), accessibilityLabel = "Copy selected items", onClick = onCopy)
             }
-            if (showDocumentActions && canDelete) {
-                SelectionAction("Delete", enabled = busy.isEmpty(), danger = true, accessibilityLabel = "Delete selected documents", onClick = onDelete)
+            if (canDelete) {
+                SelectionAction("Delete", enabled = busy.isEmpty(), danger = true, accessibilityLabel = "Delete selected items", onClick = onDelete)
             }
         }
     }
