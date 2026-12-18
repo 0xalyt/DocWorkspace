@@ -81,6 +81,7 @@ import com.docworkspace.app.core.FolderStatsFormat
 import com.docworkspace.app.core.LivePollTiming
 import com.docworkspace.app.core.ShareSearch
 import com.docworkspace.app.core.StoragePolicy
+import com.docworkspace.app.core.TextDetection
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.core.VersionPreviewPolicy
 import com.docworkspace.app.data.CacheEntry
@@ -1488,10 +1489,46 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 }
             } else {
                 val ownerCanEdit = roots.firstOrNull { it.rootId == ownerRootId }?.canEdit == true
-                if (ownerCanEdit && ExternalEditPolicy.canWriteBack(capability, entry.size)) {
-                    beginExternalEdit(entry, ownerRootId)
-                } else {
-                    openExternally(entry, ownerRootId)
+                scope.launch {
+                    // Extensions are hints, not truth. A small unknown file gets one
+                    // verified local read; if every byte is strict UTF-8 text it opens
+                    // in the native editor. Anything else remains an opaque binary and
+                    // uses the external-edit path without lossy conversion.
+                    var textCache: CacheEntry? = null
+                    if (entry.size <= Capabilities.MAX_EDITABLE_BYTES) {
+                        val cached = ensureLocal(entry, ownerRootId, requireLocalProof = true) ?: return@launch
+                        val local = java.io.File(cached.localPath)
+                        val looksText = withContext(Dispatchers.IO) {
+                            if (!local.isFile || local.length() > Capabilities.MAX_EDITABLE_BYTES) {
+                                false
+                            } else {
+                                val bytes = runCatching { local.readBytes() }.getOrNull()
+                                val sha256 = bytes?.let {
+                                    runCatching { CopyIntegrity.hash(java.io.ByteArrayInputStream(it)) }.getOrNull()
+                                }
+                                bytes != null && sha256.equals(cached.localSha256, ignoreCase = true) &&
+                                    TextDetection.isUtf8Text(bytes)
+                            }
+                        }
+                        if (looksText) textCache = cached
+                    }
+                    val detectedCache = textCache
+                    if (detectedCache != null) {
+                        controller.openEditor(
+                            EditTarget(
+                                fileId = detectedCache.fileId,
+                                name = entry.name,
+                                rootId = ownerRootId,
+                                relPath = entry.relPath,
+                                editable = ownerCanEdit,
+                                capability = "text",
+                            ),
+                        )
+                    } else if (ownerCanEdit && ExternalEditPolicy.canWriteBack(capability, entry.size)) {
+                        beginExternalEdit(entry, ownerRootId)
+                    } else {
+                        openExternally(entry, ownerRootId)
+                    }
                 }
             }
             return

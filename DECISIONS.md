@@ -1524,3 +1524,16 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Rows may become taller at large text; moving an action below the metadata is correct when an inline action would consume the filename.
 - Breadcrumbs and other horizontal location evidence must prioritize the current/end segment when space overflows; do not leave only its first letters visible.
 - Compact bottom/rail captions may use the shared capped-scale compensation. Content, buttons and ordinary metadata must not use that escape hatch merely to preserve a small layout.
+
+---
+
+## A-72 — Unknown extensions may be proven text only from verified bytes
+
+**Decision.** A file extension is a capability hint, not the truth about its bytes. When Android opens an unknown/binary-labelled file small enough for the native editor, it may first read the already verified local copy and use strict UTF-8/control-character evidence to open it as text. Anything malformed, control-bearing, too large or uncertain remains an opaque binary.
+
+**Rules.**
+
+- Never lossy-decode binary bytes merely because a person wants to edit them.
+- Detection happens after the verified local copy exists; the file listing does not download every unknown file just to classify it.
+- A successful detection may open the native text editor with the share's real edit permission; it does not mutate bytes or change host metadata by itself.
+- UTF-16, malformed UTF-8 and control-bearing binary content remain external-edit formats. That is a truthful limitation, not a failed parse hidden from the person.
