@@ -1279,3 +1279,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - The phone still fsyncs bytes to staging and promotes them before the cache row claims them. Batching changes transport granularity, never the durability or conflict rules.
 - A missing/old batch endpoint or broken batch transport falls back to the ordinary verified single-file path.
 - The batch is a mirror optimization, not a general file archive format, resumable transfer, merge mechanism or substitute for ranged large-file downloads.
+
+---
+
+## A-56 — Sync passes probe routes before choosing one client
+
+**Decision.** Android sync and mirror passes probe the saved route list before beginning a pass, then keep the single selected client for that pass. They must not silently switch routes in the middle of an operation sequence.
+
+**Why.** A phone leaving Wi‑Fi often still has a valid private-network route to the same pinned PC. If engines start with the stale last route, foreground work can fail even though the fallback would answer. Probing first preserves remote usability; keeping one client afterward preserves the meaning of NOT_SENT/UNKNOWN and avoids splitting one operation sequence across network paths.
+
+**Rules.**
+
+- Route probes are short, sequential health-plus-workspace-identity checks in the saved/prioritized order. A route miss tries the next route; a certificate, identity or protocol refusal is not hidden as a miss.
+- The pinned certificate remains identity. VPN state and route ordering are transport hints only.
+- Once a pass starts, its client is fixed. A mid-pass failure follows the ordinary outbox/UNKNOWN/recovery rules rather than guessing on another route.
+- The same resolved client is reused inside one sync pass; probing must not duplicate once for push and again for pull.
+- This is route failover, not proof of cross-network reachability, a relay, or a background realtime channel.

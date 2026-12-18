@@ -159,16 +159,31 @@ class Repository(
     }
 
     /**
-     * Internal client for the engines' bulk passes: one client for the route
-     * that last answered. A single sync pass keeps one client so a classified
-     * NOT_SENT stays a real not-sent; per-request fallback lives here in the
-     * Repository calls below.
+     * Internal client for the engines' bulk passes. Routes are probed before
+     * the pass chooses one client; after that the pass keeps that client so a
+     * classified NOT_SENT stays a real not-sent. Probing first is what lets a
+     * phone leaving Wi‑Fi reach the same pinned PC through its private route
+     * without waiting for the next foreground connection timer.
      */
     suspend fun api(): HostApi? {
         val host = db.hostDao().first() ?: return null
         val token = secrets.token(host.id) ?: return null
-        val route = workingRoute ?: host.baseUrl
+        val routes = orderedRoutes(host)
+        val selected = try {
+            HostAddress.firstRoute(routes) { route ->
+                val health = HostApi(route, host.fingerprint, token, connectTimeoutMs = 2_500).health()
+                if (health.hostId != host.id) {
+                    throw IllegalStateException("That route answers with a different workspace identity")
+                }
+                health
+            }
+        } catch (error: Throwable) {
+            if (HostAddress.isRouteMiss(error)) return null
+            throw error
+        }
+        val (route, health) = selected
         workingRoute = route
+        HostRouteStore.persistObservedRoutes(db, route, health)
         return HostApi(route, host.fingerprint, token)
     }
 

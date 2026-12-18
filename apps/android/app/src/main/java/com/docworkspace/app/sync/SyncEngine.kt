@@ -103,7 +103,7 @@ class SyncEngine(
                 // authorization still enforces the real boundary on every write.
             }
         }
-        val pushed = syncPendingLocked(force)
+        val pushed = syncPendingLocked(force, client)
         if (client == null) return pushed
         val pulled = pullChanges(client)
         val message = SyncOutcome.combinedMessage(
@@ -121,7 +121,7 @@ class SyncEngine(
         )
     }
 
-    suspend fun syncPending(force: Boolean = false): Report = gate.withLock { syncPendingLocked(force) }
+    suspend fun syncPending(force: Boolean = false): Report = gate.withLock { syncPendingLocked(force, api()) }
 
     /**
      * A draft can exist without an outbox row: the editor wrote the journal and
@@ -169,8 +169,8 @@ class SyncEngine(
         return adopted
     }
 
-    private suspend fun syncPendingLocked(force: Boolean): Report {
-        val client = api() ?: return Report(0, 0, 0, 0, "Not connected to a host")
+    private suspend fun syncPendingLocked(force: Boolean, client: HostApi?): Report {
+        if (client == null) return Report(0, 0, 0, 0, "Not connected to a host")
         // A row still marked SYNCING belongs to a process that died mid-push.
         // Its op id and frozen payload survived, and the host is idempotent on
         // that id, so it goes back on the queue unchanged.
@@ -1104,7 +1104,7 @@ class SyncEngine(
                 db.outboxDao().update(op.copy(state = "QUEUED"))
             }
         }
-        syncPendingLocked(force = true)
+        syncPendingLocked(force = true, client = api())
     }
 
     /**
