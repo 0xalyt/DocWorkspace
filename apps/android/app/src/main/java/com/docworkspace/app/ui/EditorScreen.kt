@@ -1427,6 +1427,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                     busy = versionBusy,
                     canWrite = permissionEditable,
                     canPreview = Capabilities.isText(capability),
+                    monospacePreview = capability in setOf("json", "xml"),
                     onPreview = { toggleVersionPreview(it) },
                     onRestore = { beginVersionRestore(it) },
                 )
