@@ -44,13 +44,16 @@ machine. Nothing is described as working without a pointer to evidence.
 | POST | `/v1/search` | bounded share-wide name/path plus UTF-8/PDF/Office Open XML content search with snippets, unreadable-extraction and index-completeness truth |
 | GET | `/v1/file/:id/download-info` | streaming integrity proof for ranged large download |
 | GET | `/v1/file/:id/content` | bytes, hash headers; whole response ≤64 MiB, bounded byte ranges above it |
-| POST | `/v1/ops` | replace_content / create_file / create_folder; small binary payloads |
+| POST | `/v1/ops` | replace_content / create_file / create_folder / rename / move / copy / delete; small binary payloads |
 | POST/PUT/DELETE | `/v1/uploads*` | resumable binary create staging; fsync-confirmed chunks, completion folds into normal ops |
 | POST | `/v1/replacement-uploads` | resumable binary replacement initiation carrying immutable file/base-revision intent |
 | POST | `/v1/ops/query` | settle an ambiguous op by id |
+| GET | `/v1/file/:id/versions` | retained version metadata for one authorized file |
+| GET | `/v1/version/:id` | bounded version content |
+| POST | `/v1/version/:id/restore` | idempotent version restoration with collision protection |
+| GET | `/v1/recovery/deleted` | restorable deleted-file inventory |
+| DELETE | `/v1/recovery/deleted/:id` | explicit purge of one deleted-file recovery copy |
 | GET | `/v1/conflicts` | host-side conflicts (bare JSON array) |
-
-**No endpoint exists for:** rename, move, delete, versions, restore-from-phone, subscriptions.
 
 ## 3. Data model
 
@@ -137,4 +140,3 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 4. **Snapshots are plaintext** and only on the same disk as the originals.
 5. **Protocol has no version negotiation beyond major.** `proto_version` checked at pairing only.
 6. **Large opaque replacements still copy the full file.** Resumable transport removes the 40 MiB ceiling and memory blow-up, but there is no binary delta sync: every replacement transmits the complete verified payload.
-7. **The Rust test suite cannot run as one command** because modules share a process-wide DB.

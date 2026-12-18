@@ -1,3 +1,5 @@
+> **Superseded snapshot.** This matrix was compiled on 2026-11-28 and several rows are now materially stale (including creation, rename/move/delete, background host behavior, Markdown preview, remote guidance and Android runtime evidence). Use [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), dated 2026-12-18, as the current truth table; keep this file only as historical context.
+
 # DocWorkspace — Feature Completeness Matrix
 
 Compiled 2026-11-28 from source. Class numbers follow

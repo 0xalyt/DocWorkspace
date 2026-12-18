@@ -13,7 +13,7 @@ Six documents describe the product as it is built today. If they disagree with a
 
 | Subject | Document | What it covers |
 |---|---|---|
-| What is built, and what is proven | `product/IMPLEMENTATION_STATUS.md` | commit-by-commit record: what landed, how it was verified, what could not be |
+| What is built, and what is proven | `product/IMPLEMENTATION_STATUS.md` | current evidence-oriented truth table, verification baseline and prioritized remaining product gaps |
 | Screens, navigation, acceptance criteria | `design/SCREEN_DESIGN_SPECIFICATION.md` | information architecture, per-screen structure, checkable criteria |
 | Visual language | `design/DESIGN_SYSTEM.md` | colour roles, type scale, spacing, component contracts, platform drift |
 | Motion and interaction states | `design/MOTION_AND_INTERACTION.md` | interaction inventory, motion tokens, reduced motion, measured frame timing |
