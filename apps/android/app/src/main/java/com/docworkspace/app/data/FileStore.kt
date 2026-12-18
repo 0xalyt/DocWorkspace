@@ -5,6 +5,9 @@ import com.docworkspace.app.core.DownloadProgressCodec
 import com.docworkspace.app.core.PartialDownloadName
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files as NioFiles
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 
 /**
@@ -83,27 +86,52 @@ class FileStore(context: Context) {
      * user documents. They are listed separately so storage pressure is never
      * caused by invisible partial files.
      */
-    fun partialDownloads(): List<PartialDownload> {
-        val out = mutableListOf<PartialDownload>()
+    data class ContentInventory(
+        val fileBytes: Map<String, Long>,
+        val partials: List<PartialDownload>,
+    )
+
+    /**
+     * One pass over document bytes and interrupted staging files. Cache/offline
+     * entries are flat by layout. NIO hands us type, size and modification time
+     * in one stat per file instead of File.isFile plus File.length, which
+     * matters once a phone protects tens of thousands of documents.
+     */
+    fun contentInventory(): ContentInventory {
+        val fileBytes = mutableMapOf<String, Long>()
+        val partials = mutableListOf<PartialDownload>()
         listOf(cacheDir, offlineDir).forEach { dir ->
-            dir.listFiles()?.forEach eachFile@{ file ->
-                if (!file.isFile || !file.name.startsWith(".") || !file.name.endsWith(".part")) return@eachFile
-                val progressFile = File(file.parentFile, file.name + ".progress")
-                val progress = runCatching { DownloadProgressCodec.decode(progressFile.readText()) }.getOrNull()
-                val displayName = PartialDownloadName.displayName(file.name)
-                out += PartialDownload(
-                    file = file,
-                    progressFile = progressFile,
-                    displayName = displayName,
-                    bytes = file.length(),
-                    confirmedBytes = progress?.confirmedBytes ?: 0,
-                    totalBytes = progress?.size ?: 0,
-                    resumable = progress != null,
-                    lastModified = maxOf(file.lastModified(), progressFile.lastModified()),
-                )
+            if (!dir.isDirectory) return@forEach
+            NioFiles.newDirectoryStream(dir.toPath()).use { stream ->
+                stream.forEach eachPath@{ path ->
+                    val attrs = runCatching {
+                        NioFiles.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    }.getOrNull() ?: return@eachPath
+                    if (!attrs.isRegularFile) return@eachPath
+                    val absolute = path.toAbsolutePath().toString()
+                    fileBytes[absolute] = attrs.size()
+                    val name = path.fileName?.toString() ?: return@eachPath
+                    if (!name.startsWith(".") || !name.endsWith(".part")) return@eachPath
+                    val file = path.toFile()
+                    val progressFile = File(file.parentFile, file.name + ".progress")
+                    val progress = runCatching { DownloadProgressCodec.decode(progressFile.readText()) }.getOrNull()
+                    partials += PartialDownload(
+                        file = file,
+                        progressFile = progressFile,
+                        displayName = PartialDownloadName.displayName(file.name),
+                        bytes = attrs.size(),
+                        confirmedBytes = progress?.confirmedBytes ?: 0,
+                        totalBytes = progress?.size ?: 0,
+                        resumable = progress != null,
+                        lastModified = maxOf(attrs.lastModifiedTime().toMillis(), progressFile.lastModified()),
+                    )
+                }
             }
         }
-        return out.sortedByDescending { it.lastModified }
+        return ContentInventory(
+            fileBytes = fileBytes,
+            partials = partials.sortedByDescending { it.lastModified },
+        )
     }
 
     fun deletePartialDownload(partial: PartialDownload) {
@@ -255,22 +283,6 @@ class FileStore(context: Context) {
 
     fun readText(target: File): String? =
         if (target.isFile) String(target.readBytes(), Charsets.UTF_8) else null
-
-    /**
-     * One pass over document bytes, keyed by absolute path. Offline integrity
-     * and storage accounting must share this evidence; a large offline library
-     * cannot afford several full directory walks plus one stat per row again.
-     */
-    fun contentFileSizes(): Map<String, Long> {
-        val out = mutableMapOf<String, Long>()
-        listOf(cacheDir, offlineDir).forEach { dir ->
-            if (!dir.exists()) return@forEach
-            dir.walkTopDown().forEach { file ->
-                if (file.isFile) out[file.absolutePath] = file.length()
-            }
-        }
-        return out
-    }
 
     fun sizeOf(dir: File): Long {
         if (!dir.exists()) return 0

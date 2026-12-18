@@ -42,6 +42,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -846,36 +847,43 @@ class Repository(
      */
     suspend fun statesFor(
         fileIds: Collection<String>,
-        localFilePresence: Map<String, Boolean>? = null,
+        localFilePresence: ((CacheEntry) -> Boolean?)? = null,
         entryEvidence: List<CacheEntry>? = null,
     ): Map<String, DocState> = withContext(Dispatchers.IO) {
         val wanted = fileIds.toSet()
         if (wanted.isEmpty()) return@withContext emptyMap()
         val sourceEntries = entryEvidence ?: db.cacheDao().findByIds(wanted)
         val entries = sourceEntries.filter { it.fileId in wanted }.associateBy { it.fileId }
-        val drafts = db.draftDao().all().filter { it.fileId in wanted }.associateBy { it.fileId }
         val active = setOf("QUEUED", "SYNCING", "UNKNOWN", "ACKNOWLEDGED")
-        val outbox = db.outboxDao().all()
-            .filter { it.fileId in wanted && it.state in active }
-            .groupBy { it.fileId }
-            .mapValues { (_, rows) -> rows.maxByOrNull { it.createdAt } }
-        val conflicts = db.conflictDao().open().filter { it.fileId in wanted }.map { it.fileId }.toSet()
-        val externallyChanged = db.externalEditDao().all()
-            .filter { it.fileId in wanted && it.state == ExternalEditPolicy.STATE_CHANGED }
-            .map { it.fileId }
-            .toSet()
-        val paused = syncPaused()
-        wanted.associateWith { id ->
-            resolveState(
-                entries[id],
-                drafts[id],
-                outbox[id],
-                id in conflicts,
-                id in externallyChanged,
-                false,
-                paused,
-                localFilePresence?.get(id),
-            )
+        coroutineScope {
+            val draftsDeferred = async { db.draftDao().all() }
+            val outboxDeferred = async { db.outboxDao().all() }
+            val conflictsDeferred = async { db.conflictDao().open() }
+            val externalEditsDeferred = async { db.externalEditDao().all() }
+            val pausedDeferred = async { syncPaused() }
+            val drafts = draftsDeferred.await().filter { it.fileId in wanted }.associateBy { it.fileId }
+            val outbox = outboxDeferred.await()
+                .filter { it.fileId in wanted && it.state in active }
+                .groupBy { it.fileId }
+                .mapValues { (_, rows) -> rows.maxByOrNull { it.createdAt } }
+            val conflicts = conflictsDeferred.await().filter { it.fileId in wanted }.map { it.fileId }.toSet()
+            val externallyChanged = externalEditsDeferred.await()
+                .filter { it.fileId in wanted && it.state == ExternalEditPolicy.STATE_CHANGED }
+                .map { it.fileId }
+                .toSet()
+            val paused = pausedDeferred.await()
+            wanted.associateWith { id ->
+                resolveState(
+                    entries[id],
+                    drafts[id],
+                    outbox[id],
+                    id in conflicts,
+                    id in externallyChanged,
+                    false,
+                    paused,
+                    entries[id]?.let { localFilePresence?.invoke(it) },
+                )
+            }
         }
     }
 
@@ -2613,35 +2621,56 @@ class Repository(
     )
 
     suspend fun storageStats(): StorageStats = withContext(Dispatchers.IO) {
-        val partials = files.partialDownloads()
-        val contentBytes = files.contentFileSizes()
-        fun bytesUnder(dir: File): Long {
-            val prefix = dir.absolutePath + File.separator
-            return contentBytes.filterKeys { it.startsWith(prefix) }.values.sum()
+        coroutineScope {
+            // Large offline libraries make the directory inventory and the Room
+            // read independently expensive. They only meet in the final accounting
+            // below, so they run together instead of adding their latencies one
+            // after another.
+            val inventoryDeferred = async { files.contentInventory() }
+            val copiesBytesDeferred = async { files.sizeOf(files.copiesDir) }
+            val journalBytesDeferred = async {
+                files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir) + files.sizeOf(files.externalEditDir)
+            }
+            val conflictBytesDeferred = async { files.sizeOf(files.conflictDir) }
+            val copiesDeferred = async { files.localCopies() }
+            val entriesDeferred = async { db.cacheDao().all() }
+            val freeDeferred = async { files.freeBytes() }
+
+            val inventory = inventoryDeferred.await()
+            val partials = inventory.partials
+            val contentBytes = inventory.fileBytes
+            fun partialBytesIn(dir: File): Long = partials
+                .filter { it.file.parentFile == dir }
+                .sumOf { it.bytes + it.progressFile.length() }
+            val cachePrefix = files.cacheDir.absolutePath + File.separator
+            val offlinePrefix = files.offlineDir.absolutePath + File.separator
+            var cacheTotal = 0L
+            var offlineTotal = 0L
+            contentBytes.forEach { (path, bytes) ->
+                when {
+                    path.startsWith(cachePrefix) -> cacheTotal += bytes
+                    path.startsWith(offlinePrefix) -> offlineTotal += bytes
+                }
+            }
+            val cachePartialBytes = partialBytesIn(files.cacheDir)
+            val offlinePartialBytes = partialBytesIn(files.offlineDir)
+            val copiesBytes = copiesBytesDeferred.await()
+            val journalBytes = journalBytesDeferred.await()
+            val conflictBytes = conflictBytesDeferred.await()
+            StorageStats(
+                used = cacheTotal + offlineTotal + copiesBytes + journalBytes + conflictBytes,
+                quota = secrets.storageQuotaBytes,
+                free = freeDeferred.await(),
+                cache = cacheTotal - cachePartialBytes,
+                offline = offlineTotal - offlinePartialBytes,
+                journal = journalBytes,
+                copies = copiesDeferred.await(),
+                entries = entriesDeferred.await(),
+                entryFileBytes = contentBytes,
+                partials = partials,
+                partialBytes = partials.sumOf { it.bytes + it.progressFile.length() },
+            )
         }
-        fun partialBytesIn(dir: File): Long = partials
-            .filter { it.file.parentFile == dir }
-            .sumOf { it.bytes + it.progressFile.length() }
-        val cacheTotal = bytesUnder(files.cacheDir)
-        val offlineTotal = bytesUnder(files.offlineDir)
-        val cachePartialBytes = partialBytesIn(files.cacheDir)
-        val offlinePartialBytes = partialBytesIn(files.offlineDir)
-        val copiesBytes = files.sizeOf(files.copiesDir)
-        val journalBytes = files.sizeOf(files.journalDir) + files.sizeOf(files.payloadDir) + files.sizeOf(files.externalEditDir)
-        val conflictBytes = files.sizeOf(files.conflictDir)
-        StorageStats(
-            used = cacheTotal + offlineTotal + copiesBytes + journalBytes + conflictBytes,
-            quota = secrets.storageQuotaBytes,
-            free = files.freeBytes(),
-            cache = cacheTotal - cachePartialBytes,
-            offline = offlineTotal - offlinePartialBytes,
-            journal = journalBytes,
-            copies = files.localCopies(),
-            entries = db.cacheDao().all(),
-            entryFileBytes = contentBytes,
-            partials = partials,
-            partialBytes = partials.sumOf { it.bytes + it.progressFile.length() },
-        )
     }
 
     suspend fun deletePartialDownload(partial: FileStore.PartialDownload) = withContext(Dispatchers.IO) {

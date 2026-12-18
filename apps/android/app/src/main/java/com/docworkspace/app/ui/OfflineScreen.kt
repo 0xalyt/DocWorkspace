@@ -43,6 +43,8 @@ import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.data.Repository
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -50,7 +52,6 @@ private data class IntegrityScan(
     val byFileId: Map<String, OfflineIntegrity>,
     val presentBytes: Long,
     val actualBytesByFileId: Map<String, Long>,
-    val presenceByFileId: Map<String, Boolean>,
 )
 
 private enum class OfflineGroup(val label: String, val hint: String) {
@@ -81,33 +82,49 @@ fun OfflineScreen(controller: AppController) {
     var totalBytes by remember { mutableStateOf(0L) }
 
     suspend fun reload() {
-        val stats = withContext(Dispatchers.IO) { repo.storageStats() }
-        val ops = withContext(Dispatchers.IO) { repo.pendingOps() }
-        val integrityScan = withContext(Dispatchers.IO) {
-            var presentBytes = 0L
-            val actualById = mutableMapOf<String, Long>()
-            val presenceById = mutableMapOf<String, Boolean>()
-            val byFileId = stats.entries.associate { entry ->
-                val path = File(entry.localPath).absolutePath
-                val present = stats.entryFileBytes.containsKey(path)
-                val actualBytes = stats.entryFileBytes[path] ?: 0
-                if (present) presentBytes += actualBytes
-                actualById[entry.fileId] = actualBytes
-                presenceById[entry.fileId] = present
-                entry.fileId to OfflineIntegrity.inspect(
-                    filePresent = present,
-                    actualBytes = actualBytes,
-                    recordedBytes = entry.size,
+        val (stats, ops) = coroutineScope {
+            val statsDeferred = async(Dispatchers.IO) { repo.storageStats() }
+            val opsDeferred = async(Dispatchers.IO) { repo.pendingOps() }
+            statsDeferred.await() to opsDeferred.await()
+        }
+        fun recordedSize(entry: CacheEntry): Long? {
+            stats.entryFileBytes[entry.localPath]?.let { return it }
+            val absolute = File(entry.localPath).absolutePath
+            if (absolute == entry.localPath) return null
+            return stats.entryFileBytes[absolute]
+        }
+        fun filePresent(entry: CacheEntry): Boolean = recordedSize(entry) != null
+        val (integrityScan, map) = coroutineScope {
+            val integrityDeferred = async(Dispatchers.IO) {
+                var presentBytes = 0L
+                val actualById = mutableMapOf<String, Long>()
+                val byFileId = mutableMapOf<String, OfflineIntegrity>()
+                stats.entries.forEach { entry ->
+                    val actualBytes = recordedSize(entry)
+                    val present = actualBytes != null
+                    if (present) presentBytes += actualBytes ?: 0
+                    val result = OfflineIntegrity.inspect(
+                        filePresent = present,
+                        actualBytes = actualBytes ?: 0,
+                        recordedBytes = entry.size,
+                    )
+                    // Most rows are ready. Only exceptions need maps that are
+                    // proportional to the library, not to the damage.
+                    if (result != OfflineIntegrity.READY) {
+                        byFileId[entry.fileId] = result
+                        actualById[entry.fileId] = actualBytes ?: 0
+                    }
+                }
+                IntegrityScan(byFileId, presentBytes, actualById)
+            }
+            val statesDeferred = async(Dispatchers.IO) {
+                repo.statesFor(
+                    stats.entries.map { it.fileId },
+                    localFilePresence = ::filePresent,
+                    entryEvidence = stats.entries,
                 )
             }
-            IntegrityScan(byFileId, presentBytes, actualById, presenceById)
-        }
-        val map = withContext(Dispatchers.IO) {
-            repo.statesFor(
-                stats.entries.map { it.fileId },
-                localFilePresence = integrityScan.presenceByFileId,
-                entryEvidence = stats.entries,
-            )
+            integrityDeferred.await() to statesDeferred.await()
         }
         entries = stats.entries.sortedWith(
             compareByDescending<CacheEntry> { it.pinned }.thenByDescending { it.lastAccess },
@@ -206,7 +223,7 @@ fun OfflineScreen(controller: AppController) {
         }
     }
 
-    fun groupOf(entry: CacheEntry): OfflineGroup = if (integrity[entry.fileId] != OfflineIntegrity.READY) {
+    fun groupOf(entry: CacheEntry): OfflineGroup = if ((integrity[entry.fileId] ?: OfflineIntegrity.READY) != OfflineIntegrity.READY) {
         OfflineGroup.ATTENTION
     } else when (states[entry.fileId]) {
         DocState.CONFLICT, DocState.ERROR, DocState.UNKNOWN_OUTCOME ->
@@ -390,7 +407,7 @@ fun OfflineScreen(controller: AppController) {
                         OfflineRow(
                             entry = entry,
                             state = states[entry.fileId],
-                            integrity = integrity[entry.fileId] ?: OfflineIntegrity.MISSING,
+                            integrity = integrity[entry.fileId] ?: OfflineIntegrity.READY,
                             actualBytes = integrityBytes[entry.fileId] ?: 0,
                             busy = busy,
                             onOpen = {

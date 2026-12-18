@@ -74,6 +74,23 @@ class FileStoreTest {
     }
 
     @Test
+    fun partialDownloadScanSkipsVerifiedDocumentsWithoutLosingStagingEvidence() {
+        val files = FileStore(context)
+        val ordinary = File(files.cacheDir, "ordinary-verified.bin")
+        val staging = File(files.cacheDir, ".01234567-89ab-cdef-0123-456789abcdef-note.txt.part")
+        ordinary.writeBytes(byteArrayOf(1, 2, 3))
+        staging.writeBytes(byteArrayOf(4, 5))
+
+        val partials = files.contentInventory().partials
+
+        assertEquals(1, partials.count { it.file.absolutePath == staging.absolutePath })
+        assertEquals(2L, partials.first { it.file.absolutePath == staging.absolutePath }.bytes)
+        assertFalse(partials.any { it.file.absolutePath == ordinary.absolutePath })
+        ordinary.delete()
+        staging.delete()
+    }
+
+    @Test
     fun contentFileSizesShareOnePassAndKeepZeroByteEvidence() {
         val files = FileStore(context)
         val zero = File(files.cacheDir, "size-map-zero.bin")
@@ -81,7 +98,7 @@ class FileStoreTest {
         zero.writeBytes(byteArrayOf())
         small.writeBytes(byteArrayOf(1, 2, 3))
 
-        val sizes = files.contentFileSizes()
+        val sizes = files.contentInventory().fileBytes
 
         assertTrue(sizes.containsKey(zero.absolutePath))
         assertEquals(0L, sizes[zero.absolutePath])
