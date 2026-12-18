@@ -57,14 +57,19 @@ object OfflineSummary {
     fun subtitle(pinnedCount: Int, totalCount: Int, totalBytes: Long): String {
         if (totalCount <= 0) return "Nothing kept on this phone yet"
         val bytes = StoragePolicy.formatBytes(totalBytes)
-        val copies = count(totalCount, "copy", "copies")
-        return if (pinnedCount <= 0) {
-            "No files kept offline · $copies · $bytes on this phone"
-        } else {
-            "${count(pinnedCount, "copy", "copies")} kept offline · $copies · $bytes on this phone"
+        val cachedCount = (totalCount - pinnedCount).coerceAtLeast(0)
+        val cached = count(cachedCount, "cached copy", "cached copies")
+        return when {
+            pinnedCount <= 0 -> "$cached · $bytes on this phone"
+            cachedCount <= 0 ->
+                "${count(pinnedCount, "copy", "copies")} kept offline · $bytes on this phone"
+            else ->
+                "${count(pinnedCount, "copy", "copies")} kept offline · $cached · $bytes on this phone"
         }
     }
 
-    private fun count(value: Int, singular: String, plural: String): String =
-        if (value == 1) "1 $singular" else "$value $plural"
+    private fun count(value: Int, singular: String, plural: String): String {
+        val formatted = CountFormat.grouped(value.toLong())
+        return if (value == 1) "1 $singular" else "$formatted $plural"
+    }
 }

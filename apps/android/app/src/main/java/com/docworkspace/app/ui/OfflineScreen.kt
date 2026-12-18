@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,8 +34,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docworkspace.app.core.Capabilities
+import com.docworkspace.app.core.CountFormat
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.OfflineIntegrity
+import com.docworkspace.app.core.OfflineSearch
 import com.docworkspace.app.core.OfflineSummary
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
@@ -80,6 +83,7 @@ fun OfflineScreen(controller: AppController) {
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var totalBytes by remember { mutableStateOf(0L) }
+    var query by rememberSaveable { mutableStateOf("") }
 
     suspend fun reload() {
         val (stats, ops) = coroutineScope {
@@ -235,6 +239,13 @@ fun OfflineScreen(controller: AppController) {
     }
 
     val pinnedCount = entries.count { it.pinned }
+    val visibleEntries = remember(entries, query) {
+        if (query.isBlank()) {
+            entries
+        } else {
+            entries.filter { OfflineSearch.matches(it.name, it.relPath, query) }
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -263,8 +274,17 @@ fun OfflineScreen(controller: AppController) {
             return@Column
         }
 
+        if (entries.isNotEmpty()) {
+            SearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Find offline copies",
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.Top,
         ) {
@@ -369,8 +389,21 @@ fun OfflineScreen(controller: AppController) {
                 return@LazyColumn
             }
 
+            if (visibleEntries.isEmpty()) {
+                item(key = "no-search-results") {
+                    EmptyState(
+                        icon = DocIconKind.Search,
+                        title = "No offline copies match",
+                        body = "Try a different file name or folder.",
+                        actionLabel = "Clear search",
+                        onAction = { query = "" },
+                    )
+                }
+                return@LazyColumn
+            }
+
             OfflineGroup.values().forEach { group ->
-                val rows = entries.filter { groupOf(it) == group }
+                val rows = visibleEntries.filter { groupOf(it) == group }
                 if (rows.isEmpty()) return@forEach
                 item(key = "header-${group.name}") {
                     Column(Modifier.padding(start = 6.dp, top = 12.dp, bottom = 2.dp)) {
@@ -382,7 +415,7 @@ fun OfflineScreen(controller: AppController) {
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "${rows.size}",
+                                CountFormat.grouped(rows.size.toLong()),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DocColors.Faint,
                             )
