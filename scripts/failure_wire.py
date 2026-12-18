@@ -30,8 +30,12 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 EXE = ROOT / "apps/windows/src-tauri/target/release/app.exe"
+if not EXE.exists():
+    LINUX_EXE = ROOT / "apps/windows/src-tauri/target/debug/app"
+    if LINUX_EXE.exists():
+        EXE = LINUX_EXE
 WORK = Path(tempfile.gettempdir()) / "dw-failure-wire"
 DATA = WORK / "data"
 DOCS = WORK / "docs"
@@ -269,7 +273,10 @@ def kill_app(proc):
     if proc is None:
         return
     try:
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        else:
+            proc.kill()
     except Exception:
         pass
     try:

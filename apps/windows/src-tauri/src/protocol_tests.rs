@@ -80,6 +80,56 @@ async fn send_bytes(
     (status, headers, bytes)
 }
 
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_copy_is_complete_or_absent() {
+    let data_dir = test_data_dir("folder-copy-atomicity");
+    let root_dir = data_dir.join("shared");
+    std::fs::create_dir_all(root_dir.join("Source/Nested")).unwrap();
+    std::fs::write(root_dir.join("Source/report.txt"), b"quarterly").unwrap();
+    std::fs::write(root_dir.join("Source/Nested/detail.txt"), b"detail").unwrap();
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+
+    let copied = index::copy_entry(&root.root_id, "Source", "", "Copied").unwrap();
+    assert_eq!(copied.rel_path, "Copied");
+    assert_eq!(std::fs::read(root_dir.join("Copied/report.txt")).unwrap(), b"quarterly");
+    assert_eq!(std::fs::read(root_dir.join("Copied/Nested/detail.txt")).unwrap(), b"detail");
+    assert!(
+        !std::fs::read_dir(&root_dir).unwrap().any(|entry| {
+            entry.unwrap().file_name().to_string_lossy().starts_with(".docworkspace-copy-")
+        }),
+        "a successful copy leaves no hidden staging folder"
+    );
+
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(root_dir.join("Linked")).unwrap();
+        std::fs::write(root_dir.join("Linked/normal.txt"), b"normal").unwrap();
+        std::fs::write(data_dir.join("outside-secret.txt"), b"outside").unwrap();
+        std::os::unix::fs::symlink(
+            data_dir.join("outside-secret.txt"),
+            root_dir.join("Linked/secret-link"),
+        )
+        .unwrap();
+
+        let error = match index::copy_entry(&root.root_id, "Linked", "", "Linked copy") {
+            Ok(_) => panic!("a folder containing a link must not be copied"),
+            Err(error) => error,
+        };
+        assert!(
+            format!("{error:#}").contains("Links inside folders are not copied"),
+            "unexpected error: {error:#}"
+        );
+        assert!(!root_dir.join("Linked copy").exists(), "a refused recursive copy leaves no partial target");
+        assert!(
+            !std::fs::read_dir(&root_dir).unwrap().any(|entry| {
+                entry.unwrap().file_name().to_string_lossy().starts_with(".docworkspace-copy-")
+            }),
+            "a refused recursive copy removes its staging folder"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn files_inventory_follows_a_stable_path_cursor() {
     let data_dir = test_data_dir("inventory-pagination");

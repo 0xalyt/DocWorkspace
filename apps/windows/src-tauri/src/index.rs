@@ -1039,7 +1039,7 @@ pub fn copy_entry(
         anyhow::bail!("A copy named {new_name} already exists in that folder.");
     }
     if source.is_dir() {
-        copy_dir_recursive(&source, &target)?;
+        copy_dir_atomically(&source, &target)?;
     } else {
         std::fs::copy(&source, &target)
             .context("Windows refused the copy. The file may be open in another app.")?;
@@ -1057,13 +1057,42 @@ pub fn copy_entry(
     })
 }
 
+/// Build a folder copy beside its destination first. The public target appears
+/// only after the recursive copy succeeds, so a failed copy cannot masquerade
+/// as a smaller complete duplicate. The staging name is hidden and therefore
+/// ignored by the workspace scan; an interrupted process may leave it behind,
+/// but never under the user's chosen copy name.
+fn copy_dir_atomically(source: &Path, target: &Path) -> Result<()> {
+    let parent = target.parent().context("That copy has no parent folder.")?;
+    let staging = parent.join(format!(".docworkspace-copy-{}", uuid::Uuid::now_v7()));
+    let copied = copy_dir_recursive(source, &staging);
+    if let Err(error) = copied {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if target.exists() {
+        let _ = std::fs::remove_dir_all(&staging);
+        anyhow::bail!("A copy named {} appeared while the folder was being copied.", target.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+    }
+    if let Err(error) = std::fs::rename(&staging, target) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error).context("Windows refused to finish the copied folder.");
+    }
+    util::flush_dir(parent);
+    Ok(())
+}
+
 fn copy_dir_recursive(source: &Path, target: &Path) -> Result<()> {
     std::fs::create_dir(target).context("Windows refused to create the copied folder.")?;
     for entry in std::fs::read_dir(source).context("The folder cannot be read.")? {
         let entry = entry.context("The folder cannot be read.")?;
+        let file_type = entry.file_type().context("A file in that folder cannot be identified.")?;
+        if file_type.is_symlink() {
+            anyhow::bail!("Links inside folders are not copied. Copy the real item instead.");
+        }
         let from = entry.path();
         let to = target.join(entry.file_name());
-        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+        if file_type.is_dir() {
             copy_dir_recursive(&from, &to)?;
         } else {
             std::fs::copy(&from, &to).context("Windows refused to copy a file in that folder.")?;

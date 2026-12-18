@@ -51,12 +51,13 @@ Talks to the shipping binary over real TLS 1.3 the way the Android client does: 
 ## `failure_wire.py` — failure injection over the real protocol
 
 ```bash
-python scripts/failure_wire.py  # host must already be running
+cargo build --manifest-path apps/windows/src-tauri/Cargo.toml
+python scripts/failure_wire.py
 ```
 
-Attacks the transport and the process rather than the ledger: a reply lost after the host committed, a request cut mid-body, a reply delayed past the phone's patience, the host killed with a request in flight, a certificate that no longer matches the pin. The in-process version of these lives behind `cargo test --release -- --ignored`.
+Attacks the transport and the process rather than the ledger: a reply lost after the host committed, a request cut mid-body, a reply delayed past the phone's patience, the host killed with a request in flight, a certificate that no longer matches the pin. The harness starts and kills its own isolated host on Windows (`target/release/app.exe`) or Linux/macOS (`target/debug/app` when the Windows-named binary is absent). The in-process version of these lives behind `cargo test failure_injection_suite -- --ignored`.
 
-**Caution:** this one kills the host process on purpose. Do not point it at a host someone is using.
+**Caution:** this one kills the host processes it starts on purpose. Do not run it while another test host is using the same port range.
 
 ---
 
