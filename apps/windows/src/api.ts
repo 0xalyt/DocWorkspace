@@ -20,6 +20,7 @@ import type {
   FolderRestoreResult,
   GrantReport,
   HostInfo,
+  ImageThumbnail,
   IndexState,
   PairingSession,
   PowerState,
@@ -117,6 +118,10 @@ export const moveEntry = (rootId: string, relPath: string, destDir: string) =>
   invoke<EntryChange>('move_entry', { rootId, relPath, destDir });
 export const deleteEntry = (rootId: string, relPath: string) =>
   invoke<DeleteResult>('delete_entry', { rootId, relPath });
+
+/** Small derived JPEG for one indexed image row; never authoritative document bytes. */
+export const imageThumbnail = (fileId: string) =>
+  invoke<ImageThumbnail>('image_thumbnail', { fileId });
 
 export const readDocument = (fileId: string) =>
   invoke<DocumentView>('read_document', { fileId });

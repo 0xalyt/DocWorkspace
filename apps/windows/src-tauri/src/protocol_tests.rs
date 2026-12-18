@@ -471,6 +471,19 @@ async fn image_thumbnail_is_derived_small_and_authorized() {
     assert_eq!(&bytes[..2], &[0xff, 0xd8]);
     assert!(bytes.len() < 40_000, "a 640x320 flat test image should compress to a small thumbnail");
 
+    // The local Windows interface uses the same immutable byte snapshot and
+    // index-hash proof, just returned as base64 for the WebView rather than as
+    // an HTTP body.
+    let local = crate::commands::image_thumbnail(image_id.clone())
+        .await
+        .expect("local thumbnail command renders");
+    assert_eq!(local["width"], 192);
+    assert_eq!(local["height"], 96);
+    let local_jpeg = base64::engine::general_purpose::STANDARD
+        .decode(local["jpeg_base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&local_jpeg[..2], &[0xff, 0xd8]);
+
     // A write after the index scan must not be turned into a trusted preview.
     image::RgbImage::from_pixel(320, 320, image::Rgb([200, 20, 20]))
         .save(root_dir.join("photo.png"))
@@ -486,6 +499,7 @@ async fn image_thumbnail_is_derived_small_and_authorized() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(crate::commands::image_thumbnail(image_id.clone()).await.is_err());
 
     image::RgbImage::from_pixel(640, 320, image::Rgb([30, 90, 160]))
         .save(root_dir.join("photo.png"))

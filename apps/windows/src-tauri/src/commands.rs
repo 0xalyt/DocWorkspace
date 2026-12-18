@@ -1,7 +1,8 @@
+use base64::Engine as _;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{auto_backup, backup, db, diagnostics, editor_journal, identity, index, ops, power, recovery, util, versions, SERVER_PORT};
+use crate::{auto_backup, backup, db, diagnostics, editor_journal, identity, index, ops, power, recovery, thumbs, util, versions, SERVER_PORT};
 use crate::index::HOST_DEVICE_ID;
 
 #[derive(Serialize)]
@@ -437,6 +438,40 @@ pub fn share_files(root_id: String) -> Result<serde_json::Value, String> {
             "mime": index::mime_for(&file.name),
             "missing": false
         })).collect::<Vec<_>>()
+    }))
+}
+
+/// Bounded derived preview for the local Windows file rows. It uses the same
+/// byte snapshot/hash rule as the phone thumbnail API; the preview is never a
+/// substitute for the document's verified bytes.
+#[tauri::command]
+pub async fn image_thumbnail(file_id: String) -> Result<serde_json::Value, String> {
+    let file = index::file_row(&file_id).ok_or_else(|| "File not found.".to_string())?;
+    if file.deleted {
+        return Err("This file was deleted or moved.".to_string());
+    }
+    if index::capability_for(&file.name) != "image" {
+        return Err("This file is not a supported image preview.".to_string());
+    }
+    let path = index::resolve_read_target(&file.root_id, &file.rel_path).map_err(|e| format!("{e:#}"))?;
+    let _permit = thumbs::render_permits()
+        .acquire()
+        .await
+        .map_err(|_| "Thumbnail rendering is unavailable.".to_string())?;
+    let expected_hash = file.content_hash.clone();
+    let rendered = tauri::async_runtime::spawn_blocking(move || thumbs::render_thumbnail(&path))
+        .await
+        .map_err(|error| format!("Thumbnail rendering stopped: {error}"))?
+        .map_err(|error| format!("Could not render this image preview: {error:?}"))?;
+    if rendered.source_hash != expected_hash {
+        return Err("This image changed on disk while its preview was being checked. Scan again before trusting the row.".to_string());
+    }
+    Ok(json!({
+        "rev": file.rev,
+        "width": rendered.width,
+        "height": rendered.height,
+        "source_size": file.size,
+        "jpeg_base64": base64::engine::general_purpose::STANDARD.encode(rendered.bytes),
     }))
 }
 

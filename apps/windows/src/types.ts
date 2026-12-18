@@ -432,6 +432,15 @@ export interface ActivityData {
   recovery: RecoveryReport;
 }
 
+
+export interface ImageThumbnail {
+  rev: number;
+  width: number;
+  height: number;
+  source_size: number;
+  jpeg_base64: string;
+}
+
 export interface ServerStatus {
   running: boolean;
   port: number;

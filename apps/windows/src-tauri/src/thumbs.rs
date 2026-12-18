@@ -1,15 +1,24 @@
 //! Bounded host-side image thumbnails.
 //!
-//! A phone row needs a few dozen pixels, not the original multi-megabyte
-//! image. Rendering on the host preserves the on-demand architecture: browsing
-//! transfers a small derived preview while the verified original remains the
-//! only document bytes Android ever treats as authoritative.
+//! A file row needs a few dozen pixels, not the original multi-megabyte image.
+//! Rendering on the host preserves the on-demand architecture: browsing uses a
+//! small derived preview while the verified original remains the only document
+//! bytes either interface ever treats as authoritative.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub const THUMBNAIL_EDGE: u32 = 192;
 pub const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_SOURCE_PIXELS: u64 = 64_000_000;
+
+/// Host decode work is serialized across the phone API and the local Windows
+/// interface. A folder full of large images must not turn preview rendering
+/// into concurrent multi-hundred-megabyte decode spikes.
+pub(crate) fn render_permits() -> &'static tokio::sync::Semaphore {
+    static PERMITS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    PERMITS.get_or_init(|| tokio::sync::Semaphore::new(1))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThumbError {
