@@ -7,8 +7,12 @@ not independently.
 
 ## Transport
 
-- HTTPS only, TLS 1.3, self-signed host certificate pinned by fingerprint at
-  pairing. There is no cleartext fallback and no "trust any certificate" path.
+- HTTPS only, TLS 1.3 preferred with TLS 1.2 retained for older supported
+  Android TLS stacks, using a self-signed host certificate pinned by fingerprint
+  at pairing. There is no cleartext fallback and no "trust any certificate" path.
+- ALPN prefers HTTP/2 and keeps HTTP/1.1 as a required compatibility fallback.
+  Transport choice never changes authentication, status codes, revisions or byte
+  integrity rules.
 - `Authorization` header carries the per-device token issued at pairing. A
   missing or unknown token is `401 UNAUTHORIZED`; a known but revoked device is
   `401` with `code: "DEVICE_REVOKED"` so the client can stop retrying and say so.

@@ -14,7 +14,7 @@
 use axum::body::Body;
 use base64::Engine as _;
 use hyper::Request;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -186,6 +186,61 @@ impl Client {
 fn journey_test_lock() -> &'static tokio::sync::Mutex<()> {
     static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// ALPN negotiates HTTP/2, and one pinned connection carries concurrent
+/// requests. This is the transport behavior Android relies on when thumbnails,
+/// freshness probes and document metadata overlap.
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_http2_multiplexes_health_requests() {
+    let _guard = journey_test_lock().lock().await;
+    let port = server::start().await.expect("host server starts");
+    let cert = identity::get().cert_der.clone();
+    let mut config = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PinnedCert(cert)))
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("host port is reachable");
+    let tls = connector
+        .connect(ServerName::try_from("localhost").unwrap(), tcp)
+        .await
+        .expect("TLS handshake with the pinned certificate");
+    assert_eq!(
+        tls.get_ref().1.alpn_protocol(),
+        Some(b"h2".as_slice()),
+        "the host must prefer HTTP/2 when the client offers it"
+    );
+
+    let (mut sender, connection) = hyper::client::conn::http2::handshake(
+        TokioExecutor::new(),
+        TokioIo::new(tls),
+    )
+    .await
+    .expect("HTTP/2 handshake over TLS");
+    let _task = tokio::spawn(async move {
+        let _ = connection.await;
+    });
+
+    let mut second_sender = sender.clone();
+    let first = sender.send_request(
+        Request::builder()
+            .uri("http://localhost/v1/health")
+            .body(Body::empty())
+            .unwrap(),
+    );
+    let second = second_sender.send_request(
+        Request::builder()
+            .uri("http://localhost/v1/health")
+            .body(Body::empty())
+            .unwrap(),
+    );
+    let (first, second) = tokio::try_join!(first, second).expect("concurrent HTTP/2 responses");
+    assert_eq!(first.status().as_u16(), 200);
+    assert_eq!(second.status().as_u16(), 200);
 }
 
 fn insert_pairing_code(code: &str) {
