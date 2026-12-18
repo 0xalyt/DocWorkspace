@@ -594,6 +594,37 @@ describe('Files workspace', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'site-photo.png' })).toBeNull());
   });
 
+  it('moves between visible images with buttons and arrow keys', async () => {
+    const first = { ...photo, file_id: 'file-nav-one', rel_path: 'nav-one.png', name: 'nav-one.png' };
+    const second = { ...photoTwo, file_id: 'file-nav-two', rel_path: 'nav-two.png', name: 'nav-two.png' };
+    api.listDir.mockResolvedValue([first, second]);
+    api.imageThumbnail.mockImplementation((fileId: string) =>
+      Promise.resolve({
+        rev: 1,
+        width: 960,
+        height: 640,
+        source_size: 2400,
+        jpeg_base64: fileId === 'file-nav-one' ? 'Zmlyc3Q=' : 'c2Vjb25k',
+      }),
+    );
+    renderBrowse();
+
+    fireEvent.doubleClick(await screen.findByRole('row', { name: /nav-one\.png/ }, FIND));
+    let dialog = await screen.findByRole('dialog', { name: 'nav-one.png' }, FIND);
+    expect(within(dialog).getByText('Image 1 of 2 ·', { exact: false })).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Previous image' }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next image' }));
+    dialog = await screen.findByRole('dialog', { name: 'nav-two.png' }, FIND);
+    await waitFor(() => expect(api.imageThumbnail).toHaveBeenCalledWith('file-nav-two', 1280));
+    const secondPreview = await within(dialog).findByAltText('Preview of nav-two.png', {}, FIND);
+    expect((secondPreview as HTMLImageElement).src).toContain('c2Vjb25k');
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    dialog = await screen.findByRole('dialog', { name: 'nav-one.png' }, FIND);
+    expect(within(dialog).getByText('Image 1 of 2 ·', { exact: false })).toBeTruthy();
+  });
+
   it('shows an honest viewer failure instead of a permanent spinner', async () => {
     api.listDir.mockResolvedValue([photoTwo]);
     api.openExternal.mockResolvedValue(undefined);

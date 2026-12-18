@@ -301,10 +301,20 @@ function DetailsImagePreview({ entry }: { entry: Entry }) {
  * hash-checked; opening the original in another app remains an explicit action. */
 function ImageViewerDialog({
   entry,
+  position,
+  canPrevious,
+  canNext,
+  onPrevious,
+  onNext,
   onClose,
   onOpenExternal,
 }: {
   entry: Entry;
+  position: { index: number; total: number } | null;
+  canPrevious: boolean;
+  canNext: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
   onClose: () => void;
   onOpenExternal: () => void;
 }) {
@@ -314,6 +324,20 @@ function ImageViewerDialog({
   useEffect(() => {
     setZoomed(false);
   }, [entry.file_id, entry.rev]);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowLeft' && canPrevious) {
+        event.preventDefault();
+        onPrevious();
+      } else if (event.key === 'ArrowRight' && canNext) {
+        event.preventDefault();
+        onNext();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [canNext, canPrevious, onNext, onPrevious]);
 
   return (
     <Dialog
@@ -360,8 +384,29 @@ function ImageViewerDialog({
             <span>Rendering the verified preview…</span>
           </div>
         )}
+        {position && position.total > 1 ? (
+          <>
+            <button
+              className="image-viewer-nav is-previous"
+              aria-label="Previous image"
+              disabled={!canPrevious}
+              onClick={onPrevious}
+            >
+              ‹
+            </button>
+            <button
+              className="image-viewer-nav is-next"
+              aria-label="Next image"
+              disabled={!canNext}
+              onClick={onNext}
+            >
+              ›
+            </button>
+          </>
+        ) : null}
       </div>
       <p className="small faint image-viewer-note">
+        {position && position.total > 1 ? `Image ${position.index + 1} of ${position.total} · ` : ''}
         Derived preview · revision {entry.rev} · {formatBytes(entry.size)}. The original file is unchanged.
       </p>
     </Dialog>
@@ -1150,6 +1195,15 @@ export function Browse({
     });
   }, [searchEntries, filter, query, shareSearching, sort, contentSearchActive]);
 
+  const imageSequence = useMemo(
+    () =>
+      visible.filter(
+        (entry) =>
+          entry.kind === 'file' && entry.capability === 'image' && !entry.missing && Boolean(entry.file_id),
+      ),
+    [visible],
+  );
+
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedEntries = useMemo(
     () => visible.filter((entry) => selectedSet.has(entry.rel_path)),
@@ -1159,6 +1213,25 @@ export function Browse({
     () => visible.find((entry) => entry.rel_path === primary) ?? null,
     [primary, visible],
   );
+  const navigateImage = useCallback(
+    (delta: -1 | 1) => {
+      setViewingImage((current) => {
+        if (!current) return current;
+        const index = imageSequence.findIndex((entry) => entry.rel_path === current.rel_path);
+        if (index < 0) return current;
+        return imageSequence[index + delta] ?? current;
+      });
+    },
+    [imageSequence],
+  );
+  const previousImage = useCallback(() => navigateImage(-1), [navigateImage]);
+  const nextImage = useCallback(() => navigateImage(1), [navigateImage]);
+  const viewingImageIndex = viewingImage
+    ? imageSequence.findIndex((entry) => entry.rel_path === viewingImage.rel_path)
+    : -1;
+  const viewingImagePosition =
+    viewingImageIndex >= 0 ? { index: viewingImageIndex, total: imageSequence.length } : null;
+
   const currentRoot = roots.find((root) => root.root_id === rootId) ?? null;
   const editableRoot = Boolean(
     currentRoot && currentRoot.access_mode === 'EDIT' && !currentRoot.paused && !currentRoot.missing,
@@ -2496,6 +2569,11 @@ export function Browse({
       {viewingImage ? (
         <ImageViewerDialog
           entry={viewingImage}
+          position={viewingImagePosition}
+          canPrevious={viewingImageIndex > 0}
+          canNext={viewingImageIndex >= 0 && viewingImageIndex < imageSequence.length - 1}
+          onPrevious={previousImage}
+          onNext={nextImage}
           onClose={() => setViewingImage(null)}
           onOpenExternal={() => {
             if (!viewingImage.file_id) return;
