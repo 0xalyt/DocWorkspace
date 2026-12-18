@@ -1,6 +1,6 @@
 # Remote access — how the phone reaches the PC from other networks
 
-Status: **LAN + address learning, local discovery and network-change reprobing are runtime-verified. Multi-route pairing is implemented. Background route fallback is implemented; worker internals remain untested. Anywhere access is not claimed.**
+Status: **LAN + address learning, local discovery, network-change reprobing and parallel read-only route failover are runtime-verified. Multi-route pairing is implemented. Background route fallback is implemented; worker internals remain untested. Anywhere access is not claimed.**
 This note states what is built, what is not built, and what must be true
 before anyone may say the phone reaches the PC from anywhere.
 
@@ -25,10 +25,11 @@ can never silently trust a different machine.
    list is shown in the Windows app under Devices → Connection details.
 2. **The phone stores an ordered route list** (Room `hosts.routes`,
    migration 5→6). The pairing QR now carries every interface the PC reports,
-   and Android tries those routes in order while requiring the same pinned
-   certificate. Private-overlay candidates are ordered immediately after the
-   PC's primary route so an away-from-home phone does not walk every stale LAN
-   interface first. Pairing also saves the routes from the first health reply.
+   and Android races read-only health probes across those routes while requiring
+   the same pinned certificate, so a dead lead route does not delay a fast
+   private-network answer. Private-overlay candidates are ordered immediately
+   after the PC's primary route as a preference, not a correctness rule.
+   Pairing also saves the routes from the first health reply.
    The user can type a new address in Settings; it becomes the first route and
    the old routes stay behind it.
 3. **Per-request fallback for one-shot calls.** Browse (roots, tree),
@@ -39,17 +40,20 @@ can never silently trust a different machine.
 4. **Route learning.** A successful health probe merges the PC's reported
    `urls` into the stored list, so a new overlay address is learned
    without re-pairing.
-5. **Honest stopping.** A failure that proves the PC was reached — wrong
-   certificate, refused certificate, HTTP refusal from the host itself —
-   stops fallback at once and is reported as itself. Only
-   "this address did not answer" moves to the next route.
+5. **Honest failure.** A failure that proves an endpoint was reached — wrong
+   certificate, refused certificate, HTTP refusal from the host itself — is
+   preserved and reported when no route succeeds. It does not cancel another
+   route that completes the pinned authenticated probe, because a stale
+   address can later belong to an unrelated endpoint. Operation fallback
+   remains ordered and single-shot; only read-only probes race.
 6. **Bulk passes use one client.** Sync and share-keep passes take one
    client for the route that last answered. This keeps the outbox rules
    intact: a push that was never sent stays `QUEUED` (not ambiguous), and
    an ambiguous push is settled by querying the PC, never by guessing.
-7. **Background sync chooses a route before the pass.** The worker probes
-   the saved routes instead of blindly using the stale primary. The pass
-   itself still uses one client, preserving the outcome semantics above.
+7. **Background sync chooses a route before the pass.** The worker races
+   read-only probes across the saved routes instead of blindly using the stale
+   primary or waiting behind it. The pass itself still uses one client,
+   preserving the outcome semantics above.
 8. **Network changes reprobe immediately.** Android listens for network
    transitions, checks the pinned host with an authenticated request, and
    queues sync rather than waiting for the next periodic pass.

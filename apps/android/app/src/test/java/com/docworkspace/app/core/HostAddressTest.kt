@@ -185,6 +185,54 @@ class HostAddressTest {
     }
 
     @Test
+    fun concurrentProbeDoesNotWaitBehindADeadLeadRoute() {
+        val started = System.nanoTime()
+        val (route, value) = HostAddress.firstRouteConcurrent(
+            listOf("https://dead.example:47821", "https://private.example:47821"),
+        ) { candidate ->
+            if (candidate.contains("dead")) {
+                Thread.sleep(500)
+                throw ConnectException("refused")
+            }
+            Thread.sleep(50)
+            "answered"
+        }
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals("https://private.example:47821", route)
+        assertEquals("answered", value)
+        assertTrue("parallel probe took ${elapsedMs}ms", elapsedMs < 350)
+    }
+
+    @Test
+    fun concurrentProbeDoesNotLetAFastWrongCertificateHideAValidRoute() {
+        val (route, value) = HostAddress.firstRouteConcurrent(
+            listOf("https://stale.example:47821", "https://valid.example:47821"),
+        ) { candidate ->
+            if (candidate.contains("stale")) throw IOException("host certificate fingerprint mismatch")
+            Thread.sleep(80)
+            "valid answer"
+        }
+        assertEquals("https://valid.example:47821", route)
+        assertEquals("valid answer", value)
+    }
+
+    @Test
+    fun concurrentProbeReportsTheMostInformativeFailureWhenNothingAnswers() {
+        try {
+            HostAddress.firstRouteConcurrent(
+                listOf("https://wrong.example:47821", "https://dead.example:47821"),
+            ) { candidate ->
+                if (candidate.contains("wrong")) throw IOException("host certificate fingerprint mismatch")
+                Thread.sleep(60)
+                throw ConnectException("refused")
+            }
+            fail("expected the certificate failure")
+        } catch (e: IOException) {
+            assertTrue(e.message.orEmpty().contains("fingerprint"))
+        }
+    }
+
+    @Test
     fun routeKindsDistinguishLanOverlayAndCustomRoutes() {
         assertEquals(
             HostAddress.RouteKind.LOCAL_NETWORK,

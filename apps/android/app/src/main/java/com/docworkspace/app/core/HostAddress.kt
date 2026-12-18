@@ -3,6 +3,12 @@ package com.docworkspace.app.core
 import java.io.IOException
 import java.net.Inet6Address
 import java.io.InterruptedIOException
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Callable
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Parsing for the address the phone uses to reach its PC.
@@ -13,9 +19,10 @@ import java.io.InterruptedIOException
  * rather than silently upgraded.
  *
  * A PC answers on several addresses at once (LAN, then any private overlay),
- * so the phone stores the full list as routes and tries them in order. The
- * practice of a single saved address is what made "same PC, other network"
- * fail until the user knew to edit it by hand.
+ * so the phone stores the full list as routes. Read-only probes may race them
+ * while operations still use one selected route; the practice of a single
+ * saved address is what made "same PC, other network" fail until the user
+ * knew to edit it by hand.
  */
 object HostAddress {
     const val DEFAULT_PORT = 47821
@@ -264,5 +271,69 @@ object HostAddress {
             }
         }
         throw last ?: IOException("No address is saved for this PC.")
+    }
+
+    private class ProbeOutcome<T>(
+        val index: Int,
+        val route: String,
+        val value: T?,
+        val error: Throwable?,
+    )
+
+    private val probeExecutor: ThreadPoolExecutor = ThreadPoolExecutor(
+        4,
+        4,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(),
+        ThreadFactory { runnable ->
+            Thread(runnable, "docworkspace-route-probe").apply { isDaemon = true }
+        },
+    ).apply { allowCoreThreadTimeOut(true) }
+
+    /**
+     * Races read-only route probes and returns the first success. This is only
+     * for safe probes such as health/roots: never pass an operation whose
+     * repetition would be harmful, because losing probes may already be in
+     * flight when a winner answers. The ordered route list remains a preference,
+     * not a correctness rule — every accepted probe is still pinned to the same
+     * certificate — so a fast private-network answer need not wait behind a
+     * dead LAN address.
+     *
+     * If no route succeeds, the earliest non-route-miss in the caller's order
+     * wins because it is the most informative truth; otherwise the last ordered
+     * miss is rethrown, matching [firstRoute].
+     */
+    fun <T> firstRouteConcurrent(routes: List<String>, call: (String) -> T): Pair<String, T> {
+        if (routes.size <= 1) return firstRoute(routes, call)
+        val completions = ArrayBlockingQueue<ProbeOutcome<T>>(routes.size)
+        val futures = routes.mapIndexed { index, route ->
+            probeExecutor.submit(
+                Callable {
+                    try {
+                        completions.put(ProbeOutcome(index, route, call(route), null))
+                    } catch (error: Throwable) {
+                        completions.put(ProbeOutcome(index, route, null, error))
+                    }
+                },
+            )
+        }
+        try {
+            val failures = arrayOfNulls<Throwable>(routes.size)
+            repeat(routes.size) {
+                val outcome = completions.take()
+                if (outcome.error == null) {
+                    futures.forEach { it.cancel(false) }
+                    @Suppress("UNCHECKED_CAST")
+                    return outcome.route to outcome.value as T
+                }
+                failures[outcome.index] = outcome.error
+            }
+            val failuresInOrder = failures.filterNotNull()
+            failuresInOrder.firstOrNull { !isRouteMiss(it) }?.let { throw it }
+            throw failuresInOrder.lastOrNull() ?: IOException("No address is saved for this PC.")
+        } finally {
+            futures.forEach { it.cancel(false) }
+        }
     }
 }

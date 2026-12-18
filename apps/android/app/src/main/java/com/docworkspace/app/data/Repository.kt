@@ -64,6 +64,9 @@ sealed class ConnectionProbe {
     data class Unreachable(val failure: HostFailure) : ConnectionProbe()
 }
 
+/** Carries the route behind an authenticated refusal through the parallel probe race. */
+private class RouteRefusal(val route: String, val failure: Throwable) : Exception(failure)
+
 
 /** How a manually entered route fared when it was saved. */
 data class RouteAddition(
@@ -229,7 +232,7 @@ class Repository(
         val token = secrets.token(host.id) ?: return null
         val routes = orderedRoutes(host)
         val selected = try {
-            HostAddress.firstRoute(routes) { route ->
+            HostAddress.firstRouteConcurrent(routes) { route ->
                 val health = HostApi(route, host.fingerprint, token, connectTimeoutMs = 2_500).health()
                 if (health.hostId != host.id) {
                     throw IllegalStateException("That route answers with a different workspace identity")
@@ -294,7 +297,7 @@ class Repository(
             if (lead != null && lead in routes) listOf(lead) + routes.filter { it != lead } else routes
         }
         val (route, health) = try {
-            HostAddress.firstRoute(first) { r -> clientFor(host, r, token.orEmpty()).health() }
+            HostAddress.firstRouteConcurrent(first) { r -> clientFor(host, r, token.orEmpty()).health() }
         } catch (error: Throwable) {
             if (HostAddress.isRouteMiss(error)) null else throw error
         } ?: return@withContext null
@@ -336,29 +339,43 @@ class Repository(
         val token = secrets.token(host.id).orEmpty()
         val routes = orderedRoutes(host)
         var lastMiss: Throwable? = null
-        for (route in routes) {
-            try {
-                val client = HostApi(route, host.fingerprint, token, connectTimeoutMs = 2_500)
-                val health = client.health()
-                // Authenticate once per probe. This catches revocation and bad
-                // device credentials without turning every browse request into
-                // an extra round trip.
-                client.roots()
-                workingRoute = route
-                if (route != host.baseUrl || health.urls.isNotEmpty()) {
-                    HostRouteStore.persistObservedRoutes(db, route, health)
+        // Health and roots are read-only, so they may race. The first
+        // authenticated answer wins instead of waiting behind a dead LAN route;
+        // losing probes cannot write or consume anything.
+        val answered = try {
+            HostAddress.firstRouteConcurrent(routes) { route ->
+                try {
+                    val client = HostApi(route, host.fingerprint, token, connectTimeoutMs = 2_500)
+                    val health = client.health()
+                    // Authenticate once per probe. This catches revocation and bad
+                    // device credentials without turning every browse request into
+                    // an extra round trip.
+                    client.roots()
+                    health
+                } catch (error: Throwable) {
+                    if (HostAddress.isRouteMiss(error)) throw error
+                    throw RouteRefusal(route, error)
                 }
-                val routeMeta = HostAddress.decodeRouteMeta(host.routeMeta) + HostRouteStore.healthRouteMeta(health)
-                if (HostAddress.routeKind(route, routeMeta[route]) == HostAddress.RouteKind.PRIVATE_OVERLAY) {
-                    recordRemoteAccessProofIfCurrent(host.id, route)
-                }
-                return@withContext ConnectionProbe.Online(route, health)
-            } catch (error: Throwable) {
-                if (!HostAddress.isRouteMiss(error)) {
-                    return@withContext ConnectionProbe.Refused(route, HostFailure.from(error))
-                }
-                lastMiss = error
             }
+        } catch (error: Throwable) {
+            if (error is RouteRefusal) {
+                return@withContext ConnectionProbe.Refused(error.route, HostFailure.from(error.failure))
+            }
+            if (!HostAddress.isRouteMiss(error)) throw error
+            lastMiss = error
+            null
+        }
+        if (answered != null) {
+            val (route, health) = answered
+            workingRoute = route
+            if (route != host.baseUrl || health.urls.isNotEmpty()) {
+                HostRouteStore.persistObservedRoutes(db, route, health)
+            }
+            val routeMeta = HostAddress.decodeRouteMeta(host.routeMeta) + HostRouteStore.healthRouteMeta(health)
+            if (HostAddress.routeKind(route, routeMeta[route]) == HostAddress.RouteKind.PRIVATE_OVERLAY) {
+                recordRemoteAccessProofIfCurrent(host.id, route)
+            }
+            return@withContext ConnectionProbe.Online(route, health)
         }
         ConnectionProbe.Unreachable(
             HostFailure(
@@ -604,7 +621,7 @@ class Repository(
                 // The one-time pairing code is then sent exactly once: a network
                 // failure after that point must never be retried on another
                 // route as if the first PC could not have consumed it.
-                val (url, probed) = HostAddress.firstRoute(routes) { probe(it) }
+                val (url, probed) = HostAddress.firstRouteConcurrent(routes) { probe(it) }
                 routeSelected = true
                 val (client, health) = probed
                 val previous = db.hostDao().first()
