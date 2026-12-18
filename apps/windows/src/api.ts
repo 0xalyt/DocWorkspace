@@ -119,9 +119,9 @@ export const moveEntry = (rootId: string, relPath: string, destDir: string) =>
 export const deleteEntry = (rootId: string, relPath: string) =>
   invoke<DeleteResult>('delete_entry', { rootId, relPath });
 
-/** Small derived JPEG for one indexed image row; never authoritative document bytes. */
-export const imageThumbnail = (fileId: string) =>
-  invoke<ImageThumbnail>('image_thumbnail', { fileId });
+/** Bounded derived JPEG for one indexed image; never authoritative document bytes. */
+export const imageThumbnail = (fileId: string, edge = 192) =>
+  invoke<ImageThumbnail>('image_thumbnail', { fileId, edge });
 
 export const readDocument = (fileId: string) =>
   invoke<DocumentView>('read_document', { fileId });

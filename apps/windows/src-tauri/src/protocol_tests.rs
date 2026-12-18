@@ -474,7 +474,7 @@ async fn image_thumbnail_is_derived_small_and_authorized() {
     // The local Windows interface uses the same immutable byte snapshot and
     // index-hash proof, just returned as base64 for the WebView rather than as
     // an HTTP body.
-    let local = crate::commands::image_thumbnail(image_id.clone())
+    let local = crate::commands::image_thumbnail(image_id.clone(), None)
         .await
         .expect("local thumbnail command renders");
     assert_eq!(local["width"], 192);
@@ -483,6 +483,11 @@ async fn image_thumbnail_is_derived_small_and_authorized() {
         .decode(local["jpeg_base64"].as_str().unwrap())
         .unwrap();
     assert_eq!(&local_jpeg[..2], &[0xff, 0xd8]);
+    let large_local = crate::commands::image_thumbnail(image_id.clone(), Some(384))
+        .await
+        .expect("large local preview renders");
+    assert_eq!(large_local["width"], 384);
+    assert_eq!(large_local["height"], 192);
 
     // A write after the index scan must not be turned into a trusted preview.
     image::RgbImage::from_pixel(320, 320, image::Rgb([200, 20, 20]))
@@ -499,7 +504,7 @@ async fn image_thumbnail_is_derived_small_and_authorized() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
-    assert!(crate::commands::image_thumbnail(image_id.clone()).await.is_err());
+    assert!(crate::commands::image_thumbnail(image_id.clone(), None).await.is_err());
 
     image::RgbImage::from_pixel(640, 320, image::Rgb([30, 90, 160]))
         .save(root_dir.join("photo.png"))

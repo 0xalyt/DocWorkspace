@@ -445,7 +445,7 @@ pub fn share_files(root_id: String) -> Result<serde_json::Value, String> {
 /// byte snapshot/hash rule as the phone thumbnail API; the preview is never a
 /// substitute for the document's verified bytes.
 #[tauri::command]
-pub async fn image_thumbnail(file_id: String) -> Result<serde_json::Value, String> {
+pub async fn image_thumbnail(file_id: String, edge: Option<u32>) -> Result<serde_json::Value, String> {
     let file = index::file_row(&file_id).ok_or_else(|| "File not found.".to_string())?;
     if file.deleted {
         return Err("This file was deleted or moved.".to_string());
@@ -459,7 +459,10 @@ pub async fn image_thumbnail(file_id: String) -> Result<serde_json::Value, Strin
         .await
         .map_err(|_| "Thumbnail rendering is unavailable.".to_string())?;
     let expected_hash = file.content_hash.clone();
-    let rendered = tauri::async_runtime::spawn_blocking(move || thumbs::render_thumbnail(&path))
+    // The local interface may ask for a large single-image preview, never an
+    // unbounded one. Rows omit the argument and keep the small phone-sized edge.
+    let edge = edge.unwrap_or(thumbs::THUMBNAIL_EDGE).clamp(32, 1600);
+    let rendered = tauri::async_runtime::spawn_blocking(move || thumbs::render_preview(&path, edge))
         .await
         .map_err(|error| format!("Thumbnail rendering stopped: {error}"))?
         .map_err(|error| format!("Could not render this image preview: {error:?}"))?;

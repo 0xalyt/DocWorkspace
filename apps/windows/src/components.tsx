@@ -280,12 +280,14 @@ export function Dialog({
   actions,
   onClose,
   wide = false,
+  className = '',
 }: {
   title: string;
   children: ReactNode;
   actions?: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  className?: string;
 }) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -342,7 +344,7 @@ export function Dialog({
     >
       <div
         ref={panel}
-        className={wide ? 'dialog dialog-form dialog-wide' : 'dialog dialog-form'}
+        className={`${wide ? 'dialog dialog-form dialog-wide' : 'dialog dialog-form'} ${className}`.trim()}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

@@ -204,10 +204,15 @@ fn reader_for_bytes<'a>(
     Ok(reader)
 }
 
+/// Decode, resize and encode one immutable source snapshot at the row size.
+pub fn render_thumbnail(path: &Path) -> Result<RenderedThumb, ThumbError> {
+    render_preview(path, THUMBNAIL_EDGE)
+}
+
 /// Decode, resize and encode one immutable source snapshot. The returned
 /// `source_hash` is the hash of the exact bytes that were decoded, so the
 /// caller can prove the preview still matches the workspace index.
-pub fn render_thumbnail(path: &Path) -> Result<RenderedThumb, ThumbError> {
+pub fn render_preview(path: &Path, edge: u32) -> Result<RenderedThumb, ThumbError> {
     let metadata = std::fs::metadata(path).map_err(|_| ThumbError::ReadFailed)?;
     if metadata.len() == 0 || metadata.len() > MAX_SOURCE_BYTES {
         return Err(ThumbError::TooLarge);
@@ -247,8 +252,8 @@ pub fn render_thumbnail(path: &Path) -> Result<RenderedThumb, ThumbError> {
     // much larger decoded pixels are resized, keeping peak memory bounded.
     drop(source_bytes);
     decoded.apply_orientation(orientation);
-    let (target_width, target_height) = target_dimensions(decoded.width(), decoded.height(), THUMBNAIL_EDGE);
-    let large_reduction = decoded.width() > THUMBNAIL_EDGE * 2 || decoded.height() > THUMBNAIL_EDGE * 2;
+    let (target_width, target_height) = target_dimensions(decoded.width(), decoded.height(), edge);
+    let large_reduction = decoded.width() > edge * 2 || decoded.height() > edge * 2;
     let rgb = if large_reduction {
         match decoded {
             image::DynamicImage::ImageRgb8(source) => box_reduce_rgb(source, target_width, target_height),
@@ -257,8 +262,8 @@ pub fn render_thumbnail(path: &Path) -> Result<RenderedThumb, ThumbError> {
         }
     } else {
         let resized = decoded.resize(
-            THUMBNAIL_EDGE,
-            THUMBNAIL_EDGE,
+            edge,
+            edge,
             image::imageops::FilterType::CatmullRom,
         );
         flatten_on_paper(resized.to_rgba8())
@@ -364,6 +369,17 @@ mod tests {
         let rendered = render_thumbnail(&path).unwrap();
         assert_eq!(rendered.width, 96);
         assert_eq!(rendered.height, THUMBNAIL_EDGE);
+    }
+
+    #[test]
+    fn larger_previews_keep_the_same_aspect_ratio() {
+        let dir = test_dir("large-preview");
+        let path = dir.join("wide.png");
+        image::RgbImage::from_pixel(640, 320, image::Rgb([30, 90, 160]))
+            .save(&path)
+            .unwrap();
+        let rendered = render_preview(&path, 384).unwrap();
+        assert_eq!((rendered.width, rendered.height), (384, 192));
     }
 
     #[test]

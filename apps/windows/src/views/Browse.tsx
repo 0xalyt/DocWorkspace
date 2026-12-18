@@ -136,6 +136,10 @@ interface RowThumbnail {
 
 const rowThumbnailCache = new Map<string, RowThumbnail | null>();
 const ROW_THUMBNAIL_CACHE_MAX = 240;
+// Data-URL characters approximate bytes closely enough for cache pressure;
+// large viewer previews must not accumulate without a memory bound.
+const ROW_THUMBNAIL_CACHE_MAX_CHARS = 8 * 1024 * 1024;
+let rowThumbnailCacheChars = 0;
 
 // One observer serves every row. Creating an observer per row would turn a
 // large image folder into hundreds of browser objects before any image loads.
@@ -179,36 +183,49 @@ function cachedRowThumbnail(key: string): RowThumbnail | null | undefined {
 }
 
 function rememberRowThumbnail(key: string, value: RowThumbnail | null) {
+  const previous = rowThumbnailCache.get(key);
+  if (previous) rowThumbnailCacheChars -= previous.url.length;
   rowThumbnailCache.delete(key);
   rowThumbnailCache.set(key, value);
-  while (rowThumbnailCache.size > ROW_THUMBNAIL_CACHE_MAX) {
+  if (value) rowThumbnailCacheChars += value.url.length;
+  while (rowThumbnailCache.size > ROW_THUMBNAIL_CACHE_MAX || rowThumbnailCacheChars > ROW_THUMBNAIL_CACHE_MAX_CHARS) {
     const oldest = rowThumbnailCache.keys().next().value;
     if (!oldest) break;
+    const evicted = rowThumbnailCache.get(oldest);
+    if (evicted) rowThumbnailCacheChars -= evicted.url.length;
     rowThumbnailCache.delete(oldest);
   }
 }
 
-/** Revision-scoped derived preview shared by rows and the selection pane. */
-function useImageThumbnail(entry: Entry, active: boolean): RowThumbnail | null {
-  const key = entry.file_id ? `${entry.file_id}:${entry.rev}` : null;
-  const [loaded, setLoaded] = useState<{ key: string | null; value: RowThumbnail | null }>(() => ({
+/** Revision-scoped derived preview shared by rows, details and the viewer. */
+function useImageThumbnailState(entry: Entry, active: boolean, edge = 192): {
+  thumbnail: RowThumbnail | null;
+  failed: boolean;
+} {
+  const key = entry.file_id ? `${entry.file_id}:${entry.rev}:${edge}` : null;
+  const [loaded, setLoaded] = useState<{
+    key: string | null;
+    value: RowThumbnail | null;
+    failed: boolean;
+  }>(() => ({
     key,
     value: key ? cachedRowThumbnail(key) ?? null : null,
+    failed: false,
   }));
 
   useEffect(() => {
     if (!key || !active || entry.capability !== 'image' || entry.missing) {
-      setLoaded({ key, value: null });
+      setLoaded({ key, value: null, failed: false });
       return;
     }
     const cached = cachedRowThumbnail(key);
     if (cached !== undefined) {
-      setLoaded({ key, value: cached });
+      setLoaded({ key, value: cached, failed: cached === null });
       return;
     }
-    setLoaded({ key, value: null });
+    setLoaded({ key, value: null, failed: false });
     let cancelled = false;
-    void api.imageThumbnail(entry.file_id!)
+    void api.imageThumbnail(entry.file_id!, edge)
       .then((rendered) => {
         if (cancelled) return;
         const value = {
@@ -217,21 +234,27 @@ function useImageThumbnail(entry: Entry, active: boolean): RowThumbnail | null {
           height: rendered.height,
         };
         rememberRowThumbnail(key, value);
-        setLoaded({ key, value });
+        setLoaded({ key, value, failed: false });
       })
       .catch(() => {
         if (cancelled) return;
         rememberRowThumbnail(key, null);
-        setLoaded({ key, value: null });
+        setLoaded({ key, value: null, failed: true });
       });
     return () => {
       cancelled = true;
     };
-  }, [active, entry.capability, entry.file_id, entry.missing, key]);
+  }, [active, edge, entry.capability, entry.file_id, entry.missing, key]);
 
   // Never let the previous file's preview paint for the next selection while
   // the new revision-scoped request is still being answered.
-  return loaded.key === key ? loaded.value : null;
+  return loaded.key === key
+    ? { thumbnail: loaded.value, failed: loaded.failed }
+    : { thumbnail: null, failed: false };
+}
+
+function useImageThumbnail(entry: Entry, active: boolean, edge = 192): RowThumbnail | null {
+  return useImageThumbnailState(entry, active, edge).thumbnail;
 }
 
 /**
@@ -263,14 +286,85 @@ function RowVisual({ entry }: { entry: Entry }) {
   );
 }
 
-/** A larger derived preview in details; the same bytes/cache as the row. */
+/** A sharper derived preview in details, using the same verification/cache pipeline. */
 function DetailsImagePreview({ entry }: { entry: Entry }) {
-  const thumbnail = useImageThumbnail(entry, true);
+  const thumbnail = useImageThumbnail(entry, true, 384);
   if (!thumbnail) return null;
   return (
     <div className="details-image-preview" aria-hidden>
       <img src={thumbnail.url} width={thumbnail.width} height={thumbnail.height} alt="" />
     </div>
+  );
+}
+
+/** Full in-workspace image viewing. The large preview is still derived and
+ * hash-checked; opening the original in another app remains an explicit action. */
+function ImageViewerDialog({
+  entry,
+  onClose,
+  onOpenExternal,
+}: {
+  entry: Entry;
+  onClose: () => void;
+  onOpenExternal: () => void;
+}) {
+  const { thumbnail, failed } = useImageThumbnailState(entry, true, 1280);
+  const [zoomed, setZoomed] = useState(false);
+
+  useEffect(() => {
+    setZoomed(false);
+  }, [entry.file_id, entry.rev]);
+
+  return (
+    <Dialog
+      title={entry.name}
+      onClose={onClose}
+      wide
+      className="image-viewer-dialog"
+      actions={
+        <>
+          <button
+            className="btn"
+            disabled={!thumbnail}
+            aria-pressed={zoomed}
+            onClick={() => setZoomed((value) => !value)}
+          >
+            {zoomed ? 'Fit preview' : 'Zoom preview'}
+          </button>
+          <button className="btn" onClick={onOpenExternal}>
+            Open in default app
+          </button>
+          <button className="btn btn-primary" data-autofocus="true" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <div className={`image-viewer-stage ${zoomed ? 'is-zoomed' : ''}`}>
+        {thumbnail ? (
+          <img
+            src={thumbnail.url}
+            width={thumbnail.width}
+            height={thumbnail.height}
+            alt={`Preview of ${entry.name}`}
+          />
+        ) : failed ? (
+          <div className="image-viewer-message">
+            <Icon name="file" size={28} />
+            <strong>Could not verify or decode this preview</strong>
+            <span>The file itself was not changed. You can still open it in another app.</span>
+          </div>
+        ) : (
+          <div className="image-viewer-message">
+            <Spinner />
+            <span>Rendering the verified preview…</span>
+          </div>
+        )}
+      </div>
+      <p className="small faint image-viewer-note">
+        Derived preview · revision {entry.rev} · {formatBytes(entry.size)}. The original file is unchanged.
+      </p>
+    </Dialog>
   );
 }
 
@@ -386,6 +480,7 @@ export function Browse({
   const [detailsPinned, setDetailsPinned] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry } | null>(null);
+  const [viewingImage, setViewingImage] = useState<Entry | null>(null);
   const [renaming, setRenaming] = useState<Entry | null>(null);
   const [moving, setMoving] = useState<Entry | null>(null);
   const [deleting, setDeleting] = useState<Entry[] | null>(null);
@@ -948,6 +1043,10 @@ export function Browse({
       }
       if (!entry.file_id) {
         notify('This file is not indexed yet. Rescan to include it.', 'warning');
+        return;
+      }
+      if (entry.capability === 'image') {
+        setViewingImage(entry);
         return;
       }
       if (!entry.editable && !TEXT_CAPABILITIES.has(entry.capability)) {
@@ -2235,7 +2334,9 @@ export function Browse({
                   >
                     {primaryEntry.kind === 'folder'
                       ? 'Open folder'
-                      : primaryEntry.editable || TEXT_CAPABILITIES.has(primaryEntry.capability)
+                      : primaryEntry.editable ||
+                          TEXT_CAPABILITIES.has(primaryEntry.capability) ||
+                          primaryEntry.capability === 'image'
                         ? 'Open'
                         : 'Open in default app'}
                   </button>
@@ -2391,6 +2492,19 @@ export function Browse({
       </div>
 
       {lastScan ? <p className="page-foot small faint">Index: {lastScan}</p> : null}
+
+      {viewingImage ? (
+        <ImageViewerDialog
+          entry={viewingImage}
+          onClose={() => setViewingImage(null)}
+          onOpenExternal={() => {
+            if (!viewingImage.file_id) return;
+            void api.openExternal(viewingImage.file_id).catch((error) => {
+              notify(api.errorText(error), 'danger');
+            });
+          }}
+        />
+      ) : null}
 
       {menu ? (
         <ContextMenu
