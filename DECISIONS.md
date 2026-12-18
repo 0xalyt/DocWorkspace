@@ -1290,8 +1290,9 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 
 **Rules.**
 
-- Route probes are short, sequential health-plus-workspace-identity checks in the saved/prioritized order. A route miss tries the next route; a certificate, identity or protocol refusal is not hidden as a miss.
-- The pinned certificate remains identity. VPN state and route ordering are transport hints only.
+- Route selection probes are short, read-only health/workspace-identity (and, for foreground connection truth, authorization) checks. They may race across the saved/prioritized routes so a dead LAN address does not delay a fast private-network answer. Mutations, downloads and other operation sequences must never race in this way.
+- A route miss is uninformative transport failure. A certificate, identity, protocol or authorization refusal is preserved and reported when no route succeeds, but it must not hide another route that does complete the pinned authenticated probe; a stale address can belong to an unrelated endpoint later.
+- The pinned certificate remains identity. VPN state and route ordering are transport/preference hints only.
 - Once a pass starts, its client is fixed. A mid-pass failure follows the ordinary outbox/UNKNOWN/recovery rules rather than guessing on another route.
 - The same resolved client is reused inside one sync pass; probing must not duplicate once for push and again for pull.
 - This is route failover, not proof of cross-network reachability, a relay, or a background realtime channel.

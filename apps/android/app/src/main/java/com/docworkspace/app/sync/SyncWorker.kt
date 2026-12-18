@@ -47,7 +47,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // primary made background sync dark after the PC moved networks even
         // though foreground browsing had a working fallback.
         val selected = try {
-            HostAddress.firstRoute(routes) { route ->
+            HostAddress.firstRouteConcurrent(routes) { route ->
                 HostApi(route, host.fingerprint, token, connectTimeoutMs = 2_500).health()
             }
         } catch (error: Throwable) {
