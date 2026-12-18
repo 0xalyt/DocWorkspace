@@ -505,20 +505,25 @@ fun ConflictsScreen(controller: AppController) {
                 item(key = "recovery-label") {
                     SectionLabel("Recover deleted files", modifier = Modifier.padding(start = 8.dp))
                 }
-                items(visibleRecoveries, key = { it.entry.fileId + it.entry.versionId }) { item ->
-                    RecoveryCard(
-                        item = item,
-                        busy = recoveryBusyId == item.entry.fileId,
-                        previewExpanded = recoveryPreviewExpanded == item.entry.versionId,
-                        preview = recoveryPreviews[item.entry.versionId],
-                        previewError = recoveryPreviewErrors[item.entry.versionId],
-                        previewLoading = item.entry.versionId in recoveryPreviewLoading,
-                        onTogglePreview = { toggleRecoveryPreview(item) },
-                        onRetryPreview = { loadRecoveryPreview(item) },
-                        onRestore = { confirmRecovery = item },
-                        purgeBusy = item.entry.fileId in purgeBusyIds,
-                        onPurge = { confirmPurge = item },
-                    )
+                visibleRecoveries.forEachIndexed { index, recovery ->
+                    item(key = recovery.entry.fileId + recovery.entry.versionId) {
+                        RecoveryCard(
+                            item = recovery,
+                            busy = recoveryBusyId == recovery.entry.fileId,
+                            previewExpanded = recoveryPreviewExpanded == recovery.entry.versionId,
+                            preview = recoveryPreviews[recovery.entry.versionId],
+                            previewError = recoveryPreviewErrors[recovery.entry.versionId],
+                            previewLoading = recovery.entry.versionId in recoveryPreviewLoading,
+                            onTogglePreview = { toggleRecoveryPreview(recovery) },
+                            onRetryPreview = { loadRecoveryPreview(recovery) },
+                            onRestore = { confirmRecovery = recovery },
+                            purgeBusy = recovery.entry.fileId in purgeBusyIds,
+                            onPurge = { confirmPurge = recovery },
+                        )
+                    }
+                    if (index != visibleRecoveries.lastIndex) {
+                        item(key = "recovery-divider-${recovery.entry.fileId}") { DividerLine() }
+                    }
                 }
             }
 
@@ -526,14 +531,19 @@ fun ConflictsScreen(controller: AppController) {
                 item(key = "folder-recovery-label") {
                     SectionLabel("Recover deleted folders", modifier = Modifier.padding(start = 8.dp))
                 }
-                items(visibleFolderRecoveries, key = { it.entry.deletionId }) { item ->
-                    FolderRecoveryCard(
-                        item = item,
-                        busy = recoveryBusyId == item.entry.deletionId,
-                        purgeBusy = item.entry.deletionId in folderPurgeBusyIds,
-                        onRestore = { confirmFolderRecovery = item },
-                        onPurge = { confirmFolderPurge = item },
-                    )
+                visibleFolderRecoveries.forEachIndexed { index, folderRecovery ->
+                    item(key = folderRecovery.entry.deletionId) {
+                        FolderRecoveryCard(
+                            item = folderRecovery,
+                            busy = recoveryBusyId == folderRecovery.entry.deletionId,
+                            purgeBusy = folderRecovery.entry.deletionId in folderPurgeBusyIds,
+                            onRestore = { confirmFolderRecovery = folderRecovery },
+                            onPurge = { confirmFolderPurge = folderRecovery },
+                        )
+                    }
+                    if (index != visibleFolderRecoveries.lastIndex) {
+                        item(key = "folder-recovery-divider-${folderRecovery.entry.deletionId}") { DividerLine() }
+                    }
                 }
             }
 
@@ -681,7 +691,7 @@ private fun FolderRecoveryCard(
     onPurge: () -> Unit,
 ) {
     val entry = item.entry
-    CardSurface(padding = 13) {
+    CardSurface(padding = 0, flat = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
@@ -823,7 +833,7 @@ private fun RecoveryCard(
     onPurge: () -> Unit,
 ) {
     val entry = item.entry
-    CardSurface(padding = 13) {
+    CardSurface(padding = 0, flat = true) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -916,7 +926,7 @@ private fun RecoveryCard(
         if (canPreview) {
             Spacer(Modifier.height(8.dp))
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(start = 45.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
