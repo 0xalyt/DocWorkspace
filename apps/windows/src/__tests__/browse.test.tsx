@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   revealDocument: vi.fn(),
   renameEntry: vi.fn(),
   moveEntry: vi.fn(),
+  copyEntry: vi.fn(),
   deleteEntry: vi.fn(),
   createEntry: vi.fn(),
   errorText: (error: unknown) => String(error),
@@ -247,6 +248,61 @@ describe('Files workspace', () => {
       expect(api.renameEntry).toHaveBeenCalledWith('root-1', 'report.txt', 'summary.txt'),
     );
     expect(notify).toHaveBeenCalledWith('Renamed to summary.txt', 'success');
+  });
+
+  it('copies a file beside its source with a distinct copy name', async () => {
+    api.copyEntry.mockResolvedValue({ rel_path: 'report copy.txt', name: 'report copy.txt' });
+    const { notify } = renderBrowse();
+
+    const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+    fireEvent.click(row);
+    const details = await openDetails();
+    fireEvent.click(within(details).getByRole('button', { name: 'Copy to…' }));
+
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    expect(within(dialog).getByText('Copy “report.txt”')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy here' }));
+
+    await waitFor(() =>
+      expect(api.copyEntry).toHaveBeenCalledWith('root-1', 'report.txt', '', 'report copy.txt'),
+    );
+    expect(notify).toHaveBeenCalledWith('Copied to report copy.txt', 'success');
+  });
+
+  it('moves a multi-file selection as one batch', async () => {
+    const second: Entry = {
+      ...report,
+      name: 'minutes.txt',
+      rel_path: 'minutes.txt',
+      file_id: 'file-2',
+    };
+    api.listDir.mockImplementation(async (_rootId: string, dir: string) =>
+      dir === '' ? [folder, report, second] : [folder, report, second],
+    );
+    api.moveEntry.mockImplementation(async (_rootId: string, relPath: string, destDir: string) => ({
+      rel_path: `${destDir}/${relPath}`,
+      name: relPath,
+    }));
+    const { notify } = renderBrowse();
+
+    fireEvent.click(await screen.findByRole('row', { name: /report\.txt/ }, FIND));
+    fireEvent.click(await screen.findByRole('row', { name: /minutes\.txt/ }, FIND), { ctrlKey: true });
+    const details = await openDetails();
+    fireEvent.click(within(details).getByRole('button', { name: 'Move selected' }));
+
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    expect(within(dialog).getByText('Move 2 items')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('option', { name: /Notes/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move here' }));
+
+    await waitFor(() => expect(api.moveEntry).toHaveBeenCalledTimes(2));
+    expect(api.moveEntry.mock.calls).toEqual(
+      expect.arrayContaining([
+        ['root-1', 'report.txt', 'Notes'],
+        ['root-1', 'minutes.txt', 'Notes'],
+      ]),
+    );
+    expect(notify).toHaveBeenCalledWith('Moved 2 items', 'success');
   });
 
   it('keeps folders visible when a type filter hides every file', async () => {

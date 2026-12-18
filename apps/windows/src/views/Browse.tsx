@@ -417,6 +417,29 @@ function parentOf(relPath: string): string {
   return relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '';
 }
 
+type EntryBatchOperation = 'move' | 'copy';
+
+type EntryBatchResult = {
+  changes: EntryChange[];
+  failures: { relPath: string; name: string; error: string }[];
+};
+
+/** Copying beside the source needs a distinct duplicate name; copying to
+ * another folder can keep the original name because its path is distinct. */
+function copyNameForDestination(
+  originalName: string,
+  sourceDir: string,
+  destinationDir: string,
+  isFolder: boolean,
+): string {
+  if (sourceDir !== destinationDir) return originalName;
+  if (isFolder) return `${originalName} copy`;
+  const dot = originalName.lastIndexOf('.');
+  return dot > 0
+    ? `${originalName.slice(0, dot)} copy${originalName.slice(dot)}`
+    : `${originalName} copy`;
+}
+
 /**
  * First run is a short, honest setup: choose what to share, then pair a phone.
  * Once a folder is shared the same route becomes the daily workspace.
@@ -527,7 +550,8 @@ export function Browse({
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry } | null>(null);
   const [viewingImage, setViewingImage] = useState<Entry | null>(null);
   const [renaming, setRenaming] = useState<Entry | null>(null);
-  const [moving, setMoving] = useState<Entry | null>(null);
+  const [moving, setMoving] = useState<Entry[] | null>(null);
+  const [copying, setCopying] = useState<Entry[] | null>(null);
   const [deleting, setDeleting] = useState<Entry[] | null>(null);
   const [creating, setCreating] = useState(false);
   const firstScan = useRef(false);
@@ -539,6 +563,32 @@ export function Browse({
     setPrimary(null);
     setShowDetails((shown) => (detailsPinned ? shown : false));
   }, [detailsPinned]);
+
+  const finishEntryBatch = useCallback(
+    (operation: EntryBatchOperation, result: EntryBatchResult) => {
+      setReloadKey((value) => value + 1);
+      const acted = operation === 'move' ? 'Moved' : 'Copied';
+      if (result.failures.length === 0) {
+        clearSelection();
+        if (result.changes.length === 1) {
+          notify(`${acted} to ${result.changes[0].rel_path}`, 'success');
+        } else {
+          notify(`${acted} ${plural(result.changes.length, 'item')}`, 'success');
+        }
+        return;
+      }
+      const failedPaths = result.failures.map((failure) => failure.relPath);
+      setSelected(failedPaths);
+      setAnchor(failedPaths[0] ?? null);
+      setPrimary(failedPaths[failedPaths.length - 1] ?? null);
+      const first = result.failures[0];
+      notify(
+        `${acted} ${plural(result.changes.length, 'item')} · ${plural(result.failures.length, 'failure')} — ${first.name}: ${first.error}`,
+        'warning',
+      );
+    },
+    [clearSelection, notify],
+  );
 
   const loadRoots = useCallback(async () => {
     try {
@@ -2382,6 +2432,22 @@ export function Browse({
                     <span className="detail-action-icon"><Icon name="close" size={15} /></span>
                     <span>Clear selection</span>
                   </button>
+                  <button
+                    className="detail-action"
+                    onClick={() => setMoving(selectedEntries)}
+                    disabled={!editableRoot}
+                  >
+                    <span className="detail-action-icon"><Icon name="move" size={16} /></span>
+                    <span>Move selected</span>
+                  </button>
+                  <button
+                    className="detail-action"
+                    onClick={() => setCopying(selectedEntries)}
+                    disabled={!editableRoot}
+                  >
+                    <span className="detail-action-icon"><Icon name="copy" size={16} /></span>
+                    <span>Copy selected</span>
+                  </button>
                   {editableRoot ? <div className="detail-action-separator" /> : null}
                   <button
                     className="detail-action is-danger"
@@ -2453,7 +2519,7 @@ export function Browse({
                           ? 'Shared folder'
                           : !primaryEntry.file_id
                             ? 'Indexing…'
-                            : primaryEntry.editable
+                            : editableRoot
                               ? 'View and edit'
                               : 'View only'}
                     </dd>
@@ -2494,6 +2560,15 @@ export function Browse({
                       <span>{historyFor === primaryEntry.file_id ? 'Hide version history' : 'Version history'}</span>
                     </button>
                   ) : null}
+                  <button
+                    className="detail-action"
+                    onClick={() => setCopying([primaryEntry])}
+                    disabled={!editableRoot}
+                    title={editableRoot ? 'Copy to another folder' : 'This share is View only or paused'}
+                  >
+                    <span className="detail-action-icon"><Icon name="copy" size={16} /></span>
+                    <span>Copy to…</span>
+                  </button>
                   <button className="detail-action" onClick={() => void copyPath(primaryEntry)}>
                     <span className="detail-action-icon"><Icon name="copy" size={16} /></span>
                     <span>Copy path</span>
@@ -2510,7 +2585,7 @@ export function Browse({
                   </button>
                   <button
                     className="detail-action"
-                    onClick={() => setMoving(primaryEntry)}
+                    onClick={() => setMoving([primaryEntry])}
                     disabled={!editableRoot}
                     title={editableRoot ? 'Move to another folder' : 'This share is View only or paused'}
                   >
@@ -2662,7 +2737,11 @@ export function Browse({
           onRename={() => startRename(menu.entry)}
           onMove={() => {
             setMenu(null);
-            setMoving(menu.entry);
+            setMoving(selectedEntries.length ? selectedEntries : [menu.entry]);
+          }}
+          onCopyEntry={() => {
+            setMenu(null);
+            setCopying(selectedEntries.length ? selectedEntries : [menu.entry]);
           }}
           onReveal={() => {
             setMenu(null);
@@ -2730,17 +2809,27 @@ export function Browse({
       ) : null}
 
       {moving && rootId ? (
-        <MoveDialog
-          source={moving}
+        <EntryBatchDialog
+          operation="move"
+          sources={moving}
           rootId={rootId}
           onClose={() => setMoving(null)}
-          onDone={(change) => {
+          onDone={(result) => {
             setMoving(null);
-            setSelected([change.rel_path]);
-            setAnchor(change.rel_path);
-            setPrimary(change.rel_path);
-            setReloadKey((value) => value + 1);
-            notify(`Moved to ${change.rel_path}`, 'success');
+            finishEntryBatch('move', result);
+          }}
+        />
+      ) : null}
+
+      {copying && rootId ? (
+        <EntryBatchDialog
+          operation="copy"
+          sources={copying}
+          rootId={rootId}
+          onClose={() => setCopying(null)}
+          onDone={(result) => {
+            setCopying(null);
+            finishEntryBatch('copy', result);
           }}
         />
       ) : null}
@@ -3138,16 +3227,18 @@ function RenameDialog({
   );
 }
 
-function MoveDialog({
-  source,
+function EntryBatchDialog({
+  operation,
+  sources,
   rootId,
   onClose,
   onDone,
 }: {
-  source: Entry;
+  operation: EntryBatchOperation;
+  sources: Entry[];
   rootId: string;
   onClose: () => void;
-  onDone: (change: EntryChange) => void;
+  onDone: (result: EntryBatchResult) => void;
 }) {
   const [path, setPath] = useState('');
   const [folders, setFolders] = useState<Entry[] | null>(null);
@@ -3170,30 +3261,68 @@ function MoveDialog({
     };
   }, [path, rootId]);
 
-  const sourceParent = parentOf(source.rel_path);
   const insideSource = (candidate: string) =>
-    source.kind === 'folder' &&
-    (candidate === source.rel_path || candidate.startsWith(`${source.rel_path}/`));
-  const samePlace = path === sourceParent;
+    sources.some(
+      (source) =>
+        source.kind === 'folder' &&
+        (candidate === source.rel_path || candidate.startsWith(`${source.rel_path}/`)),
+    );
+  const samePlace =
+    operation === 'move' && sources.every((source) => path === parentOf(source.rel_path));
   const segments = path ? path.split('/') : [];
+  const action = operation === 'move' ? 'Move' : 'Copy';
+  const acting = operation === 'move' ? 'Moving' : 'Copying';
+  const title = sources.length === 1 ? `${action} “${sources[0].name}”` : `${action} ${sources.length} items`;
+  const singleCopyName =
+    operation === 'copy' && sources.length === 1
+      ? copyNameForDestination(
+          sources[0].name,
+          parentOf(sources[0].rel_path),
+          path,
+          sources[0].kind === 'folder',
+        )
+      : null;
+  const copyingBesideSource =
+    operation === 'copy' && sources.some((source) => path === parentOf(source.rel_path));
 
   const submit = async () => {
     if (busy || samePlace) return;
     setBusy(true);
     setError(null);
-    try {
-      const change = await api.moveEntry(rootId, source.rel_path, path);
-      onDone(change);
-    } catch (e) {
-      setError(api.errorText(e));
-    } finally {
-      setBusy(false);
+    const changes: EntryChange[] = [];
+    const failures: EntryBatchResult['failures'] = [];
+    for (const source of sources) {
+      try {
+        const change =
+          operation === 'move'
+            ? await api.moveEntry(rootId, source.rel_path, path)
+            : await api.copyEntry(
+                rootId,
+                source.rel_path,
+                path,
+                copyNameForDestination(
+                  source.name,
+                  parentOf(source.rel_path),
+                  path,
+                  source.kind === 'folder',
+                ),
+              );
+        changes.push(change);
+      } catch (e) {
+        failures.push({
+          relPath: source.rel_path,
+          name: source.name,
+          error: api.errorText(e),
+        });
+      }
     }
+    setBusy(false);
+    onDone({ changes, failures });
   };
 
   return (
     <Dialog
-      title={`Move “${source.name}”`}
+      title={title}
       onClose={onClose}
       wide
       actions={
@@ -3205,9 +3334,9 @@ function MoveDialog({
             className="btn btn-primary"
             onClick={() => void submit()}
             disabled={busy || samePlace}
-            title={samePlace ? 'This is already its folder' : 'Move here'}
+            title={samePlace ? 'This is already its folder' : `${action} here`}
           >
-            {busy ? 'Moving…' : 'Move here'}
+            {busy ? `${acting}…` : `${action} here`}
           </button>
         </>
       }
@@ -3249,7 +3378,7 @@ function MoveDialog({
           </div>
         ) : folders.length === 0 ? (
           <p className="small faint card-pad" style={{ paddingTop: 4 }}>
-            No folders inside this one. Move here, or go back up.
+            No folders inside this one. Choose this folder, or go back up.
           </p>
         ) : (
           folders.map((folder) => (
@@ -3260,7 +3389,7 @@ function MoveDialog({
               className="move-folder"
               disabled={insideSource(folder.rel_path)}
               title={
-                insideSource(folder.rel_path) ? 'A folder cannot move inside itself' : folder.name
+                insideSource(folder.rel_path) ? `A folder cannot ${operation} inside itself` : folder.name
               }
               onClick={() => setPath(folder.rel_path)}
             >
@@ -3273,7 +3402,16 @@ function MoveDialog({
       </div>
 
       {samePlace ? (
-        <p className="small faint form-note">This item is already in that folder.</p>
+        <p className="small faint form-note">
+          {sources.length === 1 ? 'This item is already in that folder.' : 'These items are already in that folder.'}
+        </p>
+      ) : null}
+      {copyingBesideSource ? (
+        <p className="small faint form-note">
+          {singleCopyName
+            ? `The copy will be named “${singleCopyName}”.`
+            : 'Copies made beside their source use “copy” in the name.'}
+        </p>
       ) : null}
       {error ? <p className="form-error">{error}</p> : null}
     </Dialog>
@@ -3365,6 +3503,7 @@ function ContextMenu({
   onOpen,
   onRename,
   onMove,
+  onCopyEntry,
   onReveal,
   onShowInFolder,
   onCopy,
@@ -3379,6 +3518,7 @@ function ContextMenu({
   onOpen: () => void;
   onRename: () => void;
   onMove: () => void;
+  onCopyEntry: () => void;
   onReveal: () => void;
   onShowInFolder: (() => void) | null;
   onCopy: () => void;
@@ -3467,9 +3607,13 @@ function ContextMenu({
           <Icon name="pen" size={15} />
           Rename<span className="menu-key">F2</span>
         </button>
-        <button role="menuitem" onClick={onMove} disabled={!editable || count > 1}>
+        <button role="menuitem" onClick={onMove} disabled={!editable}>
           <Icon name="move" size={15} />
           Move to…
+        </button>
+        <button role="menuitem" onClick={onCopyEntry} disabled={!editable}>
+          <Icon name="copy" size={15} />
+          Copy to…
         </button>
         <div className="menu-sep" role="separator" />
         <button role="menuitem" className="menu-danger" onClick={onDelete} disabled={!editable}>
