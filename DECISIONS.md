@@ -1081,7 +1081,7 @@ Creation is the first promise the product makes. A button that cannot succeed, a
 - Neither Tailscale nor any VPN is document identity. Host identity remains host id plus pinned certificate, and authorization remains the per-device bearer token on every route.
 - Windows reports setup evidence as distinct states — Tailscale missing, sign-in/machine authorization needed, stopped, private route present, or unknown. CLI presence is tri-state because an overlay interface can exist even when the CLI cannot be inspected.
 - Windows may open only the scoped official Tailscale download URL. The setup checklist must not tell an already paired phone to pair again merely because a private route appeared later; phones learn newly advertised routes through later authenticated contact.
-- Android guides the next action from evidence in this order: answering private route, prior authenticated proof, install Tailscale, connect VPN, add/copy/scan the PC's private route, then check it. Android VPN detection is only evidence that some VPN transport is active; it cannot prove the correct tailnet or account.
+- Android guides the next action from evidence in this order: answering private route, install Tailscale when no VPN transport exists, connect VPN when installed transport is off, add/copy/scan the PC's private route, then use prior authenticated proof/checking as evidence. Android VPN detection is only evidence that some VPN transport is active; it cannot prove the correct tailnet or account.
 - A route QR contains only the bare HTTPS route. It is a transport hint, never a pairing credential, and the route is still refused if the pinned certificate is wrong.
 - When Android currently sees VPN transport, private-overlay routes may be tried first as a latency optimization. A stale LAN or overlay success must not override that network context. Every saved route remains in the fallback list; prioritization must never silently narrow connectivity.
 - Android network-transport callbacks trigger a debounced pinned reprobe. Moving between Wi-Fi, cellular and VPN should recover without making the user wait for the periodic timer or press a refresh button.
@@ -1407,3 +1407,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Restore refuses an occupied original location rather than replacing it. Interrupted restore staging is hidden; because custody moves are rename-only, a present staging tree is complete. Conflicting duplicate recovery/staging evidence stops the restore rather than being deleted or guessed away.
 - Restoring a nested folder requires its original parent path to exist or be restored first. Permanent purge is a separate explicit action and removes only the recovery copy.
 - This is crash-safe local recovery, not an off-device backup, a recycle-bin integration, or a promise that filesystem permissions can never prevent the move.
+
+---
+
+## A-64 — Remote readiness is actionable without mutating private-network configuration
+
+**Decision.** The Windows remote-access checklist may offer explicit one-click actions to run DocWorkspace at sign-in and keep the PC awake because those are DocWorkspace-owned availability settings. It may open Tailscale's own Windows app for sign-in/connect, but it must not run bare `tailscale up` on the user's behalf because Tailscale flags are network configuration and can alter an existing setup.
+
+**Why.** Away-from-home access fails most often because the PC is asleep, the workspace did not start, or the user cannot find the private-network app. Surfacing those dependencies beside the route is better than hiding them in Settings. At the same time, a file workspace must not silently rewrite VPN configuration or pretend opening Tailscale proves connectivity.
+
+**Rules.**
+
+- One-click availability actions are explicit user choices and must read back the operating-system state rather than trusting the click.
+- Keep-awake is process-scoped and cannot wake a powered-off PC; sign-in autostart does not replace user power control.
+- Opening Tailscale is only a navigation action. The pinned-route probe remains the proof boundary.
+- Android's prior private-route proof is evidence, not a reason to hide the current missing transport step.

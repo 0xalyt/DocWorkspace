@@ -75,6 +75,7 @@ export const setKeepAwake = (enabled: boolean) =>
 export const serverStatus = () => invoke<ServerStatus>('server_status');
 export const remoteAccessStatus = () => invoke<RemoteAccessStatus>('remote_access_status');
 export const openTailscaleDownload = (url: string) => openUrl(url);
+export const openTailscaleApp = () => invoke<void>('open_tailscale_app');
 
 export const listRoots = () => invoke<Root[]>('list_roots');
 export const addRoot = (path: string) => invoke<Root>('add_root', { path });

@@ -10,6 +10,11 @@ const api = vi.hoisted(() => ({
   renameDevice: vi.fn(),
   remoteAccessStatus: vi.fn(),
   openTailscaleDownload: vi.fn(),
+  openTailscaleApp: vi.fn(),
+  autostartEnabled: vi.fn(),
+  setAutostart: vi.fn(),
+  powerState: vi.fn(),
+  setKeepAwake: vi.fn(),
   errorText: (error: unknown) => String(error),
 }));
 
@@ -50,6 +55,11 @@ beforeEach(() => {
   api.listRoots.mockResolvedValue([]);
   api.remoteAccessStatus.mockResolvedValue(remoteStatus('ready'));
   api.openTailscaleDownload.mockResolvedValue(undefined);
+  api.openTailscaleApp.mockResolvedValue(undefined);
+  api.autostartEnabled.mockResolvedValue(false);
+  api.setAutostart.mockResolvedValue(true);
+  api.powerState.mockResolvedValue({ supported: true, enabled: false, settings_error: null, error: null });
+  api.setKeepAwake.mockImplementation(async (enabled: boolean) => ({ supported: true, enabled, settings_error: null, error: null }));
 });
 
 describe('Devices remote access truth', () => {
@@ -114,6 +124,27 @@ describe('Devices remote access truth', () => {
     expect(screen.queryByText(/Scan route QR/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show route QR' }));
     expect(await screen.findByText(/Settings → Away from home → Add PC address → Scan route QR/)).toBeTruthy();
+  });
+
+  it('opens the Tailscale app when sign-in or connect is the next step', async () => {
+    api.remoteAccessStatus.mockResolvedValue(remoteStatus('sign_in'));
+    render(<Devices host={host} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Tailscale' }));
+
+    expect(api.openTailscaleApp).toHaveBeenCalled();
+  });
+
+  it('makes PC availability actionable without claiming powered-off access', async () => {
+    render(<Devices host={host} />);
+
+    expect(await screen.findByText('The PC stays available')).toBeTruthy();
+    expect(screen.getByText(/sleep, shutdown or sign-in can stop every route/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run at sign-in' }));
+    expect(api.setAutostart).toHaveBeenCalledWith(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep PC awake' }));
+    expect(api.setKeepAwake).toHaveBeenCalledWith(true);
   });
 
   it('distinguishes sign-in from installation and avoids unnecessary re-pairing instructions', async () => {

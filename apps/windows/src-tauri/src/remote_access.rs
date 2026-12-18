@@ -4,6 +4,8 @@
 //! It is only a network path. The pinned certificate and device token remain
 //! the security boundary on every route.
 
+#[cfg(windows)]
+use anyhow::Context;
 use serde_json::json;
 use std::ffi::OsString;
 use std::time::Duration;
@@ -160,6 +162,35 @@ async fn tailscale_status_output() -> (bool, String, String) {
         }
     }
     (false, String::new(), String::new())
+}
+
+/// Open Tailscale's per-user Windows tray/sign-in UI. This deliberately does
+/// not run `tailscale up`: that command can alter a person's existing tailnet
+/// flags, while the GUI is the safe supported place to sign in or connect.
+#[cfg(windows)]
+pub fn open_tailscale_app() -> anyhow::Result<()> {
+    let mut candidates = Vec::new();
+    for key in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+        if let Some(root) = std::env::var_os(key) {
+            let dir = std::path::PathBuf::from(root).join("Tailscale");
+            candidates.push(dir.join("tailscale-ipn.exe"));
+            candidates.push(dir.join("tailscale-gui-386.exe"));
+        }
+    }
+    for path in candidates {
+        if path.is_file() {
+            std::process::Command::new(&path)
+                .spawn()
+                .with_context(|| format!("opening {}", path.display()))?;
+            return Ok(());
+        }
+    }
+    anyhow::bail!("Tailscale is installed according to its CLI, but its Windows app was not found")
+}
+
+#[cfg(not(windows))]
+pub fn open_tailscale_app() -> anyhow::Result<()> {
+    anyhow::bail!("Opening the Tailscale app is only supported on Windows")
 }
 
 pub async fn status_json(port: u16) -> serde_json::Value {

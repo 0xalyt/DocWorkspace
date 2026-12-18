@@ -191,6 +191,7 @@ pub fn run() {
             commands::host_info,
             commands::server_status,
             commands::remote_access_status,
+            commands::open_tailscale_app,
             commands::create_pairing_session,
             commands::list_devices,
             commands::revoke_device,

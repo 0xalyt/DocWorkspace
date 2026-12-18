@@ -3,7 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import * as api from '../api';
 import { Badge, Banner, Dialog, Empty, Icon, Spinner } from '../components';
 import { routeKind, routeKindLabel, shortFingerprint, timeAgo } from '../format';
-import type { Device, HostInfo, PairingSession, RemoteAccessStatus, Root } from '../types';
+import type { Device, HostInfo, PairingSession, PowerState, RemoteAccessStatus, Root } from '../types';
 
 interface Props {
   host: HostInfo | null;
@@ -121,6 +121,10 @@ export function Devices({ host }: Props) {
   const [remoteAccess, setRemoteAccess] = useState<RemoteAccessStatus | null>(null);
   const [remoteChecking, setRemoteChecking] = useState(false);
   const [showRemoteQr, setShowRemoteQr] = useState(false);
+  const [power, setPower] = useState<PowerState | null>(null);
+  const [autostart, setAutostart] = useState<boolean | null>(null);
+  const [availabilityBusy, setAvailabilityBusy] = useState<'autostart' | 'power' | null>(null);
+  const [openingTailscale, setOpeningTailscale] = useState(false);
 
   const openTailscale = async (url: string) => {
     try {
@@ -132,6 +136,43 @@ export function Devices({ host }: Props) {
       } catch {
         setError(`Windows would not open the browser. Open this official Tailscale download link manually: ${url}`);
       }
+    }
+  };
+
+  const openTailscaleUi = async () => {
+    if (openingTailscale) return;
+    setOpeningTailscale(true);
+    try {
+      await api.openTailscaleApp();
+      window.setTimeout(() => void loadRemoteAccess(true), 1200);
+    } catch (e) {
+      setError(`Tailscale did not open: ${api.errorText(e)}`);
+    } finally {
+      setOpeningTailscale(false);
+    }
+  };
+
+  const enableAutostart = async () => {
+    if (availabilityBusy) return;
+    setAvailabilityBusy('autostart');
+    try {
+      setAutostart(await api.setAutostart(true));
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setAvailabilityBusy(null);
+    }
+  };
+
+  const enableKeepAwake = async () => {
+    if (availabilityBusy) return;
+    setAvailabilityBusy('power');
+    try {
+      setPower(await api.setKeepAwake(true));
+    } catch (e) {
+      setError(api.errorText(e));
+    } finally {
+      setAvailabilityBusy(null);
     }
   };
 
@@ -201,6 +242,27 @@ export function Devices({ host }: Props) {
   }, [loadRemoteAccess]);
 
   useEffect(() => {
+    let cancelled = false;
+    api.powerState()
+      .then((state) => {
+        if (!cancelled) setPower(state);
+      })
+      .catch(() => {
+        if (!cancelled) setPower(null);
+      });
+    api.autostartEnabled()
+      .then((enabled) => {
+        if (!cancelled) setAutostart(enabled);
+      })
+      .catch(() => {
+        if (!cancelled) setAutostart(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!session) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -254,6 +316,16 @@ export function Devices({ host }: Props) {
   const recommendedRemoteRoute = remoteAccess?.recommended_route ?? remoteRouteUrls[0] ?? null;
   const displayedRemoteRoutes = [...remoteRouteUrls, ...customRoutes]
     .filter((url, index, all) => all.indexOf(url) === index);
+  const pcAvailability = (() => {
+    if (autostart === null || power === null) return 'Checking sign-in and sleep readiness…';
+    const starts = autostart === true;
+    const awake = power.supported && power.enabled;
+    if (starts && awake) return 'Done — DocWorkspace starts at sign-in and this PC stays awake while it runs.';
+    if (starts && !power.supported) return 'Starts at sign-in, but this system does not expose sleep control here.';
+    if (starts) return 'Starts at sign-in, but sleep can still stop every route.';
+    if (awake) return 'This PC stays awake now, but DocWorkspace still has to start after sign-in.';
+    return 'Not ready — sleep, shutdown or sign-in can stop every route.';
+  })();
 
   return (
     <div className="page flat-sections">
@@ -512,10 +584,17 @@ export function Devices({ host }: Props) {
                       </span>
                     </div>
                   </li>
+                  <li className="remote-step">
+                    <span className="remote-step-index" aria-hidden="true">4</span>
+                    <div>
+                      <strong>The PC stays available</strong>
+                      <span>{pcAvailability}</span>
+                    </div>
+                  </li>
                 </ol>
 
                 <p className="small faint" style={{ marginTop: 10, maxWidth: '68ch' }}>
-                  Keep this PC awake and DocWorkspace running. Closing the DocWorkspace window is fine; sleep or shutdown stops every route. Settings has an explicit keep-awake control when this PC supports it.
+                  Closing the DocWorkspace window is fine; sleep or shutdown stops every route. These controls cannot wake a PC that is already off.
                 </p>
 
                 {recommendedRemoteRoute ? (
@@ -565,6 +644,21 @@ export function Devices({ host }: Props) {
                       onClick={() => void openTailscale(remoteAccess.tailscale_download_url)}
                     >
                       Get Tailscale
+                    </button>
+                  ) : null}
+                  {(remoteAccess?.state === 'sign_in' || remoteAccess?.state === 'start_tailscale') ? (
+                    <button className="btn btn-sm" onClick={() => void openTailscaleUi()} disabled={openingTailscale}>
+                      {openingTailscale ? 'Opening…' : 'Open Tailscale'}
+                    </button>
+                  ) : null}
+                  {autostart === false ? (
+                    <button className="btn btn-sm" onClick={() => void enableAutostart()} disabled={availabilityBusy !== null}>
+                      {availabilityBusy === 'autostart' ? 'Turning on…' : 'Run at sign-in'}
+                    </button>
+                  ) : null}
+                  {power?.supported === true && !power.enabled ? (
+                    <button className="btn btn-sm" onClick={() => void enableKeepAwake()} disabled={availabilityBusy !== null}>
+                      {availabilityBusy === 'power' ? 'Turning on…' : 'Keep PC awake'}
                     </button>
                   ) : null}
                   <button className="btn btn-sm" onClick={() => void loadRemoteAccess(true)} disabled={remoteChecking}>
