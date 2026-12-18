@@ -4,6 +4,7 @@ import type {
   DocumentView,
   EditorJournal,
   EditorJournalState,
+  EditorRecovery,
   Entry,
   GrantReport,
   HostInfo,
@@ -834,6 +835,22 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
       });
       persistEditorJournals();
       return true;
+    }
+    case 'list_editor_recoveries': {
+      const allEntries = Object.values(entries).flat();
+      return Array.from(editorJournals.values())
+        .filter((record) => !record.cleared)
+        .map((record) => {
+          const entry = allEntries.find((item) => item.file_id === record.file_id);
+          return {
+            file_id: record.file_id,
+            name: entry?.name ?? 'Recovered document',
+            rel_path: entry?.rel_path ?? record.file_id,
+            size: record.content.length,
+            updated_at: record.updated_at,
+            status: entry ? 'ready' : 'missing',
+          } satisfies EditorRecovery;
+        });
     }
     case 'list_versions':
       return [

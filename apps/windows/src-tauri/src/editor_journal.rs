@@ -22,6 +22,12 @@ pub struct EditorJournalState {
     pub journal: Option<EditorJournal>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorJournalInventory {
+    pub active: Vec<EditorJournal>,
+    pub damaged: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct JournalRecord {
     format: String,
@@ -185,6 +191,56 @@ pub fn read(file_id: &str) -> Result<EditorJournalState, String> {
     })
 }
 
+/// List recoverable journal content without exposing that content to a UI
+/// inventory. Tombstones are lifecycle noise, not recovery decisions; damaged
+/// files are still named by their safe file-id filename so the user can be told
+/// that evidence exists instead of silently dropping it.
+pub fn inventory() -> Result<EditorJournalInventory, String> {
+    let dir = db::data_dir().join("editor-journals");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(EditorJournalInventory {
+                active: Vec::new(),
+                damaged: Vec::new(),
+            })
+        }
+        Err(error) => return Err(format!("Crash recovery journals cannot be listed: {error}")),
+    };
+    let _guard = lock()
+        .lock()
+        .map_err(|_| "The crash recovery journal is busy.")?;
+    let mut active = Vec::new();
+    let mut damaged = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| format!("Crash recovery journals cannot be listed: {error}"))?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let file_id = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_string();
+        match read_record(&path) {
+            Ok(Some(record)) if !record.cleared => active.push(EditorJournal {
+                file_id: record.file_id,
+                base_rev: record.base_rev,
+                content: record.content,
+                generation: record.generation,
+                updated_at: record.updated_at,
+            }),
+            Ok(_) => {}
+            Err(_) => damaged.push(file_id),
+        }
+    }
+    active.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    damaged.sort();
+    Ok(EditorJournalInventory { active, damaged })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +291,38 @@ mod tests {
         assert!(read(&file_id).unwrap_err().contains("damaged"));
         assert!(write(&file_id, 1, "replacement", 30).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not-json");
+    }
+
+    #[test]
+    fn inventory_names_active_and_damaged_journals_without_exposing_content() {
+        let active_id = id();
+        let cleared_id = id();
+        let damaged_id = id();
+        assert_eq!(
+            write(&active_id, 3, "private recovery text", 30).unwrap(),
+            true
+        );
+        assert_eq!(write(&cleared_id, 3, "committed", 30).unwrap(), true);
+        assert_eq!(clear(&cleared_id, 31).unwrap(), true);
+        let damaged_path = journal_path(&damaged_id).unwrap();
+        std::fs::create_dir_all(damaged_path.parent().unwrap()).unwrap();
+        std::fs::write(&damaged_path, "not-json").unwrap();
+
+        let inventory = inventory().unwrap();
+        let active = inventory
+            .active
+            .iter()
+            .find(|journal| journal.file_id == active_id)
+            .expect("active journal should be listed");
+        assert_eq!(active.content, "private recovery text");
+        assert!(!inventory
+            .active
+            .iter()
+            .any(|journal| journal.file_id == cleared_id));
+        assert!(inventory
+            .damaged
+            .iter()
+            .any(|file_id| file_id == &damaged_id));
     }
 
     #[test]

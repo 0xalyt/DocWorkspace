@@ -217,6 +217,7 @@ pub fn run() {
             commands::write_editor_journal,
             commands::read_editor_journal,
             commands::clear_editor_journal,
+            commands::list_editor_recoveries,
             commands::list_versions,
             commands::deleted_recovery,
             commands::read_version,

@@ -5,6 +5,18 @@ use crate::{auto_backup, backup, db, diagnostics, editor_journal, identity, inde
 use crate::index::HOST_DEVICE_ID;
 
 #[derive(Serialize)]
+pub struct EditorRecoveryView {
+    pub file_id: String,
+    pub name: String,
+    pub rel_path: String,
+    pub size: i64,
+    pub updated_at: i64,
+    /// `ready` can be opened in place; `missing` needs the original index entry
+    /// restored first; `damaged` is preserved evidence that could not be read.
+    pub status: &'static str,
+}
+
+#[derive(Serialize)]
 pub struct DocumentView {
     pub file_id: String,
     pub name: String,
@@ -488,6 +500,44 @@ pub fn read_editor_journal(
 #[tauri::command]
 pub fn clear_editor_journal(file_id: String, generation: u64) -> Result<bool, String> {
     editor_journal::clear(&file_id, generation)
+}
+
+
+#[tauri::command]
+pub fn list_editor_recoveries() -> Result<Vec<EditorRecoveryView>, String> {
+    let inventory = editor_journal::inventory()?;
+    let mut rows = Vec::new();
+    for journal in inventory.active {
+        let file = index::file_row(&journal.file_id);
+        let (name, rel_path, status) = match &file {
+            Some(file) if !file.deleted => (file.name.clone(), file.rel_path.clone(), "ready"),
+            Some(file) => (file.name.clone(), file.rel_path.clone(), "missing"),
+            None => (
+                "Recovered document".to_string(),
+                journal.file_id.clone(),
+                "missing",
+            ),
+        };
+        rows.push(EditorRecoveryView {
+            file_id: journal.file_id,
+            name,
+            rel_path,
+            size: journal.content.len() as i64,
+            updated_at: journal.updated_at,
+            status,
+        });
+    }
+    for file_id in inventory.damaged {
+        rows.push(EditorRecoveryView {
+            name: "Damaged crash recovery".to_string(),
+            rel_path: file_id.clone(),
+            file_id,
+            size: 0,
+            updated_at: 0,
+            status: "damaged",
+        });
+    }
+    Ok(rows)
 }
 
 #[tauri::command]

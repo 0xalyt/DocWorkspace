@@ -12,6 +12,7 @@ import type {
   PurgeRecoveryResult,
   DocumentView,
   EditorJournalState,
+  EditorRecovery,
   Entry,
   EntryChange,
   GrantReport,
@@ -117,6 +118,8 @@ export const readEditorJournal = (fileId: string) =>
   invoke<EditorJournalState>('read_editor_journal', { fileId });
 export const clearEditorJournal = (fileId: string, generation: number) =>
   invoke<boolean>('clear_editor_journal', { fileId, generation });
+export const listEditorRecoveries = () =>
+  invoke<EditorRecovery[]>('list_editor_recoveries');
 export const listVersions = (fileId: string) => invoke<VersionInfo[]>('list_versions', { fileId });
 export const listDeletedRecovery = (rootId: string) =>
   invoke<DeletedRecovery[]>('deleted_recovery', { rootId });

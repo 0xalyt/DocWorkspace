@@ -202,7 +202,7 @@ describe('Windows editor crash journal', () => {
     fireEvent.change(area, { target: { value: 'alpha\nafter restart' } });
 
     await waitFor(() => expect(api.writeEditorJournal).toHaveBeenCalled());
-    const generation = api.writeEditorJournal.mock.calls.at(-1)?.[3] as number;
+    const generation = api.writeEditorJournal.mock.calls[api.writeEditorJournal.mock.calls.length - 1]?.[3] as number;
     expect(generation).toBeGreaterThan(100);
   });
 
