@@ -1248,3 +1248,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - The frontend hides ordinary clean/autosaving closes itself. It shows the close dialog only for decision-needing dirty text.
 - **Keep draft and close** is truthful wording: the draft, conflict copy or recovery evidence is preserved. It must not be called a discard unless the bytes are explicitly and durably discarded.
 - Hiding is not quitting. The host server, watchers, sync access and tray Quit behavior remain unchanged.
+
+---
+
+## A-54 — Whole-share inventory uses path cursors, not offsets
+
+**Decision.** Recursive share inventory is paginated by the indexed `rel_path` cursor. A `/v1/files` page is bounded at 5,000 visible files; `has_more` and `next_after` tell the client whether and how to continue. Android must follow the cursor before treating mirror planning or share-wide fallback search as complete.
+
+**Why.** A hard 5,000-file ceiling made large shares impossible to mirror honestly, while numeric offsets can skip or repeat files if the PC index changes during a long inventory. A path cursor remains stable because rows are ordered by `rel_path` and the next page asks only for rows after the last visible path.
+
+**Rules.**
+
+- `truncated` remains the compatibility signal that a single response is partial. New clients use `has_more`/`next_after`; a partial response without a usable cursor is still incomplete, never silently complete.
+- Hidden filler such as dotfiles and `node_modules` is excluded before page counting, so it cannot consume a page or distort the boundary.
+- Directory authorization and hidden-file rules remain identical on every page. The cursor is not permission or proof of freshness; it is only a stable position in one ordered inventory.
+- This does not paginate `/v1/tree` folder browsing. Large single-directory browsing remains a separate structural weakness.

@@ -86,7 +86,7 @@ class MirrorEngine(
     }
 
     private suspend fun planWith(client: HostApi, rootId: String, dirPath: String): Plan {
-        val listing = client.allFiles(rootId, dirPath.trim('/'))
+        val listing = client.allFilesComplete(rootId, dirPath.trim('/'))
         val entries = db.cacheDao().all().associateBy { it.fileId }
         val drafts = db.draftDao().all().map { it.fileId }.toSet()
         val busy = db.outboxDao().all()

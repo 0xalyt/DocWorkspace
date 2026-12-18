@@ -580,16 +580,22 @@ async fn index_state(headers: HeaderMap, Query(q): Query<IndexStateQuery>) -> Re
     }
 }
 
-/// The limit on one inventory reply. A phone asks for this list once per
+/// The limit on one inventory reply. A phone follows the path cursor for a
 /// "keep everything" pass; a share with 100k files must not produce an
-/// unbounded body, and the reply says it was cut rather than pretending to be
-/// complete.
+/// unbounded body, and every page says whether another cursor exists rather
+/// than pretending to be complete.
+#[cfg(not(test))]
 const MAX_LISTED_FILES: usize = 5000;
+// The protocol test exercises the same boundary logic with a small page so a
+// parallel suite does not spend its time scanning thousands of fixture files.
+#[cfg(test)]
+const MAX_LISTED_FILES: usize = 8;
 
 #[derive(Deserialize)]
 struct FilesQuery {
     root_id: String,
     dir: Option<String>,
+    after: Option<String>,
 }
 
 /// Flat, recursive inventory of one approved share (or one folder inside it).
@@ -608,17 +614,28 @@ async fn all_files(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response 
         .into_response();
     }
     let dir = q.dir.unwrap_or_default();
-    match index::list_files_flat(&q.root_id, &dir, MAX_LISTED_FILES + 1) {
+    let after = q.after.as_deref().filter(|value| !value.is_empty());
+    match index::list_files_flat_after(&q.root_id, &dir, MAX_LISTED_FILES + 1, after) {
         Ok(mut files) => {
-            let truncated = files.len() > MAX_LISTED_FILES;
+            let has_more = files.len() > MAX_LISTED_FILES;
             files.truncate(MAX_LISTED_FILES);
             let total_bytes: i64 = files.iter().map(|file| file.size.max(0)).sum();
+            let next_after = if has_more {
+                files.last().map(|file| file.rel_path.clone())
+            } else {
+                None
+            };
             Json(json!({
                 "root_id": q.root_id,
                 "dir": dir,
                 "total": files.len(),
                 "total_bytes": total_bytes,
-                "truncated": truncated,
+                // `truncated` remains the legacy first-page signal for older
+                // phones. New clients follow `has_more` + `next_after` until
+                // the final page instead of treating 5,000 as the share limit.
+                "truncated": has_more,
+                "has_more": has_more,
+                "next_after": next_after,
                 "files": files
                     .into_iter()
                     .map(|file| json!({

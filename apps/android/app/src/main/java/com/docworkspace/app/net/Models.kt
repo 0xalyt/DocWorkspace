@@ -176,6 +176,8 @@ data class AllFilesResponse(
     @SerializedName("total") val total: Int = 0,
     @SerializedName("total_bytes") val totalBytes: Long = 0,
     @SerializedName("truncated") val truncated: Boolean = false,
+    @SerializedName("has_more") val hasMore: Boolean = false,
+    @SerializedName("next_after") val nextAfter: String? = null,
 ) {
     val files: List<EntryDto> get() = filesRaw ?: emptyList()
 }
