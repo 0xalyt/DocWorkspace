@@ -36,7 +36,7 @@ Every colour token names a **job**. A rule that says "use `--amber` for the fold
 | `--line-2` | `#CFCCC0` | `#39404B` | boundary that must be seen (field edge) |
 | `--text` | `#17202E` | `#ECEFF2` | reading |
 | `--text-2` | `#525B68` | `#A7AEBA` | metadata, secondary |
-| `--text-3` | `#666F7A` | `#8B94A1` | placeholder, disabled, eyebrow |
+| `--text-3` | `#626B76` | `#8B94A1` | placeholder, disabled, eyebrow |
 | `--ink` | `#17202E` | `#ECEFF2` | primary action, the product's voice |
 | `--accent` | `#2F5D8A` | `#8FB3D9` | focus ring, links, selection |
 | `--amber` | `#975707` | `#F2BC77` | attention — only attention |
@@ -59,7 +59,7 @@ Every colour token names a **job**. A rule that says "use `--amber` for the fold
 - `--text-3` is only used for text at 11–12.5 px that is **not** required to act on: paths, eyebrows, placeholders. Where it carries information the user must act on, it is replaced by `--text-2`.
 - `--amber` on `--amber-soft` and `--danger` on `--danger-soft`: ≥ 4.5:1 in light theme.
 
-These are design targets stated as values. The rendered Overview and Files were measured with `scripts/a11y_probe.mjs` on 4 December 2026: **0 contrast violations**, 0 interactive elements without an accessible name, 0 targets below the minimum (report in `evidence/a11y-after-cleanup.json`). Forced-colours mode is still untested.
+These are design targets stated as values. The rendered Files surface was measured with the portable `scripts/a11y_probe.mjs` on 18 December 2026 after aligning Windows `--text-3` with Android: **0 contrast violations**, 0 interactive elements without an accessible name, 0 targets below the minimum. Forced-colours mode and screen-reader certification are still untested.
 
 ---
 
