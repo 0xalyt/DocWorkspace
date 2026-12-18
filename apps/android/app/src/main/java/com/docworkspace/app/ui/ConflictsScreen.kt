@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -501,15 +503,7 @@ fun ConflictsScreen(controller: AppController) {
 
             if (visibleRecoveries.isNotEmpty()) {
                 item(key = "recovery-label") {
-                    Column {
-                        SectionLabel("Recover deleted files", modifier = Modifier.padding(start = 8.dp))
-                        Text(
-                            "These files are gone from their Windows folders, but the PC still has a verified copy in version history.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DocColors.Muted,
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        )
-                    }
+                    SectionLabel("Recover deleted files", modifier = Modifier.padding(start = 8.dp))
                 }
                 items(visibleRecoveries, key = { it.entry.fileId + it.entry.versionId }) { item ->
                     RecoveryCard(
@@ -530,15 +524,7 @@ fun ConflictsScreen(controller: AppController) {
 
             if (visibleFolderRecoveries.isNotEmpty()) {
                 item(key = "folder-recovery-label") {
-                    Column {
-                        SectionLabel("Recover deleted folders", modifier = Modifier.padding(start = 8.dp))
-                        Text(
-                            "These folders were moved into recovery before they left their Windows folders. Restore brings back the whole tree.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DocColors.Muted,
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        )
-                    }
+                    SectionLabel("Recover deleted folders", modifier = Modifier.padding(start = 8.dp))
                 }
                 items(visibleFolderRecoveries, key = { it.entry.deletionId }) { item ->
                     FolderRecoveryCard(
@@ -749,39 +735,75 @@ private fun FolderRecoveryCard(
                         color = DocColors.Muted,
                     )
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (busy) "Restoring…" else "Restore",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (entry.backupAvailable && item.canEdit && !busy && !purgeBusy) DocColors.Accent else DocColors.Faint,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .pressable(
-                                enabled = entry.backupAvailable && item.canEdit && !busy && !purgeBusy,
-                                label = "Restore folder ${entry.name}",
-                                onClick = onRestore,
-                            )
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                    Text(
-                        if (purgeBusy) "Removing…" else "Delete forever",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (item.canEdit && !busy && !purgeBusy) DocColors.Danger else DocColors.Faint,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .pressable(
-                                enabled = item.canEdit && !busy && !purgeBusy,
-                                label = "Delete folder recovery ${entry.name} forever",
-                                onClick = onPurge,
-                            )
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                    )
-                }
             }
+            Spacer(Modifier.width(6.dp))
+            if (busy) {
+                Text(
+                    "Restoring…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DocColors.Muted,
+                )
+            } else {
+                Text(
+                    "Restore",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (entry.backupAvailable && item.canEdit && !purgeBusy) DocColors.Accent else DocColors.Faint,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .pressable(
+                            enabled = entry.backupAvailable && item.canEdit && !purgeBusy,
+                            label = "Restore folder ${entry.name}",
+                            onClick = onRestore,
+                        )
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                )
+            }
+            RecoveryDangerMenu(
+                itemName = entry.name,
+                enabled = item.canEdit && !busy && !purgeBusy,
+                busy = purgeBusy,
+                onDeleteForever = onPurge,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecoveryDangerMenu(
+    itemName: String,
+    enabled: Boolean,
+    busy: Boolean,
+    onDeleteForever: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconAction(
+            icon = DocIconKind.More,
+            label = "More recovery actions for $itemName",
+            enabled = enabled || busy,
+            tint = DocColors.Faint,
+            onClick = { open = true },
+        )
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier
+                .clip(RoundedCornerShape(DocRadii.xl))
+                .background(DocColors.Elevated),
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (busy) "Removing…" else "Delete forever",
+                        color = if (enabled) DocColors.Danger else DocColors.Faint,
+                    )
+                },
+                enabled = enabled,
+                onClick = {
+                    open = false
+                    onDeleteForever()
+                },
+            )
         }
     }
 }
@@ -880,6 +902,12 @@ private fun RecoveryCard(
                         .padding(horizontal = 10.dp, vertical = 9.dp),
                 )
             }
+            RecoveryDangerMenu(
+                itemName = entry.name,
+                enabled = item.canEdit && !purgeBusy && !busy,
+                busy = purgeBusy,
+                onDeleteForever = onPurge,
+            )
         }
 
         val canPreview = com.docworkspace.app.core.Capabilities.isText(
@@ -955,22 +983,6 @@ private fun RecoveryCard(
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Text(
-                if (purgeBusy) "Removing…" else "Delete forever",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (item.canEdit && !purgeBusy && !busy) DocColors.Danger else DocColors.Faint,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .pressable(
-                        enabled = item.canEdit && !purgeBusy && !busy,
-                        label = "Delete ${entry.name} forever",
-                        onClick = onPurge,
-                    )
-                    .padding(horizontal = 4.dp, vertical = 7.dp),
-            )
         }
         }
     }
