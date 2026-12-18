@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -125,22 +126,30 @@ internal fun VersionHistorySection(
                     }
                     if (canPreview) {
                         val open = previewFor == version.versionId && preview != null
-                        IconAction(
-                            icon = DocIconKind.Document,
-                            label = if (open) "Hide revision ${version.rev}" else "Preview revision ${version.rev}",
-                            enabled = busy.isEmpty(),
-                            tint = if (open) DocColors.Accent else DocColors.Faint,
-                        ) { onPreview(version) }
+                        Text(
+                            if (open) "Hide" else "Preview",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (busy.isEmpty()) DocColors.Accent else DocColors.Faint,
+                            modifier = Modifier.pressable(
+                                enabled = busy.isEmpty(),
+                                label = if (open) "Hide revision ${version.rev}" else "Preview revision ${version.rev}",
+                            ) { onPreview(version) },
+                        )
                     }
                     if (canWrite) {
                         val previewedMismatch = previewFor == version.versionId &&
                             preview?.matchesRecorded == false
-                        IconAction(
-                            icon = DocIconKind.Undo,
-                            label = "Restore revision ${version.rev}",
-                            enabled = busy.isEmpty() && !previewedMismatch,
-                            tint = DocColors.Faint,
-                        ) { onRestore(version) }
+                        val enabled = busy.isEmpty() && !previewedMismatch
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "Restore",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (enabled) DocColors.Accent else DocColors.Faint,
+                            modifier = Modifier.pressable(
+                                enabled = enabled,
+                                label = "Restore revision ${version.rev}",
+                            ) { onRestore(version) },
+                        )
                     }
                 }
                 if (previewFor == version.versionId && preview != null) {
