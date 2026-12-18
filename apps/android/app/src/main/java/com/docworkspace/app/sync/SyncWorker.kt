@@ -12,6 +12,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.docworkspace.app.data.AppDatabase
 import com.docworkspace.app.data.Diagnostics
 import com.docworkspace.app.data.FileStore
@@ -63,9 +64,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
         val (route, health) = selected
         HostRouteStore.persistObservedRoutes(db, route, health)
+        val mirrorOnly = inputData.getBoolean(KEY_MIRROR_ONLY, false)
         val engine = SyncEngine(db, files) { HostApi(route, host.fingerprint, token) }
         // Push local edits first, then pull PC-side changes into every cached copy.
-        val report = try {
+        // A mirror watchdog has already been woken for a durable download; it
+        // must not make that download wait behind unrelated journal work.
+        val report = if (mirrorOnly) {
+            SyncEngine.Report(0, 0, 0, 0, null)
+        } else try {
             engine.syncAll()
         } catch (error: Throwable) {
             diagnostics.record(
@@ -75,21 +81,33 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             )
             return Result.failure()
         }
+        val mirrorArrived = try {
+            MirrorEngine(db, files, { HostApi(route, host.fingerprint, token) }, { secrets.storageQuotaBytes }).keepUp()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            0
+        }
         diagnostics.record(
             "sync",
-            "background sync finished: applied=${report.applied} pulled=${report.pulled} conflicts=${report.conflicts} failed=${report.failed} unknown=${report.unknown} waiting=${report.waiting}",
+            "background sync finished: applied=${report.applied} pulled=${report.pulled + mirrorArrived} conflicts=${report.conflicts} failed=${report.failed} unknown=${report.unknown} waiting=${report.waiting}",
             level = if (report.failed > 0 || report.unknown > 0) "error" else "info",
         )
+        val mirrorWaiting = db.mirrorDao().due().any {
+            it.state == MirrorEngine.STATE_QUEUED || it.state == MirrorEngine.STATE_RUNNING
+        }
         // Only an unreachable PC is worth an automatic retry. A rejected op
         // will not change by itself, and an UNKNOWN outcome needs the host's
         // recovery or a person's decision; retrying either in the background
         // would hide the reason and keep waking the radio for nothing.
-        return if (report.waiting > 0) Result.retry() else Result.success()
+        return if (report.waiting > 0 || mirrorWaiting) Result.retry() else Result.success()
     }
 
     companion object {
         private const val ONE_SHOT = "docworkspace-sync-now"
+        private const val MIRROR_ONE_SHOT = "docworkspace-mirror-now"
         private const val PERIODIC = "docworkspace-sync-periodic"
+        private const val KEY_MIRROR_ONLY = "mirror_only"
 
         fun requestNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
@@ -104,6 +122,19 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // KEEP: a user tap must not cancel a push that is already in flight,
             // which would turn a clean result into an ambiguous one.
             WorkManager.getInstance(context).enqueueUniqueWork(ONE_SHOT, ExistingWorkPolicy.KEEP, request)
+        }
+
+        /** Watchdog for durable mirror intent; it does not duplicate ordinary edit sync. */
+        fun requestMirrorNow(context: Context) {
+            val request = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setInputData(workDataOf(KEY_MIRROR_ONLY to true))
+                .setConstraints(networkConstraint())
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            // Append rather than replace: a second scope queued while one watchdog is active
+            // still gets its own process-death safety net without cancelling the transfer.
+            WorkManager.getInstance(context).enqueueUniqueWork(MIRROR_ONE_SHOT, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
         }
 
         fun schedulePeriodic(context: Context) {

@@ -46,7 +46,7 @@ Canonical architecture documents already present and still relevant:
 | Version history | **Verified locally** | Host snapshots, Android full-history access, truthful preview limits, attribution and safe restore exist. Ordinary snapshots remain bounded and plaintext on the PC disk. |
 | Delete/crash recovery | **Verified locally** | Deleted-file recovery, Windows crash-journal discovery, Android orphan draft recovery, damaged-evidence preservation and explicit keep/discard flows exist. |
 | Conflict protection | **Verified locally** | Optimistic locking, conflict copies, actionable Android resolution and cache integrity protection exist. There is no collaborative merge. |
-| Share/folder offline keeping | **Verified locally** | Cursor-paginated inventory, exact independent whole-share or folder scopes, quiet one-pass/continuous modes, batch small-file downloads, per-file verification and truthful interruption/paused states exist. |
+| Share/folder offline keeping | **Verified locally** | Cursor-paginated inventory, exact independent whole-share or folder scopes, durable queued start/resume intent, crash continuation, quiet one-pass/continuous modes, batch small-file downloads, per-file verification and truthful interruption/paused states exist. |
 | Foreground realtime feel | **Verified locally / not push** | Files and open editors use bounded long-poll freshness with a monotonic host epoch; measured emulator updates are about 2–3 seconds. There is no persistent push channel or background realtime guarantee. |
 | Background sync | **Partial** | WorkManager plus expedited network-transition requests are implemented honestly. Android still controls background timing. |
 | Diagnostics/support | **Verified locally** | Windows and Android redacted diagnostics exports require user review/action and do not upload automatically. |
@@ -61,7 +61,7 @@ The detailed synchronization contract lives in [SYNC_STATE_MACHINE.md](../engine
 - **Phone document:** remote → cached/offline-ready → locally drafted → queued → syncing → acknowledged → reconciled; unknown/failed/conflict/deleted interrupt that happy path and cannot be hidden by later success.
 - **Host operation:** intent received → preparing → applying → committed; stale input becomes conflict, invalid input becomes rejected, and ambiguous crash evidence remains unknown/recovery rather than being guessed.
 - **Editor:** loading → clean → dirty journaled → autosaving → saved; offline draft, conflict, rejection and explicit recovery are separate states.
-- **Mirror:** planned → running → done for one-pass copies, or planned → running → keeping for continuous mirrors; paused/cancelled/failed must preserve completed verified files and resume truthfully.
+- **Mirror:** planned → queued → running → done for one-pass copies, or planned → queued → running → keeping for continuous mirrors; interrupted running work is queued again, while paused/cancelled/failed states preserve completed verified files and never get overwritten by late progress.
 
 ## 4. Prioritized remaining product backlog
 

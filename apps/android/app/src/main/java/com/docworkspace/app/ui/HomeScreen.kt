@@ -70,7 +70,6 @@ fun HomeScreen(controller: AppController) {
     var rootsState by remember { mutableStateOf(HomeRootsState.UNAVAILABLE) }
     var recents by remember { mutableStateOf<List<CacheEntry>>(emptyList()) }
     var recentStates by remember { mutableStateOf<Map<String, DocState>>(emptyMap()) }
-    var pinnedCount by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
 
@@ -87,12 +86,10 @@ fun HomeScreen(controller: AppController) {
         )
         val entries = withContext(Dispatchers.IO) { repo.recentDocuments(4) }
         val states = withContext(Dispatchers.IO) { repo.statesFor(entries.map { it.fileId }) }
-        val pinned = withContext(Dispatchers.IO) { repo.pinnedCount() }
         roots = rootResolution.roots
         rootsState = rootResolution.state
         recents = entries
         recentStates = states
-        pinnedCount = pinned
         loadError = if (loadedRoots.isFailure) {
             // A data call can discover a dead route before the periodic probe
             // does. Ask the controller for a real probe instead of leaving the
@@ -209,12 +206,12 @@ fun HomeScreen(controller: AppController) {
             // The strip is for facts the headline did not already say. When
             // conflicts are the only nonzero figure, repeating that same count
             // in a second row is noise rather than reassurance.
-            val hasWork = pinnedCount > 0 || controller.pendingCount > 0
+            val hasWork = controller.offlineCount > 0 || controller.pendingCount > 0
             if (!loading && hasWork) {
                 GlanceStrip(
                     items = listOf(
                         GlanceItem(
-                            value = "$pinnedCount",
+                            value = "${controller.offlineCount}",
                             label = "Offline",
                             icon = DocIconKind.Cloud,
                             tint = DocColors.Faint,
@@ -355,7 +352,7 @@ fun HomeScreen(controller: AppController) {
                 WorkspaceAccessPanel(
                     roots = roots,
                     rootsState = rootsState,
-                    pinnedCount = pinnedCount,
+                    pinnedCount = controller.offlineCount,
                     pendingCount = controller.pendingCount,
                     onOpenFiles = { controller.selectTab(Tab.BROWSE) },
                     onOpenOffline = { controller.selectTab(Tab.OFFLINE) },
@@ -595,7 +592,7 @@ private fun WorkspaceAccessPanel(
         else -> "$sharedLabel · ${countLabel(documents, "document")}"
     }
     val offlineFacts = mutableListOf<String>()
-    if (pinnedCount > 0) offlineFacts += countLabel(pinnedCount.toLong(), "ready offline")
+    if (pinnedCount > 0) offlineFacts += countLabel(pinnedCount.toLong(), "file ready offline", "files ready offline")
     if (pendingCount > 0) offlineFacts += "$pendingCount not yet confirmed"
     val offlineBody = if (offlineFacts.isEmpty()) {
         "Nothing protected from cleanup yet."

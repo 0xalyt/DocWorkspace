@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
 
 /** Aggregate count for diagnostics without loading document payloads. */
 data class StateCount(val state: String, val count: Int)
@@ -46,6 +47,9 @@ interface CacheDao {
 
     @Query("SELECT COUNT(*) FROM cache_entries WHERE pinned = 1")
     suspend fun pinnedCount(): Int
+
+    @Query("SELECT COUNT(*) FROM cache_entries WHERE pinned = 1")
+    fun observePinnedCount(): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: CacheEntry)
@@ -213,9 +217,17 @@ interface MirrorDao {
     @Query("SELECT * FROM mirrors WHERE rootId = :rootId AND dirPath = :dirPath")
     suspend fun find(rootId: String, dirPath: String): MirrorEntity?
 
-    /** Shares that stay in step: their new PC files are pulled on each sync. */
-    @Query("SELECT * FROM mirrors WHERE mode = 'KEEP' AND state != 'CANCELLED'")
-    suspend fun keepers(): List<MirrorEntity>
+    /**
+     * Work a sync should continue: queued user intent first, then KEEP scopes
+     * checking for new PC files. Finished one-shot copies are deliberately not
+     * here — ONCE must not become silent continuous mirroring.
+     */
+    @Query(
+        "SELECT * FROM mirrors WHERE state IN ('QUEUED', 'RUNNING') " +
+            "OR (mode = 'KEEP' AND state NOT IN ('CANCELLED', 'PAUSED')) " +
+            "ORDER BY CASE WHEN state IN ('QUEUED', 'RUNNING') THEN 0 ELSE 1 END, updatedAt ASC",
+    )
+    suspend fun due(): List<MirrorEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(job: MirrorEntity)
@@ -223,8 +235,8 @@ interface MirrorDao {
     @Query("DELETE FROM mirrors WHERE rootId = :rootId AND dirPath = :dirPath")
     suspend fun delete(rootId: String, dirPath: String)
 
-    /** A pass interrupted by the app closing is parked, never shown as running. */
-    @Query("UPDATE mirrors SET state = 'PAUSED' WHERE state = 'RUNNING'")
+    /** A pass interrupted by the app closing is queued again, never shown as running. */
+    @Query("UPDATE mirrors SET state = 'QUEUED' WHERE state = 'RUNNING'")
     suspend fun parkRunning(): Int
 }
 

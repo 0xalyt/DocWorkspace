@@ -9,6 +9,7 @@ import com.docworkspace.app.data.MirrorEntity
 import com.docworkspace.app.net.ApiException
 import com.docworkspace.app.net.EntryDto
 import com.docworkspace.app.net.HostApi
+import androidx.room.withTransaction
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -67,6 +68,7 @@ class MirrorEngine(
         const val MODE_ONCE = "ONCE"
         const val MODE_KEEP = "KEEP"
 
+        const val STATE_QUEUED = "QUEUED"
         const val STATE_RUNNING = "RUNNING"
         const val STATE_PAUSED = "PAUSED"
         const val STATE_DONE = "DONE"
@@ -80,6 +82,9 @@ class MirrorEngine(
          * must not download the same file twice or interleave job rows.
          */
         private val gate = Mutex()
+        private val activeScopes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        private fun scopeKey(rootId: String, dirPath: String): String = "$rootId\u0000$dirPath"
     }
 
     suspend fun plan(rootId: String, dirPath: String): Result<Plan> = runCatching {
@@ -131,42 +136,155 @@ class MirrorEngine(
     private fun initialPartialBytes(plan: Plan): Long =
         partialBytesByFile(plan, files.confirmedPartialBytesByFileId()).values.sum()
 
-    /** Writes the durable intent first, then starts the pass. */
-    suspend fun start(rootId: String, rootName: String, dirPath: String, mode: String): Report =
-        gate.withLock {
-            val client = api() ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Your PC is not reachable")
+    /** Writes the durable intent before waiting for the transfer gate. */
+    suspend fun start(rootId: String, rootName: String, dirPath: String, mode: String): Report {
+        val scope = dirPath.trim('/')
+        val existing = db.mirrorDao().find(rootId, scope)
+        if (existing?.state == STATE_RUNNING && scopeKey(rootId, scope) in activeScopes) {
+            return Report(0, 0, 0, 0, STATE_RUNNING, existing.message)
+        }
+        val now = System.currentTimeMillis()
+        val requested = (existing ?: MirrorEntity(
+            rootId = rootId,
+            rootName = rootName,
+            dirPath = scope,
+            mode = mode,
+            state = STATE_QUEUED,
+            total = 0,
+            done = 0,
+            skipped = 0,
+            failed = 0,
+            bytesTotal = 0,
+            bytesDone = 0,
+            message = null,
+            updatedAt = now,
+        )).copy(
+            rootName = rootName,
+            mode = mode,
+            state = STATE_QUEUED,
+            message = "Waiting to start",
+            updatedAt = now,
+        )
+        db.mirrorDao().upsert(requested)
+
+        return gate.withLock {
+            val current = db.mirrorDao().find(rootId, scope)
+                ?: return@withLock Report(0, 0, 0, 0, STATE_CANCELLED, "Stopped before it started")
+            if (current.state != STATE_QUEUED) {
+                return@withLock Report(0, 0, 0, 0, current.state, current.message)
+            }
+            val client = api()
+            if (client == null) {
+                markQueued(current, "Waiting for your PC. Nothing was lost.")
+                return@withLock Report(0, 0, 0, 0, STATE_QUEUED, "Waiting for your PC. Nothing was lost.")
+            }
             val plan = try {
-                planWith(client, rootId, dirPath)
+                planWith(client, rootId, scope)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
+                if (isConnectionFailure(error)) {
+                    val message = failureText(error) + " It will continue automatically."
+                    markQueued(current, message)
+                    return@withLock Report(0, 0, 0, 0, STATE_QUEUED, message)
+                }
+                pause(current, failureText(error))
                 return@withLock Report(0, 0, 0, 0, STATE_PAUSED, failureText(error))
             }
-            val job = MirrorEntity(
-                rootId = rootId,
-                rootName = rootName,
-                dirPath = dirPath.trim('/'),
-                mode = mode,
-                state = STATE_RUNNING,
-                total = plan.files.size,
-                done = plan.present,
-                skipped = 0,
-                failed = 0,
-                bytesTotal = plan.totalBytes,
-                bytesDone = plan.totalBytes - plan.pendingBytes + initialPartialBytes(plan),
-                message = if (plan.truncated) "The PC listed the first 5,000 files only" else null,
-                updatedAt = System.currentTimeMillis(),
-            )
-            db.mirrorDao().upsert(job)
-            runLocked(job, Int.MAX_VALUE, client)
+            val job = db.withTransaction {
+                val stillQueued = db.mirrorDao().find(rootId, scope)
+                if (stillQueued?.state != STATE_QUEUED) {
+                    null
+                } else {
+                    stillQueued.copy(
+                        state = STATE_RUNNING,
+                        total = plan.files.size,
+                        done = plan.present,
+                        skipped = 0,
+                        failed = 0,
+                        bytesTotal = plan.totalBytes,
+                        bytesDone = plan.totalBytes - plan.pendingBytes + initialPartialBytes(plan),
+                        message = if (plan.truncated) "The PC listed the first 5,000 files only" else null,
+                        updatedAt = System.currentTimeMillis(),
+                    ).also { db.mirrorDao().upsert(it) }
+                }
+            }
+            if (job == null) {
+                val currentDecision = db.mirrorDao().find(rootId, scope)
+                return@withLock Report(
+                    0,
+                    0,
+                    0,
+                    0,
+                    currentDecision?.state ?: STATE_CANCELLED,
+                    currentDecision?.message,
+                )
+            }
+            val activeKey = scopeKey(job.rootId, job.dirPath)
+            activeScopes.add(activeKey)
+            try {
+                runLocked(job, Int.MAX_VALUE, client)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                queueIfStillRunning(job)
+                throw cancelled
+            } finally {
+                activeScopes.remove(activeKey)
+            }
         }
+    }
 
     /** Resume after a pause, the app restarting, or a storage limit bump. */
-    suspend fun resume(rootId: String, dirPath: String): Report = gate.withLock {
-        val job = db.mirrorDao().find(rootId, dirPath.trim('/'))
-            ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Nothing to resume")
-        val client = api() ?: return@withLock Report(0, 0, 0, 0, STATE_PAUSED, "Your PC is not reachable")
-        val resumed = job.copy(state = STATE_RUNNING, message = null, updatedAt = System.currentTimeMillis())
-        db.mirrorDao().upsert(resumed)
-        runLocked(resumed, Int.MAX_VALUE, client)
+    suspend fun resume(rootId: String, dirPath: String): Report {
+        val scope = dirPath.trim('/')
+        val job = db.mirrorDao().find(rootId, scope)
+            ?: return Report(0, 0, 0, 0, STATE_PAUSED, "Nothing to resume")
+        if (job.state == STATE_RUNNING && scopeKey(rootId, scope) in activeScopes) {
+            return Report(0, 0, 0, 0, STATE_RUNNING, job.message)
+        }
+        val queued = job.copy(state = STATE_QUEUED, message = "Waiting to start", updatedAt = System.currentTimeMillis())
+        db.mirrorDao().upsert(queued)
+        return gate.withLock {
+            val current = db.mirrorDao().find(rootId, scope)
+                ?: return@withLock Report(0, 0, 0, 0, STATE_CANCELLED, "Stopped before it started")
+            if (current.state != STATE_QUEUED) {
+                return@withLock Report(0, 0, 0, 0, current.state, current.message)
+            }
+            val client = api()
+            if (client == null) {
+                markQueued(current, "Waiting for your PC. Nothing was lost.")
+                return@withLock Report(0, 0, 0, 0, STATE_QUEUED, "Waiting for your PC. Nothing was lost.")
+            }
+            val resumed = db.withTransaction {
+                val stillQueued = db.mirrorDao().find(rootId, scope)
+                if (stillQueued?.state != STATE_QUEUED) {
+                    null
+                } else {
+                    stillQueued.copy(state = STATE_RUNNING, message = null, updatedAt = System.currentTimeMillis())
+                        .also { db.mirrorDao().upsert(it) }
+                }
+            }
+            if (resumed == null) {
+                val currentDecision = db.mirrorDao().find(rootId, scope)
+                return@withLock Report(
+                    0,
+                    0,
+                    0,
+                    0,
+                    currentDecision?.state ?: STATE_CANCELLED,
+                    currentDecision?.message,
+                )
+            }
+            val activeKey = scopeKey(resumed.rootId, resumed.dirPath)
+            activeScopes.add(activeKey)
+            try {
+                runLocked(resumed, Int.MAX_VALUE, client)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                queueIfStillRunning(resumed)
+                throw cancelled
+            } finally {
+                activeScopes.remove(activeKey)
+            }
+        }
     }
 
     /**
@@ -175,23 +293,37 @@ class MirrorEngine(
      * share cannot pin the radio for ten minutes.
      */
     suspend fun keepUp(batch: Int = KEEP_UP_BATCH): Int = gate.withLock {
-        val client = api() ?: return@withLock 0
-        // A pass the app's death interrupted was left claiming RUNNING. No pass
-        // can truly be running here — this Mutex is the only entry point — so
-        // parking it is honest and lets the batch below continue it.
+        // This mutex is the only entry point, so a row still claiming RUNNING
+        // here belongs to a process that died. Queue it rather than treating a
+        // crash as the person's explicit Pause choice. This local correction is
+        // needed even when the PC is currently unreachable.
         db.mirrorDao().parkRunning()
+        val client = api() ?: return@withLock 0
         var downloaded = 0
-        for (job in db.mirrorDao().keepers()) {
-            // A person who paused a share stays paused; only KEEP jobs that are
-            // idle or already finished take part.
-            if (job.state == STATE_PAUSED) continue
-            val running = job.copy(state = STATE_RUNNING, message = null, updatedAt = System.currentTimeMillis())
-            db.mirrorDao().upsert(running)
+        for (job in db.mirrorDao().due()) {
+            if (job.state == STATE_PAUSED || job.state == STATE_CANCELLED) continue
+            val continuingUserIntent = job.state == STATE_QUEUED || job.state == STATE_RUNNING
+            val running = db.withTransaction {
+                val current = db.mirrorDao().find(job.rootId, job.dirPath)
+                if (current?.state != job.state) {
+                    null
+                } else {
+                    current.copy(state = STATE_RUNNING, message = null, updatedAt = System.currentTimeMillis())
+                        .also { db.mirrorDao().upsert(it) }
+                }
+            } ?: continue
+            val activeKey = scopeKey(running.rootId, running.dirPath)
+            activeScopes.add(activeKey)
             val report = try {
-                runLocked(running, batch, client)
+                runLocked(running, if (continuingUserIntent) Int.MAX_VALUE else batch, client)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                queueIfStillRunning(running)
+                throw cancelled
             } catch (error: Exception) {
                 pause(running, failureText(error))
                 continue
+            } finally {
+                activeScopes.remove(activeKey)
             }
             downloaded += report.downloaded
         }
@@ -271,7 +403,14 @@ class MirrorEngine(
     private suspend fun runLocked(job: MirrorEntity, limit: Int, client: HostApi): Report {
         val plan = try {
             planWith(client, job.rootId, job.dirPath)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
+            if (isConnectionFailure(error)) {
+                val message = failureText(error) + " It will continue automatically."
+                markQueued(job, message)
+                return Report(0, 0, 0, 0, STATE_QUEUED, message)
+            }
             pause(job, failureText(error))
             return Report(0, 0, 0, 0, STATE_PAUSED, failureText(error))
         }
@@ -518,9 +657,18 @@ class MirrorEngine(
         val remaining = (plan.pending.size - downloaded - skipped - failed).coerceAtLeast(0)
         val done = (plan.present + downloaded).coerceAtMost(plan.files.size)
         val bytesDone = (plan.totalBytes - plan.pendingBytes + bytes + partialByFile.values.sum()).coerceAtLeast(0)
-        val paused = db.mirrorDao().find(job.rootId, job.dirPath)?.state == STATE_PAUSED
-        if (paused) {
-            return Report(downloaded, skipped, failed, bytes, STATE_PAUSED, db.mirrorDao().find(job.rootId, job.dirPath)?.message)
+        val currentRow = db.mirrorDao().find(job.rootId, job.dirPath)
+        if (currentRow?.state != STATE_RUNNING) {
+            // Pause, Stop and Forget are user decisions. Finishing the final
+            // file must never resurrect work the person already cancelled.
+            return Report(
+                downloaded,
+                skipped,
+                failed,
+                bytes,
+                currentRow?.state ?: STATE_CANCELLED,
+                currentRow?.message,
+            )
         }
         val message = when {
             remaining > 0 && job.mode == MODE_KEEP -> "$remaining more will arrive on the next sync"
@@ -561,7 +709,7 @@ class MirrorEngine(
         val remaining = (requested - downloaded - skipped - failed).coerceAtLeast(0)
         // Pause/Stop can be written while a large file is still moving. Progress
         // must never resurrect the old RUNNING row over that user decision.
-        val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: job
+        val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: return
         db.mirrorDao().upsert(
             current.copy(
                 total = plan.files.size,
@@ -580,8 +728,31 @@ class MirrorEngine(
         )
     }
 
+    private suspend fun markQueued(job: MirrorEntity, message: String) {
+        val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: return
+        db.mirrorDao().upsert(
+            current.copy(state = STATE_QUEUED, message = message, updatedAt = System.currentTimeMillis()),
+        )
+    }
+
+    /** Cancellation of the caller must not cancel the user's durable download intent. */
+    private suspend fun queueIfStillRunning(job: MirrorEntity) {
+        val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: return
+        if (current.state == STATE_RUNNING) {
+            db.mirrorDao().upsert(
+                current.copy(
+                    state = STATE_QUEUED,
+                    message = "Interrupted. It will continue automatically.",
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
     private suspend fun pause(job: MirrorEntity, message: String) {
         val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: return
+        // Stop is a stronger user decision than an internal failure report.
+        if (current.state == STATE_CANCELLED) return
         db.mirrorDao().upsert(
             current.copy(state = STATE_PAUSED, message = message, updatedAt = System.currentTimeMillis()),
         )
@@ -603,6 +774,8 @@ class MirrorEngine(
 
     private suspend fun requireClient(): HostApi =
         api() ?: throw IllegalStateException("Pair with a PC first")
+
+    private fun isConnectionFailure(error: Exception): Boolean = error is IOException
 
     private fun failureText(error: Exception): String = when (error) {
         is IllegalStateException -> error.message ?: "Your PC is not reachable"

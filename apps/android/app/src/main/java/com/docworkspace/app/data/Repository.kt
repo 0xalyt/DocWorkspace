@@ -36,8 +36,13 @@ import com.docworkspace.app.net.VersionContentDto
 import com.docworkspace.app.net.VersionDto
 import com.docworkspace.app.sync.MirrorEngine
 import com.docworkspace.app.sync.SyncEngine
+import com.docworkspace.app.sync.SyncWorker
 import androidx.room.withTransaction
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -81,6 +86,9 @@ class Repository(
     private val appContext = context.applicationContext
     private val shareIntakePrefs = appContext.getSharedPreferences("docworkspace_share_intake", Context.MODE_PRIVATE)
     private val remoteAccess = RemoteAccessStore(context)
+
+    /** Mirror transfers belong to the application, not to the sheet that started them. */
+    private val mirrorWorkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Serialises journal writes with queueing so an autosave cannot slip between. */
     private val draftLock = DraftJournalLock.mutex
@@ -922,6 +930,9 @@ class Repository(
 
     suspend fun pinnedCount(): Int = withContext(Dispatchers.IO) { db.cacheDao().pinnedCount() }
 
+    /** Reactive pinned-count evidence so bulk downloads cannot leave Home stale. */
+    fun pinnedCountFlow(): Flow<Int> = db.cacheDao().observePinnedCount()
+
     data class PrepareResult(val success: Boolean, val message: String?, val pinned: Boolean)
 
     /**
@@ -1332,8 +1343,8 @@ class Repository(
     suspend fun planShare(rootId: String, dirPath: String): Result<MirrorEngine.Plan> =
         withContext(Dispatchers.IO) { mirror.plan(rootId, dirPath) }
 
-    suspend fun syncShare(rootId: String, rootName: String, dirPath: String, mode: String): MirrorEngine.Report =
-        withContext(Dispatchers.IO) {
+    suspend fun syncShare(rootId: String, rootName: String, dirPath: String, mode: String): MirrorEngine.Report {
+        val work = mirrorWorkScope.async {
             try {
                 mirror.start(rootId, rootName, dirPath, mode)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1342,6 +1353,13 @@ class Repository(
                 MirrorEngine.Report(0, 0, 1, 0, MirrorEngine.STATE_PAUSED, error.message ?: "Could not read this share")
             }
         }
+        // Await is cancellation-sensitive for the caller, but the work itself is
+        // not: closing Browse must not silently abandon a durable copy request.
+        // WorkManager is the watchdog for the harsher case where Android kills
+        // the whole process before the application-scoped transfer finishes.
+        SyncWorker.requestMirrorNow(appContext)
+        return work.await()
+    }
 
     suspend fun mirrorJob(rootId: String, dirPath: String): MirrorEntity? =
         withContext(Dispatchers.IO) { mirror.job(rootId, dirPath) }
@@ -1357,14 +1375,18 @@ class Repository(
     suspend fun forgetShare(rootId: String, dirPath: String) =
         withContext(Dispatchers.IO) { mirror.forget(rootId, dirPath) }
 
-    suspend fun resumeShare(rootId: String, dirPath: String): MirrorEngine.Report = withContext(Dispatchers.IO) {
-        try {
-            mirror.resume(rootId, dirPath)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            MirrorEngine.Report(0, 0, 1, 0, MirrorEngine.STATE_PAUSED, error.message ?: "Could not resume")
+    suspend fun resumeShare(rootId: String, dirPath: String): MirrorEngine.Report {
+        val work = mirrorWorkScope.async {
+            try {
+                mirror.resume(rootId, dirPath)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                MirrorEngine.Report(0, 0, 1, 0, MirrorEngine.STATE_PAUSED, error.message ?: "Could not resume")
+            }
         }
+        SyncWorker.requestMirrorNow(appContext)
+        return work.await()
     }
 
     suspend fun recoverableDeleted(rootId: String): Result<List<RecoverableDeleteDto>> =

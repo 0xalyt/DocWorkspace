@@ -290,7 +290,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     // A running pass rewrites its own row as each file lands. This poll only
     // reads, so watching progress never competes with the transfer.
     LaunchedEffect(shareJob?.state, rootId) {
-        while (shareJob?.state == MirrorEngine.STATE_RUNNING) {
+        while (shareJob?.state == MirrorEngine.STATE_RUNNING || shareJob?.state == MirrorEngine.STATE_QUEUED) {
             kotlinx.coroutines.delay(700)
             loadShareJob()
         }
@@ -1749,7 +1749,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         // the sheet is open it would lag by a frame in its separate window and
         // can appear to disagree, so the detailed surface replaces it.
         val stripVisible = keeping != null && keeping.state != MirrorEngine.STATE_CANCELLED &&
-            (keeping.state == MirrorEngine.STATE_RUNNING || keeping.state == MirrorEngine.STATE_PAUSED || keeping.mode == MirrorEngine.MODE_KEEP)
+            (keeping.state == MirrorEngine.STATE_RUNNING || keeping.state == MirrorEngine.STATE_QUEUED || keeping.state == MirrorEngine.STATE_PAUSED || keeping.mode == MirrorEngine.MODE_KEEP)
         if (keeping != null && stripVisible && !showShareSync) {
             MirrorStrip(job = keeping, onOpen = { showShareSync = true })
         }
@@ -2397,15 +2397,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         loadShareJob()
                         loadOffline()
                         val result = report
+                        val scopeName = if (dir.isBlank()) "share" else "folder"
                         val title = when {
-                            result == null -> "Share not copied"
+                            result == null -> "Offline copy not finished"
+                            result.state == MirrorEngine.STATE_QUEUED -> "Waiting for your PC"
                             result.state == MirrorEngine.STATE_PAUSED -> "Paused, nothing lost"
                             result.failed > 0 -> "Copied, with a few gaps"
-                            mode == MirrorEngine.MODE_KEEP -> "This share stays in step"
-                            else -> "This share is on your phone"
+                            mode == MirrorEngine.MODE_KEEP -> "This $scopeName stays in step"
+                            else -> "This $scopeName is on your phone"
                         }
                         val body = result?.message ?: "Your PC did not answer. Nothing was downloaded."
-                        val attention = result == null || result.failed > 0 || result.state == MirrorEngine.STATE_PAUSED
+                        val attention = result == null || result.failed > 0 || result.state == MirrorEngine.STATE_PAUSED || result.state == MirrorEngine.STATE_QUEUED
                         if (attention) {
                             controller.setNotice(title, body, Tone.WARNING)
                         } else {

@@ -158,6 +158,7 @@ class AppController(
     var browsePath by mutableStateOf(prefs.getString("browse_path", "") ?: "")
         private set
     var pendingCount by mutableStateOf(0)
+    var offlineCount by mutableStateOf(0)
         private set
     var conflictCount by mutableStateOf(0)
         private set
@@ -266,6 +267,9 @@ class AppController(
             ShareCopyBus.events.collect { completion ->
                 finishIncomingSharePreparation(completion.report, completion.uris)
             }
+        }
+        scope.launch {
+            repo.pinnedCountFlow().collect { offlineCount = it }
         }
         SyncWorker.schedulePeriodic(context)
     }
