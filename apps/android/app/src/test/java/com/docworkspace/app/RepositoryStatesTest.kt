@@ -108,6 +108,27 @@ class RepositoryStatesTest {
     }
 
     @Test
+    fun recentDocumentsUseOneSqlWindowAndSkipUnavailableRows() = runBlocking {
+        val rows = (1..12).map { index ->
+            entry("recent-$index").copy(lastAccess = index.toLong())
+        }
+        rows.forEach { db.cacheDao().upsert(it) }
+        File(rows.first { it.fileId == "recent-12" }.localPath).delete()
+        val deleted = rows.first { it.fileId == "recent-11" }
+        db.cacheDao().upsert(deleted.copy(hostDeleted = true))
+
+        queries.clear()
+        val recents = repo.recentDocuments(4)
+
+        assertEquals(
+            listOf("recent-10", "recent-9", "recent-8", "recent-7"),
+            recents.map { it.fileId },
+        )
+        val selectQueries = queries.count { "FROM cache_entries" in it }
+        assertEquals("one bounded SQL window should satisfy a healthy cache: ${queries.joinToString(" | ")}", 1, selectQueries)
+    }
+
+    @Test
     fun liveHostRowsClearStaleRemovedStateWithoutTouchingBytes() = runBlocking {
         val cached = entry("returned")
         db.cacheDao().upsert(cached.copy(hostDeleted = true))

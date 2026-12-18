@@ -72,24 +72,32 @@ fun HomeScreen(controller: AppController) {
     var recentStates by remember { mutableStateOf<Map<String, DocState>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    val reloadGeneration = remember { java.util.concurrent.atomic.AtomicInteger() }
 
     suspend fun reload() {
-        // Read the last confirmed snapshot before asking the PC. If the PC is
-        // unreachable, Home can still tell the truth: these folders existed,
-        // but this list is not live. A failure must never be rendered as
-        // "nothing is shared yet".
+        val generation = reloadGeneration.incrementAndGet()
+        // Local continuation is useful before any network route answers. Show
+        // the last confirmed shares and recent verified copies first, then
+        // replace only the share evidence when the live PC answer arrives.
         val cachedShares = withContext(Dispatchers.IO) { repo.cachedShares() }
+        val cachedResolution = HomeRootResolver.resolve(live = null, cached = cachedShares)
+        val entries = withContext(Dispatchers.IO) { repo.recentDocuments(4) }
+        val states = withContext(Dispatchers.IO) { repo.statesFor(entries.map { it.fileId }) }
+        if (generation != reloadGeneration.get()) return
+        roots = cachedResolution.roots
+        rootsState = cachedResolution.state
+        recents = entries
+        recentStates = states
+        loading = false
+
         val loadedRoots = withContext(Dispatchers.IO) { repo.roots() }
+        if (generation != reloadGeneration.get()) return
         val rootResolution = HomeRootResolver.resolve(
             live = loadedRoots.getOrNull(),
             cached = cachedShares,
         )
-        val entries = withContext(Dispatchers.IO) { repo.recentDocuments(4) }
-        val states = withContext(Dispatchers.IO) { repo.statesFor(entries.map { it.fileId }) }
         roots = rootResolution.roots
         rootsState = rootResolution.state
-        recents = entries
-        recentStates = states
         loadError = if (loadedRoots.isFailure) {
             // A data call can discover a dead route before the periodic probe
             // does. Ask the controller for a real probe instead of leaving the
@@ -99,7 +107,6 @@ fun HomeScreen(controller: AppController) {
         } else {
             null
         }
-        loading = false
     }
 
     LaunchedEffect(Unit) { controller.refreshSyncIssues() }

@@ -134,7 +134,8 @@ Phone `outbox.state`: `QUEUED → SYNCING → ACKNOWLEDGED` (row deleted after r
 | Front end | `tsc` 0; vitest 96/96; production build passes; portable a11y probe reports 0 unnamed controls, 0 small targets and 0 contrast failures |
 | Android accessibility | Shared press targets enforce Material minimum interactive size; emulator screenshots inspected in normal and 1.3× text across Home, Files, Settings routes and the editor find/replace toolbar |
 | Large Android offline inventory | 12,376-copy emulator library no longer hits ANR; first Offline render measured 2.41 s after batching state evidence, sharing one filesystem pass and composing rows lazily |
-| Android | 365 JVM tests, 0 failures; `assembleDebug`/`assembleRelease` OK |
+| Android Home large-cache startup | With the same 12,376-copy library, launch-to-recent continuation improved from 6.45 s to 2.78 s; once the first Home frame appears, recent local documents are already present instead of waiting on live PC routes |
+| Android | 366 JVM tests, 0 failures; `assembleDebug`/`assembleRelease` OK |
 | Packaged Windows app | 5 routes, 0 console errors, open→type→Ctrl+S→hash changed→restart→content intact |
 | Transfer verification | byte-exact read, write to original, stale write → conflict, 64 MiB+1 unranged → 413, ranged chunks in host protocol tests, real emulator large-download/mirror workflows, and real emulator 48/82 MiB replacement write-backs including force-stop resume from host-confirmed bytes |
 | Foreground liveness | emulator Files showed a PC-created file in 2.45 s, the open editor adopted a PC edit in 2.24 s, deletion became read-only in 2.15 s, and host stop showed checking in 2.15 s/unreachable in 9.30 s in single measured long-poll runs |
