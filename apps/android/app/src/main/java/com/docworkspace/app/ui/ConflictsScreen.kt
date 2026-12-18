@@ -51,6 +51,12 @@ private data class RecoveryItem(
     val entry: com.docworkspace.app.net.RecoverableDeleteDto,
 )
 
+private data class FolderRecoveryItem(
+    val rootName: String,
+    val canEdit: Boolean,
+    val entry: com.docworkspace.app.net.FolderDeletionDto,
+)
+
 /**
  * Review is the recovery surface: conflicts that need a choice, and deleted
  * files whose verified PC snapshots can still be put back. Neither list ever
@@ -63,6 +69,7 @@ fun ConflictsScreen(controller: AppController) {
     val scope = rememberCoroutineScope()
     var conflicts by remember { mutableStateOf<List<ConflictEntity>>(emptyList()) }
     var recoveries by remember { mutableStateOf<List<RecoveryItem>>(emptyList()) }
+    var folderRecoveries by remember { mutableStateOf<List<FolderRecoveryItem>>(emptyList()) }
     var recoveryError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var busyId by remember { mutableStateOf<String?>(null) }
@@ -80,17 +87,22 @@ fun ConflictsScreen(controller: AppController) {
     var confirmAction by remember { mutableStateOf<Pair<ConflictEntity, String>?>(null) }
     var confirmRecovery by remember { mutableStateOf<RecoveryItem?>(null) }
     var confirmPurge by remember { mutableStateOf<RecoveryItem?>(null) }
+    var confirmFolderRecovery by remember { mutableStateOf<FolderRecoveryItem?>(null) }
+    var confirmFolderPurge by remember { mutableStateOf<FolderRecoveryItem?>(null) }
     var purgeBusyIds by remember { mutableStateOf(emptySet<String>()) }
+    var folderPurgeBusyIds by remember { mutableStateOf(emptySet<String>()) }
     var reviewFilter by remember { mutableStateOf("all") }
 
     suspend fun reload() {
         conflicts = withContext(Dispatchers.IO) { repo.conflicts() }
         val items = mutableListOf<RecoveryItem>()
+        val folderItems = mutableListOf<FolderRecoveryItem>()
         val failedRoots = mutableListOf<String>()
         val rootsResult = withContext(Dispatchers.IO) { repo.roots() }
         rootsResult.onSuccess { roots ->
             roots.filter { !it.paused && !it.missing }.forEach { root ->
                 val result = withContext(Dispatchers.IO) { repo.recoverableDeleted(root.rootId) }
+                val folderResult = withContext(Dispatchers.IO) { repo.recoverableFolders(root.rootId) }
                 result.onSuccess { deleted ->
                     deleted.forEach { entry ->
                         items += RecoveryItem(
@@ -102,8 +114,20 @@ fun ConflictsScreen(controller: AppController) {
                 }.onFailure {
                     failedRoots += root.name
                 }
+                folderResult.onSuccess { folders ->
+                    folders.forEach { entry ->
+                        folderItems += FolderRecoveryItem(
+                            rootName = root.name,
+                            canEdit = root.canEdit,
+                            entry = entry,
+                        )
+                    }
+                }.onFailure {
+                    if (!failedRoots.contains(root.name)) failedRoots += root.name
+                }
             }
             recoveries = items.sortedByDescending { it.entry.deletedAt }
+            folderRecoveries = folderItems.sortedByDescending { it.entry.deletedAt }
             recoveryError = if (failedRoots.isEmpty()) {
                 null
             } else {
@@ -111,6 +135,7 @@ fun ConflictsScreen(controller: AppController) {
             }
         }.onFailure {
             recoveries = emptyList()
+            folderRecoveries = emptyList()
             recoveryError = com.docworkspace.app.net.HostFailure.from(it).detail
         }
         loading = false
@@ -289,14 +314,95 @@ fun ConflictsScreen(controller: AppController) {
         }
     }
 
+    fun restoreFolder(item: FolderRecoveryItem) {
+        val entry = item.entry
+        if (recoveryBusyId != null || !entry.backupAvailable) return
+        if (!item.canEdit) {
+            controller.setNotice(
+                "This share is view only",
+                "${entry.name} cannot be restored from this phone because the PC does not allow changes here.",
+                Tone.WARNING,
+            )
+            return
+        }
+        val opId = recoveryOpIds[entry.deletionId] ?: java.util.UUID.randomUUID().toString().also {
+            recoveryOpIds = recoveryOpIds + (entry.deletionId to it)
+        }
+        recoveryBusyId = entry.deletionId
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repo.restoreFolderRecovery(entry.deletionId, opId)
+            }
+            recoveryBusyId = null
+            result.onSuccess { outcome ->
+                when (outcome.status) {
+                    "APPLIED" -> {
+                        recoveryOpIds = recoveryOpIds - entry.deletionId
+                        // Restored descendants may previously have been marked
+                        // host-deleted in the offline cache. Reconcile now so
+                        // opening one does not depend on a later background sync.
+                        controller.syncNow(announce = false)
+                        controller.setNotice(
+                            "Folder recovered",
+                            "${entry.name} was restored to ${entry.relPath} on the PC.",
+                            Tone.SUCCESS,
+                        )
+                    }
+                    else -> controller.setNotice(
+                        "Not restored",
+                        outcome.detail ?: outcome.error ?: "The PC refused the restore. Nothing was overwritten.",
+                        Tone.WARNING,
+                    )
+                }
+            }.onFailure {
+                controller.setNotice(
+                    "Not restored",
+                    com.docworkspace.app.net.HostFailure.from(it).detail,
+                    Tone.DANGER,
+                )
+            }
+            reload()
+        }
+    }
+
+    fun purgeFolder(item: FolderRecoveryItem) {
+        val entry = item.entry
+        if (entry.deletionId in folderPurgeBusyIds || !item.canEdit) return
+        folderPurgeBusyIds = folderPurgeBusyIds + entry.deletionId
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { repo.purgeFolderRecovery(entry.deletionId) }
+            folderPurgeBusyIds = folderPurgeBusyIds - entry.deletionId
+            result.onSuccess { response ->
+                controller.setNotice(
+                    "Folder recovery removed",
+                    if (response.freedBytes >= 0) {
+                        "${entry.name} is no longer recoverable. " +
+                            "${com.docworkspace.app.core.StoragePolicy.formatBytes(response.freedBytes)} of recovery storage was released."
+                    } else {
+                        "${entry.name} is no longer recoverable. Its recovery storage was released."
+                    },
+                    Tone.SUCCESS,
+                )
+            }.onFailure {
+                controller.setNotice(
+                    "Folder recovery was not removed",
+                    com.docworkspace.app.net.HostFailure.from(it).detail,
+                    Tone.DANGER,
+                )
+            }
+            reload()
+        }
+    }
+
     val effectiveFilter = when {
         reviewFilter == "conflicts" && conflicts.isEmpty() -> "all"
-        reviewFilter == "recovery" && recoveries.isEmpty() -> "all"
+        reviewFilter == "recovery" && recoveries.isEmpty() && folderRecoveries.isEmpty() -> "all"
         else -> reviewFilter
     }
     val visibleConflicts = if (effectiveFilter == "recovery") emptyList() else conflicts
     val visibleRecoveries = if (effectiveFilter == "conflicts") emptyList() else recoveries
-    val workCount = conflicts.size + recoveries.size
+    val visibleFolderRecoveries = if (effectiveFilter == "conflicts") emptyList() else folderRecoveries
+    val workCount = conflicts.size + recoveries.size + folderRecoveries.size
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             eyebrow = "Needs you",
@@ -310,6 +416,9 @@ fun ConflictsScreen(controller: AppController) {
                     } else null,
                     if (recoveries.isNotEmpty()) {
                         "${recoveries.size} recoverable file${if (recoveries.size == 1) "" else "s"}"
+                    } else null,
+                    if (folderRecoveries.isNotEmpty()) {
+                        "${folderRecoveries.size} recoverable folder${if (folderRecoveries.size == 1) "" else "s"}"
                     } else null,
                 ).joinToString(" · ")
             },
@@ -325,7 +434,7 @@ fun ConflictsScreen(controller: AppController) {
             EmptyState(
                 icon = DocIconKind.Check,
                 title = "Nothing to review",
-                body = "If the same document changes in two places, both versions are kept here. If a file with a verified copy is deleted, it can be recovered here.",
+                body = "If the same document changes in two places, both versions are kept here. Deleted files and folders with verified recovery copies can be put back here.",
                 actionLabel = "Back to browsing",
                 onAction = { controller.selectTab(Tab.BROWSE) },
             )
@@ -333,11 +442,11 @@ fun ConflictsScreen(controller: AppController) {
         }
 
         LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (conflicts.isNotEmpty() && recoveries.isNotEmpty()) {
+            if (conflicts.isNotEmpty() && (recoveries.isNotEmpty() || folderRecoveries.isNotEmpty())) {
                 item(key = "review-filter") {
                     FlowRow(
                         Modifier.fillMaxWidth(),
@@ -346,7 +455,7 @@ fun ConflictsScreen(controller: AppController) {
                     ) {
                         Chip(text = "All", active = effectiveFilter == "all", onClick = { reviewFilter = "all" })
                         Chip(text = "Conflicts", active = effectiveFilter == "conflicts", onClick = { reviewFilter = "conflicts" })
-                        Chip(text = "Deleted files", active = effectiveFilter == "recovery", onClick = { reviewFilter = "recovery" })
+                        Chip(text = "Deleted items", active = effectiveFilter == "recovery", onClick = { reviewFilter = "recovery" })
                     }
                 }
             }
@@ -419,14 +528,37 @@ fun ConflictsScreen(controller: AppController) {
                 }
             }
 
+            if (visibleFolderRecoveries.isNotEmpty()) {
+                item(key = "folder-recovery-label") {
+                    Column {
+                        SectionLabel("Recover deleted folders", modifier = Modifier.padding(start = 8.dp))
+                        Text(
+                            "These folders were moved into recovery before they left their Windows folders. Restore brings back the whole tree.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        )
+                    }
+                }
+                items(visibleFolderRecoveries, key = { it.entry.deletionId }) { item ->
+                    FolderRecoveryCard(
+                        item = item,
+                        busy = recoveryBusyId == item.entry.deletionId,
+                        purgeBusy = item.entry.deletionId in folderPurgeBusyIds,
+                        onRestore = { confirmFolderRecovery = item },
+                        onPurge = { confirmFolderPurge = item },
+                    )
+                }
+            }
+
             item(key = "footer") {
                 val footerText = when (effectiveFilter) {
                     "conflicts" ->
                         "DocWorkspace never merges documents for you. Both versions are kept, and PC history retains earlier revisions."
                     "recovery" ->
-                        "Restoring a deleted file creates a new PC revision, so the recovery itself stays reversible."
+                        "Restoring a deleted file creates a new PC revision. Restoring a folder brings back the whole tree that was moved into recovery."
                     else ->
-                        "DocWorkspace never merges documents for you. Restoring a deleted file creates a new PC revision, so the recovery itself stays reversible."
+                        "DocWorkspace never merges documents for you. Deleted files and folders keep separate recovery copies until you restore or permanently remove them."
                 }
                 Text(
                     footerText,
@@ -487,6 +619,37 @@ fun ConflictsScreen(controller: AppController) {
             onDismiss = { confirmPurge = null },
         )
     }
+
+    val recoveringFolder = confirmFolderRecovery
+    if (recoveringFolder != null) {
+        val entry = recoveringFolder.entry
+        ConfirmDialog(
+            title = "Restore ${entry.name}?",
+            body = "The whole folder returns to ${entry.relPath}. ${folderRecoverySentence(entry)} If something new already uses that place, the PC refuses rather than replacing it.",
+            confirmLabel = "Restore folder",
+            onConfirm = {
+                confirmFolderRecovery = null
+                restoreFolder(recoveringFolder)
+            },
+            onDismiss = { confirmFolderRecovery = null },
+        )
+    }
+
+    val purgingFolder = confirmFolderPurge
+    if (purgingFolder != null) {
+        val entry = purgingFolder.entry
+        ConfirmDialog(
+            title = "Delete this folder copy forever?",
+            body = "The recovery copy of ${entry.name} is removed permanently. The folder is already gone from its Windows folder. This cannot be undone.",
+            confirmLabel = "Delete forever",
+            destructive = true,
+            onConfirm = {
+                confirmFolderPurge = null
+                purgeFolder(purgingFolder)
+            },
+            onDismiss = { confirmFolderPurge = null },
+        )
+    }
 }
 
 private fun recoveryTime(at: Long): String =
@@ -495,6 +658,133 @@ private fun recoveryTime(at: Long): String =
     } else {
         SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(at))
     }
+
+private fun folderRecoveryContents(entry: com.docworkspace.app.net.FolderDeletionDto): String =
+    if (entry.fileCount < 0 || entry.folderCount < 0 || entry.totalBytes < 0 || entry.linkCount < 0) {
+        "contents not counted"
+    } else if (entry.fileCount == 0L && entry.folderCount == 0L && entry.linkCount == 0L) {
+        "empty"
+    } else {
+        listOfNotNull(
+            "${entry.fileCount} file${if (entry.fileCount == 1L) "" else "s"}",
+            "${entry.folderCount} folder${if (entry.folderCount == 1L) "" else "s"}",
+            if (entry.linkCount > 0) "${entry.linkCount} link${if (entry.linkCount == 1L) "" else "s"}" else null,
+            com.docworkspace.app.core.StoragePolicy.formatBytes(entry.totalBytes),
+        ).joinToString(" · ")
+    }
+
+private fun folderRecoverySentence(entry: com.docworkspace.app.net.FolderDeletionDto): String =
+    if (entry.fileCount < 0 || entry.folderCount < 0 || entry.linkCount < 0) {
+        "Its exact contents were not counted, but the whole recovery tree returns."
+    } else if (entry.fileCount == 0L && entry.folderCount == 0L && entry.linkCount == 0L) {
+        "It was empty when deleted."
+    } else {
+        "It contains " + listOfNotNull(
+            "${entry.fileCount} file${if (entry.fileCount == 1L) "" else "s"}",
+            "${entry.folderCount} folder${if (entry.folderCount == 1L) "" else "s"}",
+            if (entry.linkCount > 0) "${entry.linkCount} link${if (entry.linkCount == 1L) "" else "s"}" else null,
+        ).joinToString(", ") + "."
+    }
+
+@Composable
+private fun FolderRecoveryCard(
+    item: FolderRecoveryItem,
+    busy: Boolean,
+    purgeBusy: Boolean,
+    onRestore: () -> Unit,
+    onPurge: () -> Unit,
+) {
+    val entry = item.entry
+    CardSurface(padding = 13) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (entry.backupAvailable) DocColors.AccentSoft else DocColors.Subtle),
+                contentAlignment = Alignment.Center,
+            ) {
+                DocIcon(
+                    if (entry.backupAvailable) DocIconKind.Folder else DocIconKind.Alert,
+                    if (entry.backupAvailable) DocColors.Accent else DocColors.Warning,
+                    size = 16.dp,
+                )
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    entry.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = DocColors.Foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOf(
+                        folderRecoveryContents(entry),
+                        recoveryTime(entry.deletedAt),
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${item.rootName} · ${entry.relPath}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!entry.backupAvailable) {
+                    Text(
+                        "The recovery folder is missing or incomplete on the PC.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Warning,
+                    )
+                } else if (!item.canEdit) {
+                    Text(
+                        "View only share",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (busy) "Restoring…" else "Restore",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (entry.backupAvailable && item.canEdit && !busy && !purgeBusy) DocColors.Accent else DocColors.Faint,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .pressable(
+                                enabled = entry.backupAvailable && item.canEdit && !busy && !purgeBusy,
+                                label = "Restore folder ${entry.name}",
+                                onClick = onRestore,
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                    Text(
+                        if (purgeBusy) "Removing…" else "Delete forever",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (item.canEdit && !busy && !purgeBusy) DocColors.Danger else DocColors.Faint,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .pressable(
+                                enabled = item.canEdit && !busy && !purgeBusy,
+                                label = "Delete folder recovery ${entry.name} forever",
+                                onClick = onPurge,
+                            )
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun RecoveryCard(

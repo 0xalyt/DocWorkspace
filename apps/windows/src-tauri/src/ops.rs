@@ -1827,7 +1827,7 @@ fn recover_entry_intent(op_id: &str) -> Result<()> {
     if source_path.is_empty() {
         return Ok(());
     }
-    if let Some(body) = index::prove_entry_change(&root_id, &kind, &source_path, &dest_dir, &name)? {
+    if let Some(body) = index::prove_entry_change(&root_id, &kind, &source_path, &dest_dir, &name, op_id)? {
         let conn = db::db().conn();
         conn.execute(
             "UPDATE ops SET state = 'COMMITTED', detail = ?1, updated_at = ?2 WHERE op_id = ?3",
@@ -2164,7 +2164,7 @@ pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
 
     if pending_recovery {
         if let Some(body) =
-            index::prove_entry_change(&op.root_id, &op.kind, &rel_path, &dest_dir, &new_name)?
+            index::prove_entry_change(&op.root_id, &op.kind, &rel_path, &dest_dir, &new_name, &op.op_id)?
         {
             let conn = db::db().conn();
             conn.execute(
@@ -2217,7 +2217,7 @@ pub fn change_entry(op: EntryOp) -> Result<serde_json::Value> {
                 "rel_path": change.rel_path, "name": change.name, "kind": "copy",
             })
         }),
-        _ => index::delete_entry(&op.root_id, &rel_path).map(|result| {
+        _ => index::delete_entry_for_op(&op.root_id, &rel_path, &op.op_id, &op.device_id).map(|result| {
             serde_json::json!({
                 "rel_path": rel_path,
                 "name": result.name,

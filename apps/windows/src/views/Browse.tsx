@@ -24,12 +24,33 @@ import type {
   DeletedRecovery,
   Entry,
   EntryChange,
+  FolderDeletionRecovery,
   HostInfo,
   Root,
   ShareSearchReport,
   VersionInfo,
   WorkspaceStats,
 } from '../types';
+
+function folderRecoveryContents(item: FolderDeletionRecovery): string {
+  if (item.file_count < 0 || item.folder_count < 0 || item.total_bytes < 0 || item.link_count < 0) {
+    return 'contents not counted';
+  }
+  if (item.file_count === 0 && item.folder_count === 0 && item.link_count === 0) return 'empty';
+  const links = item.link_count > 0 ? ` · ${plural(item.link_count, 'link')}` : '';
+  return `${plural(item.file_count, 'file')} · ${plural(item.folder_count, 'folder')}${links} · ${formatBytes(item.total_bytes)}`;
+}
+
+function folderRecoverySentence(item: FolderDeletionRecovery): string {
+  if (item.file_count < 0 || item.folder_count < 0 || item.link_count < 0) {
+    return 'Its exact contents were not counted, but the whole recovery tree returns.';
+  }
+  if (item.file_count === 0 && item.folder_count === 0 && item.link_count === 0) {
+    return 'It was empty when deleted.';
+  }
+  const links = item.link_count > 0 ? ` and ${plural(item.link_count, 'link')}` : '';
+  return `It contains ${plural(item.file_count, 'file')}, ${plural(item.folder_count, 'folder')}${links}.`;
+}
 
 interface Props {
   onOpen: (fileId: string) => void;
@@ -155,11 +176,16 @@ export function Browse({
   const [adding, setAdding] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [recoveryRows, setRecoveryRows] = useState<DeletedRecovery[]>([]);
+  const [folderRecoveryRows, setFolderRecoveryRows] = useState<FolderDeletionRecovery[]>([]);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [confirmRecovery, setConfirmRecovery] = useState<DeletedRecovery | null>(null);
   const [confirmPurge, setConfirmPurge] = useState<DeletedRecovery | null>(null);
+  const [confirmFolderRecovery, setConfirmFolderRecovery] = useState<FolderDeletionRecovery | null>(null);
+  const [confirmFolderPurge, setConfirmFolderPurge] = useState<FolderDeletionRecovery | null>(null);
   const [purging, setPurging] = useState<string | null>(null);
+  const [restoringFolder, setRestoringFolder] = useState<string | null>(null);
+  const [purgingFolder, setPurgingFolder] = useState<string | null>(null);
   const [recoveryPreviewFor, setRecoveryPreviewFor] = useState<string | null>(null);
   const [recoveryPreview, setRecoveryPreview] = useState<{
     id: string;
@@ -430,21 +456,23 @@ export function Browse({
   useEffect(() => {
     if (!rootId) {
       setRecoveryRows([]);
+      setFolderRecoveryRows([]);
       setRecoveryError(null);
       return;
     }
     let cancelled = false;
-    api
-      .listDeletedRecovery(rootId)
-      .then((rows) => {
+    Promise.all([api.listDeletedRecovery(rootId), api.listFolderRecovery(rootId)])
+      .then(([rows, folderRows]) => {
         if (!cancelled) {
           setRecoveryRows(rows);
+          setFolderRecoveryRows(folderRows);
           setRecoveryError(null);
         }
       })
       .catch((e) => {
         if (!cancelled) {
           setRecoveryRows([]);
+          setFolderRecoveryRows([]);
           setRecoveryError(api.errorText(e));
         }
       });
@@ -591,6 +619,49 @@ export function Browse({
       }
     },
     [notify, purging],
+  );
+
+  const restoreFolder = useCallback(
+    async (item: FolderDeletionRecovery) => {
+      if (!item.backup_available || restoringFolder) return;
+      setRestoringFolder(item.deletion_id);
+      try {
+        const result = await api.restoreFolderRecovery(item.deletion_id);
+        if (result.status === 'APPLIED') {
+          notify(`${item.name} restored to ${item.rel_path}`, 'success');
+          setReloadKey((value) => value + 1);
+        } else {
+          setError(`The PC did not restore ${item.name}. Check the folder before trying again.`);
+        }
+      } catch (e) {
+        setError(api.errorText(e));
+      } finally {
+        setRestoringFolder(null);
+      }
+    },
+    [notify, restoringFolder],
+  );
+
+  const purgeFolder = useCallback(
+    async (item: FolderDeletionRecovery) => {
+      if (purgingFolder) return;
+      setPurgingFolder(item.deletion_id);
+      try {
+        const result = await api.purgeFolderRecovery(item.deletion_id);
+        notify(
+          result.freed_bytes >= 0
+            ? `${item.name} is no longer recoverable; ${formatBytes(result.freed_bytes)} released`
+            : `${item.name} is no longer recoverable; recovery storage released`,
+          'success',
+        );
+        setReloadKey((value) => value + 1);
+      } catch (e) {
+        setError(api.errorText(e));
+      } finally {
+        setPurgingFolder(null);
+      }
+    },
+    [notify, purgingFolder],
   );
 
   const loadHistory = useCallback(async (entry: Entry) => {
@@ -1507,18 +1578,28 @@ export function Browse({
             </Banner>
           ) : null}
 
-          {recoveryRows.length > 0 ? (
-            <section className="recovery-panel" aria-label="Recover deleted files">
+          {recoveryRows.length > 0 || folderRecoveryRows.length > 0 ? (
+            <section
+              className="recovery-panel"
+              aria-label={folderRecoveryRows.length > 0 ? 'Recover deleted items' : 'Recover deleted files'}
+            >
               <div className="recovery-head">
                 <div>
                   <span className="eyebrow">Recovery</span>
                   <h2>
-                    {recoveryRows.length}{' '}
-                    {recoveryRows.length === 1 ? 'deleted file' : 'deleted files'} can be restored
+                    {[
+                      recoveryRows.length > 0 ? plural(recoveryRows.length, 'deleted file') : null,
+                      folderRecoveryRows.length > 0
+                        ? plural(folderRecoveryRows.length, 'deleted folder')
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' and ')}{' '}
+                    can be restored
                   </h2>
                   <p className="small muted">
-                    Deleted files stay out of this folder. The verified copies below remain in
-                    version history.
+                    Deleted items stay out of this folder. The verified copies below remain in PC
+                    recovery.
                   </p>
                 </div>
                 <button
@@ -1631,6 +1712,64 @@ export function Browse({
                       </article>
                     );
                   })}
+                  {folderRecoveryRows.map((item) => (
+                    <article className="recovery-item" key={item.deletion_id}>
+                      <div className="recovery-row">
+                        <span className="icon-box folder" aria-hidden>
+                          <Icon name="folder" size={15} />
+                        </span>
+                        <div className="recovery-main">
+                          <strong>{item.name}</strong>
+                          <span className="small faint">
+                            {folderRecoveryContents(item)} · {timeAgo(item.deleted_at)}
+                          </span>
+                          <span className="small faint mono recovery-path">{item.rel_path}</span>
+                          {!item.backup_available ? (
+                            <span className="small warn-text">
+                              The recovery folder is missing or incomplete, so this copy cannot be restored.
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="recovery-actions">
+                          <button
+                            className="btn btn-sm"
+                            disabled={
+                              !item.backup_available ||
+                              !editableRoot ||
+                              restoringFolder === item.deletion_id ||
+                              purgingFolder === item.deletion_id
+                            }
+                            title={
+                              !editableRoot
+                                ? 'This share is View only or paused'
+                                : item.backup_available
+                                  ? `Restore folder ${item.name}`
+                                  : 'The recovery folder is missing or incomplete'
+                            }
+                            onClick={() => setConfirmFolderRecovery(item)}
+                          >
+                            {restoringFolder === item.deletion_id ? 'Restoring…' : 'Restore'}
+                          </button>
+                          <button
+                            className="btn btn-sm btn-ghost btn-danger-text"
+                            disabled={
+                              !editableRoot ||
+                              purgingFolder === item.deletion_id ||
+                              restoringFolder === item.deletion_id
+                            }
+                            title={
+                              !editableRoot
+                                ? 'This share is View only or paused'
+                                : `Delete the recovery copy of ${item.name}`
+                            }
+                            onClick={() => setConfirmFolderPurge(item)}
+                          >
+                            {purgingFolder === item.deletion_id ? 'Removing…' : 'Delete forever'}
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
                 </div>
               ) : null}
             </section>
@@ -2297,6 +2436,65 @@ export function Browse({
         </Dialog>
       ) : null}
 
+      {confirmFolderRecovery ? (
+        <Dialog
+          title={`Restore folder “${confirmFolderRecovery.name}”?`}
+          onClose={() => setConfirmFolderRecovery(null)}
+          actions={
+            <>
+              <button className="btn btn-ghost" onClick={() => setConfirmFolderRecovery(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  const item = confirmFolderRecovery;
+                  setConfirmFolderRecovery(null);
+                  void restoreFolder(item);
+                }}
+              >
+                Restore folder
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">
+            The whole folder returns to <span className="mono">{confirmFolderRecovery.rel_path}</span>.{' '}
+            {folderRecoverySentence(confirmFolderRecovery)} If something new already uses that
+            place, the PC refuses rather than replacing it.
+          </p>
+        </Dialog>
+      ) : null}
+
+      {confirmFolderPurge ? (
+        <Dialog
+          title={`Delete folder “${confirmFolderPurge.name}” forever?`}
+          onClose={() => setConfirmFolderPurge(null)}
+          actions={
+            <>
+              <button className="btn btn-ghost" onClick={() => setConfirmFolderPurge(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  const item = confirmFolderPurge;
+                  setConfirmFolderPurge(null);
+                  void purgeFolder(item);
+                }}
+              >
+                Delete forever
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">
+            The recovery copy of {confirmFolderPurge.name} is removed permanently. The folder is
+            already gone from its Windows folder. This cannot be undone.
+          </p>
+        </Dialog>
+      ) : null}
+
       {deleting && rootId ? (
         <DeleteDialog
           entries={deleting}
@@ -2740,7 +2938,9 @@ function DeleteDialog({
         {files > 0
           ? 'Deleted files leave this folder. Each selected file keeps a restorable copy in version history; if that copy cannot be written, the delete is refused instead.'
           : 'This removes the selected folders.'}
-        {folders > 0 ? ' Folders are only removed when they are empty.' : ''}
+        {folders > 0
+          ? ' Folders are moved into recovery first, including everything inside them; if that move cannot be made safely, the delete is refused instead.'
+          : ''}
       </p>
       {entries.length > 1 ? (
         <ul className="delete-list">

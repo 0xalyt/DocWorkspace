@@ -327,7 +327,7 @@ pub fn move_entry(
     index::move_entry(&root_id, &rel_path, &dest_dir).map_err(friendly)
 }
 
-/// Delete a file (kept in version history) or an empty folder.
+/// Delete a file (kept in version history) or a folder moved whole into recovery.
 #[tauri::command]
 pub fn delete_entry(root_id: String, rel_path: String) -> Result<index::DeleteResult, String> {
     index::delete_entry(&root_id, &rel_path).map_err(friendly)
@@ -557,6 +557,25 @@ pub fn deleted_recovery(root_id: String) -> Vec<serde_json::Value> {
 }
 
 #[tauri::command]
+pub fn folder_recovery(root_id: String) -> Vec<serde_json::Value> {
+    versions::folder_deletions(&root_id)
+}
+
+#[tauri::command]
+pub fn restore_folder_recovery(deletion_id: String) -> Result<serde_json::Value, String> {
+    versions::restore_folder(
+        &deletion_id,
+        HOST_DEVICE_ID,
+        &uuid::Uuid::now_v7().to_string(),
+    )
+}
+
+#[tauri::command]
+pub fn purge_folder_recovery(deletion_id: String) -> Result<serde_json::Value, String> {
+    versions::purge_folder(&deletion_id)
+}
+
+#[tauri::command]
 pub fn read_version(version_id: String) -> Result<serde_json::Value, String> {
     versions::read(&version_id)
 }
@@ -675,8 +694,8 @@ pub fn workspace_stats() -> serde_json::Value {
     // One statement, one read lock, and no directory walk: this runs every few
     // seconds. The previous version walked the entire backup tree on every poll,
     // which cost ~420 ms with 1,200 revisions. Revision bytes now come from the
-    // sizes already recorded when each snapshot was written.
-    let stats: (i64, i64, i64, i64, i64, i64, i64) = conn
+    // sizes already recorded when each snapshot or recovery move was written.
+    let stats: (i64, i64, i64, i64, i64, i64, i64, i64) = conn
         .query_row(
             "SELECT
                (SELECT COUNT(*) FROM roots),
@@ -685,7 +704,9 @@ pub fn workspace_stats() -> serde_json::Value {
                (SELECT COUNT(*) FROM ops o JOIN files f ON f.id = o.file_id JOIN roots r ON r.id = f.root_id WHERE o.state NOT IN ('COMMITTED','CONFLICT','REJECTED')),
                (SELECT COUNT(*) FROM conflicts c JOIN files f ON f.id = c.file_id JOIN roots r ON r.id = f.root_id WHERE c.acknowledged_at IS NULL),
                (SELECT COUNT(*) FROM versions v JOIN files f ON f.id = v.file_id JOIN roots r ON r.id = f.root_id),
-               (SELECT COALESCE(SUM(v.size), 0) FROM versions v JOIN files f ON f.id = v.file_id JOIN roots r ON r.id = f.root_id)",
+               (SELECT COALESCE(SUM(v.size), 0) FROM versions v JOIN files f ON f.id = v.file_id JOIN roots r ON r.id = f.root_id),
+               (SELECT COALESCE(SUM(total_bytes), 0) FROM folder_deletions
+                  WHERE state IN ('PREPARING', 'HELD') AND total_bytes > 0)",
             [],
             |r| {
                 Ok((
@@ -696,10 +717,11 @@ pub fn workspace_stats() -> serde_json::Value {
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             },
         )
-        .unwrap_or((0, 0, 0, 0, 0, 0, 0));
+        .unwrap_or((0, 0, 0, 0, 0, 0, 0, 0));
     drop(conn);
 
     json!({
@@ -709,7 +731,7 @@ pub fn workspace_stats() -> serde_json::Value {
         "pending_ops": stats.3,
         "conflicts": stats.4,
         "versions": stats.5,
-        "backups_bytes": stats.6,
+        "backups_bytes": stats.6 + stats.7,
         "db_bytes": std::fs::metadata(db::db_path()).map(|m| m.len() as i64).unwrap_or(0),
         "index_snapshot_bytes": std::fs::metadata(db::index_snapshot_path()).map(|m| m.len() as i64).unwrap_or(0),
         "index_snapshot_mtime": std::fs::metadata(db::index_snapshot_path())

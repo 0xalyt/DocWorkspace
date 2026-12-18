@@ -253,6 +253,37 @@ export interface DeletedRecovery {
   deleted_at: number;
 }
 
+export interface FolderDeletionRecovery {
+  deletion_id: string;
+  rel_path: string;
+  name: string;
+  file_count: number;
+  folder_count: number;
+  total_bytes: number;
+  link_count: number;
+  backup_available: boolean;
+  state: string;
+  deleted_at: number;
+  device_name: string;
+}
+
+export interface FolderRestoreResult {
+  status: string;
+  result?: string;
+  deletion_id: string;
+  rel_path: string;
+  name: string;
+  file_count: number;
+  folder_count: number;
+  total_bytes: number;
+}
+
+export interface FolderPurgeRecoveryResult {
+  deletion_id: string;
+  rel_path: string;
+  freed_bytes: number;
+}
+
 export interface PurgeRecoveryResult {
   file_id: string;
   rel_path: string;

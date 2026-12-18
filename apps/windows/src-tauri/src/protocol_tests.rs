@@ -81,6 +81,70 @@ async fn send_bytes(
 }
 
 
+#[cfg(unix)]
+#[test]
+fn folder_delete_cross_filesystem_uses_same_drive_fallback() {
+    use std::os::unix::fs::MetadataExt;
+
+    let shm = std::path::Path::new("/dev/shm");
+    if !shm.is_dir() {
+        return;
+    }
+    let host_dev = std::fs::metadata(db::data_dir()).map(|m| m.dev()).unwrap_or(0);
+    let shm_dev = std::fs::metadata(shm).map(|m| m.dev()).unwrap_or(0);
+    if host_dev == shm_dev {
+        return;
+    }
+
+    let base = shm.join(format!("dw-cross-delete-{}", uuid::Uuid::now_v7()));
+    let root_dir = base.join("shared");
+    std::fs::create_dir_all(root_dir.join("FallbackDocs/Nested/Empty")).unwrap();
+    std::fs::write(root_dir.join("FallbackDocs/Nested/file.txt"), b"cross filesystem bytes").unwrap();
+    std::fs::write(root_dir.join("FallbackDocs/.hidden"), b"hidden cross bytes").unwrap();
+    let outside = base.join("outside.txt");
+    std::fs::write(&outside, b"outside bytes must not be copied").unwrap();
+    std::os::unix::fs::symlink(&outside, root_dir.join("FallbackDocs/outside-link")).unwrap();
+    let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
+
+    let deleted = index::delete_entry(&root.root_id, "FallbackDocs").unwrap();
+    assert!(deleted.restorable);
+    assert!(!root_dir.join("FallbackDocs").exists());
+    let (deletion_id, recovery_path): (String, String) = db::db().conn().query_row(
+        "SELECT id, recovery_path FROM folder_deletions WHERE root_id = ?1 AND rel_path = 'FallbackDocs'",
+        [&root.root_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    let recovery = std::path::PathBuf::from(&recovery_path);
+    assert!(
+        recovery.starts_with(base.join(".docworkspace-folder-recovery")),
+        "cross-filesystem recovery must move to the same drive, not copy-delete: {recovery_path}"
+    );
+    assert_eq!(
+        std::fs::read(recovery.join("Nested/file.txt")).unwrap(),
+        b"cross filesystem bytes"
+    );
+    assert_eq!(
+        std::fs::read(recovery.join(".hidden")).unwrap(),
+        b"hidden cross bytes"
+    );
+    let recovered_link = std::fs::read_link(recovery.join("outside-link")).unwrap();
+    assert_eq!(recovered_link, outside, "the link itself moved; its target was not copied");
+
+    let restored = versions::restore_folder(&deletion_id, index::HOST_DEVICE_ID, "cross-restore-test").unwrap();
+    assert_eq!(restored["status"], "APPLIED");
+    assert_eq!(
+        std::fs::read(root_dir.join("FallbackDocs/Nested/file.txt")).unwrap(),
+        b"cross filesystem bytes"
+    );
+    assert!(root_dir.join("FallbackDocs/Nested/Empty").is_dir());
+    assert_eq!(
+        std::fs::read_link(root_dir.join("FallbackDocs/outside-link")).unwrap(),
+        outside
+    );
+    let _ = index::remove_roots(&[root.root_id.clone()]);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn folder_copy_is_complete_or_absent() {
     let data_dir = test_data_dir("folder-copy-atomicity");
@@ -2391,10 +2455,170 @@ async fn host_protocol_end_to_end() {
         .unwrap();
     assert_eq!(moved_entry.file_id.as_deref(), Some(report_id.as_str()));
 
-    // A folder cannot be moved inside itself, and a non-empty one is not removed.
+    // A folder cannot be moved inside itself. Recursive deletion is allowed
+    // only by moving the complete tree into recovery first, including empty
+    // folders and hidden files the file index does not normally track.
     std::fs::create_dir_all(fileops_dir.join("Archive/Nested")).unwrap();
     assert!(index::move_entry(&fileops_root.root_id, "Archive", "Archive/Nested").is_err());
-    assert!(index::delete_entry(&fileops_root.root_id, "Archive").is_err());
+    std::fs::create_dir_all(fileops_dir.join("RecursiveDelete/sub/empty")).unwrap();
+    std::fs::write(fileops_dir.join("RecursiveDelete/sub/visible.txt"), b"visible recursive bytes").unwrap();
+    std::fs::write(fileops_dir.join("RecursiveDelete/.hidden-real"), b"hidden recursive bytes").unwrap();
+    let recursive_delete = index::delete_entry(&fileops_root.root_id, "RecursiveDelete").unwrap();
+    assert!(recursive_delete.restorable);
+    assert!(!fileops_dir.join("RecursiveDelete").exists());
+    let (folder_deletion_id, folder_recovery_path): (String, String) = db::db().conn().query_row(
+        "SELECT id, recovery_path FROM folder_deletions
+         WHERE root_id = ?1 AND rel_path = 'RecursiveDelete' ORDER BY created_at DESC LIMIT 1",
+        [&fileops_root.root_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).expect("recursive delete records its recovery tree");
+    let recovery_tree = std::path::PathBuf::from(folder_recovery_path);
+    assert_eq!(
+        std::fs::read(recovery_tree.join("sub/visible.txt")).unwrap(),
+        b"visible recursive bytes"
+    );
+    assert_eq!(
+        std::fs::read(recovery_tree.join(".hidden-real")).unwrap(),
+        b"hidden recursive bytes"
+    );
+    assert!(recovery_tree.join("sub/empty").is_dir());
+    let folder_inventory = versions::folder_deletions(&fileops_root.root_id);
+    assert!(folder_inventory.iter().any(|row| row["deletion_id"] == folder_deletion_id
+        && row["backup_available"] == true));
+
+    let restored_folder = versions::restore_folder(&folder_deletion_id, index::HOST_DEVICE_ID, "restore-folder-test").unwrap();
+    assert_eq!(restored_folder["status"], "APPLIED");
+    assert_eq!(
+        std::fs::read(fileops_dir.join("RecursiveDelete/sub/visible.txt")).unwrap(),
+        b"visible recursive bytes"
+    );
+    assert_eq!(
+        std::fs::read(fileops_dir.join("RecursiveDelete/.hidden-real")).unwrap(),
+        b"hidden recursive bytes"
+    );
+    assert!(fileops_dir.join("RecursiveDelete/sub/empty").is_dir());
+    assert!(!recovery_tree.exists());
+    let restored_live: i64 = db::db().conn().query_row(
+        "SELECT COUNT(*) FROM files WHERE root_id = ?1 AND rel_path = 'RecursiveDelete/sub/visible.txt' AND deleted = 0",
+        [&fileops_root.root_id],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(restored_live, 1, "restore reconciles the index before answering");
+    let backup_bytes_before_folder_delete = crate::commands::workspace_stats()["backups_bytes"].as_i64().unwrap_or(0);
+    assert!(index::delete_entry(&fileops_root.root_id, "RecursiveDelete").unwrap().restorable);
+    let backup_bytes_after_folder_delete = crate::commands::workspace_stats()["backups_bytes"].as_i64().unwrap_or(0);
+    assert!(
+        backup_bytes_after_folder_delete >= backup_bytes_before_folder_delete + 45,
+        "folder recovery storage must be visible in workspace storage accounting"
+    );
+
+    // The same inventory is exposed only through the authenticated share API.
+    // Restoring through that route recreates the whole tree, and purging a
+    // later held copy is a separate explicit destructive action.
+    let api_deletion_id: String = db::db().conn().query_row(
+        "SELECT id FROM folder_deletions
+         WHERE root_id = ?1 AND rel_path = 'RecursiveDelete' AND state = 'HELD'
+         ORDER BY created_at DESC LIMIT 1",
+        [&fileops_root.root_id],
+        |row| row.get(0),
+    ).unwrap();
+    // An occupied original location is a conflict, never an overwrite: newer
+    // user work and the recovery tree both remain intact.
+    std::fs::create_dir_all(fileops_dir.join("RecursiveDelete")).unwrap();
+    std::fs::write(fileops_dir.join("RecursiveDelete/newer.txt"), b"newer user work").unwrap();
+    assert!(versions::restore_folder(&api_deletion_id, index::HOST_DEVICE_ID, "occupied-restore-test").is_err());
+    assert_eq!(
+        std::fs::read(fileops_dir.join("RecursiveDelete/newer.txt")).unwrap(),
+        b"newer user work"
+    );
+    std::fs::remove_dir_all(fileops_dir.join("RecursiveDelete")).unwrap();
+
+    let folders_uri = format!("/v1/recovery/folders?root_id={}", fileops_root.root_id);
+    let (status, _) = send(&router, request("GET", &folders_uri, None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, folders_body) = send(&router, request("GET", &folders_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(folders_body["folders"].as_array().unwrap().iter().any(|row| {
+        row["deletion_id"] == api_deletion_id && row["backup_available"] == true
+    }));
+    let restore_uri = format!("/v1/recovery/folders/{api_deletion_id}/restore");
+    let (status, _) = send(&router, request("POST", &restore_uri, None, Some(json!({})))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, restore_body) = send(
+        &router,
+        request(
+            "POST",
+            &restore_uri,
+            Some(&token),
+            Some(json!({ "op_id": "api-folder-restore-1" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(restore_body["status"], "APPLIED");
+    assert!(fileops_dir.join("RecursiveDelete/sub/visible.txt").is_file());
+    assert!(index::delete_entry(&fileops_root.root_id, "RecursiveDelete").unwrap().restorable);
+    let purge_deletion_id: String = db::db().conn().query_row(
+        "SELECT id FROM folder_deletions
+         WHERE root_id = ?1 AND rel_path = 'RecursiveDelete' AND state = 'HELD'
+         ORDER BY created_at DESC LIMIT 1",
+        [&fileops_root.root_id],
+        |row| row.get(0),
+    ).unwrap();
+    let purge_recovery_path: String = db::db().conn().query_row(
+        "SELECT recovery_path FROM folder_deletions WHERE id = ?1",
+        [&purge_deletion_id],
+        |row| row.get(0),
+    ).unwrap();
+    let (status, _) = send(
+        &router,
+        request(
+            "DELETE",
+            &format!("/v1/recovery/folders/{purge_deletion_id}"),
+            Some(&token),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!std::path::Path::new(&purge_recovery_path).exists());
+    assert!(
+        versions::deleted_with_snapshots(&fileops_root.root_id)
+            .iter()
+            .all(|row| !row["rel_path"].as_str().unwrap_or_default().starts_with("RecursiveDelete/")),
+        "purging a folder recovery must not resurrect its contents as separate file recoveries"
+    );
+
+    // A folder delete sent through the phone operation ledger carries one
+    // deterministic recovery id. Replaying the same operation cannot create a
+    // second delete or pretend the missing original is a fresh failure.
+    std::fs::create_dir_all(fileops_dir.join("LedgerDelete/Inner")).unwrap();
+    std::fs::write(fileops_dir.join("LedgerDelete/Inner/file.txt"), b"ledger bytes").unwrap();
+    let ledger_op = json!({
+        "op_id": "folder-delete-ledger-proof",
+        "kind": "delete",
+        "root_id": fileops_root.root_id,
+        "rel_path": "LedgerDelete",
+    });
+    let (status, ledger_body) = send(&router, request("POST", "/v1/ops", Some(&token), Some(ledger_op.clone()))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ledger_body["status"], "APPLIED");
+    assert_eq!(ledger_body["restorable"], true);
+    assert!(!fileops_dir.join("LedgerDelete").exists());
+    let (_, replay_body) = send(&router, request("POST", "/v1/ops", Some(&token), Some(ledger_op))).await;
+    assert_eq!(replay_body["status"], "APPLIED");
+    assert_eq!(replay_body["restorable"], true);
+    let (_, query_body) = send(
+        &router,
+        request(
+            "POST",
+            "/v1/ops/query",
+            Some(&token),
+            Some(json!({"op_id": "folder-delete-ledger-proof"})),
+        ),
+    ).await;
+    assert_eq!(query_body["status"], "APPLIED");
+    assert_eq!(query_body["restorable"], true);
 
     // Deleting a text file removes it from disk but records its bytes first.
     let deleted = index::delete_entry(&fileops_root.root_id, "Archive/summary.txt").unwrap();

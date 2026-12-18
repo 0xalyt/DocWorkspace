@@ -60,9 +60,10 @@ pub fn list(file_id: &str) -> Vec<serde_json::Value> {
 }
 
 /// Deleted files in one share whose newest version snapshot can be offered as a
-/// recovery action. The folder listing deliberately hides files deleted through
-/// DocWorkspace; this inventory is their explicit recovery surface instead of
-/// making a delete look like an external disappearance.
+/// recovery action. Files covered by a whole-folder deletion are suppressed
+/// here so one delete does not appear as competing recovery meanings; purging
+/// the folder copy must not make its contents look recoverable again merely
+/// because older independent edit snapshots exist.
 pub fn deleted_with_snapshots(root_id: &str) -> Vec<serde_json::Value> {
     let conn = db::db().conn();
     let mut stmt = match conn.prepare(
@@ -72,6 +73,11 @@ pub fn deleted_with_snapshots(root_id: &str) -> Vec<serde_json::Value> {
            FROM files f
            JOIN versions v ON v.file_id = f.id
           WHERE f.root_id = ?1 AND f.deleted = 1
+            AND NOT EXISTS (
+                SELECT 1 FROM folder_deletions fd
+                WHERE fd.root_id = f.root_id AND fd.state != 'FAILED'
+                  AND substr(f.rel_path, 1, length(fd.rel_path) + 1) = fd.rel_path || '/'
+            )
             AND v.rowid = (
                 SELECT newer.rowid FROM versions newer
                 WHERE newer.file_id = f.id
@@ -269,5 +275,268 @@ pub fn restore(version_id: &str, device_id: &str, op_id: String) -> Result<serde
     Ok(json!({
         "version_id": version_id,
         "outcome": serde_json::to_value(outcome).unwrap_or_default(),
+    }))
+}
+
+/// Deleted folders held as whole trees in host-managed recovery storage. The
+/// inventory stays truthful even when an interrupted delete never reached its
+/// final ledger update: the presence of the tree is the recoverability proof.
+pub fn folder_deletions(root_id: &str) -> Vec<serde_json::Value> {
+    let conn = db::db().conn();
+    let mut stmt = match conn.prepare(
+        "SELECT f.id, f.rel_path, f.name, f.file_count, f.folder_count, f.total_bytes,
+                f.link_count, f.recovery_path, f.state, f.created_at, f.device_id,
+                COALESCE((SELECT d.name FROM devices d WHERE d.device_id = f.device_id), '')
+           FROM folder_deletions f
+          WHERE f.root_id = ?1 AND f.state IN ('PREPARING', 'HELD')
+          ORDER BY f.created_at DESC, f.rel_path COLLATE NOCASE",
+    ) {
+        Ok(stmt) => stmt,
+        Err(_) => return Vec::new(),
+    };
+    stmt.query_map([root_id], |row| {
+        let recovery_path: String = row.get(7)?;
+        let device: String = row.get(10)?;
+        let paired_name: String = row.get(11)?;
+        Ok(json!({
+            "deletion_id": row.get::<_, String>(0)?,
+            "rel_path": row.get::<_, String>(1)?,
+            "name": row.get::<_, String>(2)?,
+            "file_count": row.get::<_, i64>(3)?,
+            "folder_count": row.get::<_, i64>(4)?,
+            "total_bytes": row.get::<_, i64>(5)?,
+            "link_count": row.get::<_, i64>(6)?,
+            "backup_available": std::path::Path::new(&recovery_path).is_dir(),
+            "state": row.get::<_, String>(8)?,
+            "deleted_at": row.get::<_, i64>(9)?,
+            "device_name": device_name(&device, &paired_name),
+        }))
+    })
+    .map(|rows| rows.filter_map(|row| row.ok()).collect())
+    .unwrap_or_default()
+}
+
+struct FolderDeletionRow {
+    root_id: String,
+    rel_path: String,
+    name: String,
+    recovery_path: String,
+    file_count: i64,
+    folder_count: i64,
+    total_bytes: i64,
+    link_count: i64,
+    state: String,
+}
+
+fn folder_deletion_row(deletion_id: &str) -> Option<FolderDeletionRow> {
+    let conn = db::db().read().ok()?;
+    conn.query_row(
+        "SELECT root_id, rel_path, name, recovery_path, file_count, folder_count, total_bytes, link_count, state
+           FROM folder_deletions WHERE id = ?1",
+        [deletion_id],
+        |row| {
+            Ok(FolderDeletionRow {
+                root_id: row.get(0)?,
+                rel_path: row.get(1)?,
+                name: row.get(2)?,
+                recovery_path: row.get(3)?,
+                file_count: row.get(4)?,
+                folder_count: row.get(5)?,
+                total_bytes: row.get(6)?,
+                link_count: row.get(7)?,
+                state: row.get(8)?,
+            })
+        },
+    )
+    .ok()
+}
+
+fn folder_recovery_path_allowed(path: &std::path::Path, row: &FolderDeletionRow) -> bool {
+    if let Ok(host_root) = db::folder_deletions_dir().canonicalize() {
+        if path.starts_with(host_root) {
+            return true;
+        }
+    }
+    let share_fallback = index::root_path(&row.root_id)
+        .ok()
+        .and_then(|root| root.canonicalize().ok())
+        .and_then(|root| root.parent().map(|parent| parent.join(".docworkspace-folder-recovery")));
+    share_fallback
+        .map(|fallback| path.starts_with(fallback))
+        .unwrap_or(false)
+}
+
+fn folder_summary_matches(path: &std::path::Path, row: &FolderDeletionRow) -> bool {
+    if row.file_count < 0 || row.folder_count < 0 || row.total_bytes < 0 || row.link_count < 0 {
+        return false;
+    }
+    index::folder_tree_summary(path)
+        .map(|summary| {
+            summary.file_count == row.file_count
+                && summary.folder_count == row.folder_count
+                && summary.total_bytes == row.total_bytes
+                && summary.link_count == row.link_count
+        })
+        .unwrap_or(false)
+}
+
+fn mark_folder_restore_finished(deletion_id: &str) {
+    if let Ok(conn) = db::db().read() {
+        let _ = conn.execute(
+            "UPDATE folder_deletions SET state = 'RESTORED', updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![db::now_ms(), deletion_id],
+        );
+    }
+}
+
+fn finish_folder_restore(
+    deletion_id: &str,
+    row: &FolderDeletionRow,
+    op_id: &str,
+) -> serde_json::Value {
+    mark_folder_restore_finished(deletion_id);
+    let mut body = restored_folder_json(deletion_id, row, op_id);
+    if let Err(error) = index::scan_root_id(&row.root_id) {
+        body["detail"] = json!(format!(
+            "The folder is restored, but the PC index could not be refreshed yet: {error:#}"
+        ));
+    }
+    body
+}
+
+fn restored_folder_json(deletion_id: &str, row: &FolderDeletionRow, op_id: &str) -> serde_json::Value {
+    json!({
+        "status": "APPLIED",
+        "result": "APPLIED",
+        "kind": "restore_folder",
+        "deletion_id": deletion_id,
+        "op_id": op_id,
+        "rel_path": row.rel_path,
+        "name": row.name,
+        "file_count": row.file_count,
+        "folder_count": row.folder_count,
+        "total_bytes": row.total_bytes,
+        "link_count": row.link_count,
+    })
+}
+
+/// Restore a whole deleted folder tree. The recovery tree is first moved to a
+/// hidden sibling staging folder and only then published at the original name,
+/// so an interrupted restore cannot present a partial folder as complete.
+pub fn folder_deletion_root(deletion_id: &str) -> Option<String> {
+    folder_deletion_row(deletion_id).map(|row| row.root_id)
+}
+
+pub fn restore_folder(
+    deletion_id: &str,
+    _device_id: &str,
+    op_id: &str,
+) -> Result<serde_json::Value, String> {
+    let row = folder_deletion_row(deletion_id).ok_or_else(|| "Recovery copy not found.".to_string())?;
+    if row.state == "RESTORED" {
+        return Ok(restored_folder_json(deletion_id, &row, op_id));
+    }
+    if !index::root_edit_allowed(&row.root_id) {
+        return Err("This share is View only or paused. Change its access in Settings first.".into());
+    }
+    let target = index::resolve_target(&row.root_id, &row.rel_path, true)
+        .map_err(|error| format!("{error:#}"))?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| "The original folder has no parent folder.".to_string())?;
+    let expected_tree = std::path::PathBuf::from(&row.recovery_path);
+    if !folder_recovery_path_allowed(&expected_tree, &row) {
+        return Err("The recovery path is outside DocWorkspace recovery storage.".into());
+    }
+    let staging = parent.join(format!(".docworkspace-folder-restore-{deletion_id}"));
+    let complete_marker = parent.join(format!(".docworkspace-folder-restore-{deletion_id}.complete"));
+    // Rename-only custody means the presence of either tree is already the
+    // completeness proof; counts are display metadata and cannot be allowed to
+    // veto access to bytes that were moved atomically.
+    let tree_ok = expected_tree.is_dir();
+    let staging_ok = staging.is_dir();
+
+    if target.exists() {
+        let publish_marker = complete_marker.is_file();
+        if (publish_marker || folder_summary_matches(&target, &row)) && !tree_ok && !staging_ok {
+            // The marker is written immediately before publishing and staging
+            // is gone only after the final rename. Together they prove the
+            // completed restore even if the process died before the ledger
+            // update. Shape equality remains the narrower fallback for the tiny
+            // window after the marker was already cleaned up.
+            return Ok(finish_folder_restore(deletion_id, &row, op_id));
+        }
+        return Err(
+            "A file or folder already exists at the original location. Move or rename it before restoring."
+                .into(),
+        );
+    }
+
+    if staging_ok && tree_ok {
+        return Err(
+            "Both the recovery copy and restore staging exist. Restore was stopped rather than choosing one copy over the other."
+                .into(),
+        );
+    }
+
+    let mut source_is_recovery = false;
+    if !staging_ok {
+        if !tree_ok {
+            return Err("The recovery copy is missing or incomplete.".into());
+        }
+        source_is_recovery = true;
+    }
+
+    std::fs::create_dir_all(parent).map_err(|error| format!("The original parent folder cannot be prepared: {error}"))?;
+    if source_is_recovery {
+        index::move_tree_preserving(&expected_tree, &staging)
+            .map_err(|error| format!("The recovery copy could not be prepared: {error:#}"))?;
+        util::atomic_write(&complete_marker, b"complete")
+            .map_err(|error| format!("The restore completion marker could not be written: {error}"))?;
+    }
+    if target.exists() {
+        return Err(
+            "A file or folder appeared at the original location. Move or rename it before restoring."
+                .into(),
+        );
+    }
+    std::fs::rename(&staging, &target)
+        .map_err(|error| format!("Windows refused to restore the folder: {error}"))?;
+    let _ = std::fs::remove_file(&complete_marker);
+    if let Some(base) = expected_tree.parent() {
+        let _ = std::fs::remove_dir(base);
+    }
+    util::flush_dir(parent);
+    Ok(finish_folder_restore(deletion_id, &row, op_id))
+}
+
+/// Permanently discard one held folder recovery tree. This is deliberately a
+/// separate action from deleting the folder in the share.
+pub fn purge_folder(deletion_id: &str) -> Result<serde_json::Value, String> {
+    let row = folder_deletion_row(deletion_id).ok_or_else(|| "Recovery copy not found.".to_string())?;
+    let path = std::path::PathBuf::from(&row.recovery_path);
+    if !folder_recovery_path_allowed(&path, &row) {
+        return Err("The recovery path is outside DocWorkspace recovery storage.".into());
+    }
+    if path.exists() {
+        std::fs::remove_dir_all(&path)
+            .map_err(|error| format!("Windows refused to remove the recovery copy: {error}"))?;
+    }
+    if let Some(base) = path.parent() {
+        let _ = std::fs::remove_dir(base);
+    }
+    let conn = db::db().conn();
+    conn.execute(
+        "UPDATE folder_deletions SET state = 'PURGED', updated_at = ?1 WHERE id = ?2",
+        rusqlite::params![db::now_ms(), deletion_id],
+    )
+    .map_err(|error| format!("The recovery record could not be removed: {error}"))?;
+    Ok(json!({
+        "status": "APPLIED",
+        "result": "APPLIED",
+        "deletion_id": deletion_id,
+        "rel_path": row.rel_path,
+        "name": row.name,
+        "freed_bytes": row.total_bytes,
     }))
 }

@@ -15,6 +15,9 @@ import type {
   EditorRecovery,
   Entry,
   EntryChange,
+  FolderDeletionRecovery,
+  FolderPurgeRecoveryResult,
+  FolderRestoreResult,
   GrantReport,
   HostInfo,
   IndexState,
@@ -138,6 +141,12 @@ export const restoreVersion = (versionId: string) =>
   invoke<{ version_id: string; outcome: SaveResult }>('restore_version', { versionId });
 export const purgeDeletedRecovery = (fileId: string) =>
   invoke<PurgeRecoveryResult>('purge_deleted_recovery', { fileId });
+export const listFolderRecovery = (rootId: string) =>
+  invoke<FolderDeletionRecovery[]>('folder_recovery', { rootId });
+export const restoreFolderRecovery = (deletionId: string) =>
+  invoke<FolderRestoreResult>('restore_folder_recovery', { deletionId });
+export const purgeFolderRecovery = (deletionId: string) =>
+  invoke<FolderPurgeRecoveryResult>('purge_folder_recovery', { deletionId });
 
 export const createPairingSession = () => invoke<PairingSession>('create_pairing_session');
 export const listDevices = () => invoke<Device[]>('list_devices');

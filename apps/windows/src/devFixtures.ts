@@ -900,6 +900,38 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
           deleted_at: now - 35 * MIN,
         },
       ];
+    case 'folder_recovery':
+      return [
+        {
+          deletion_id: 'folder-delete-1',
+          rel_path: 'Projects/Old drafts',
+          name: 'Old drafts',
+          file_count: 8,
+          folder_count: 2,
+          total_bytes: 48_220,
+          backup_available: true,
+          state: 'HELD',
+          deleted_at: now - 42 * MIN,
+          device_name: 'Pixel 8',
+        },
+      ];
+    case 'restore_folder_recovery':
+      return {
+        status: 'APPLIED',
+        result: 'APPLIED',
+        deletion_id: String(args.deletionId),
+        rel_path: 'Projects/Old drafts',
+        name: 'Old drafts',
+        file_count: 8,
+        folder_count: 2,
+        total_bytes: 48_220,
+      };
+    case 'purge_folder_recovery':
+      return {
+        deletion_id: String(args.deletionId),
+        rel_path: 'Projects/Old drafts',
+        freed_bytes: 48_220,
+      };
     case 'read_version':
       // The same shape the host returns, so the preview dialog can be reviewed
       // in a browser build instead of failing on a missing command.

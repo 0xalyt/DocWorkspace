@@ -2565,7 +2565,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         ConfirmDialog(
             title = "Delete ${deleteBatch.size} ${BatchOperations.selectionNoun(deleteBatch.count { !it.isDir }, deleteBatch.count { it.isDir })} on the PC?",
             body = buildString {
-                append("These items are removed from their Windows folder one at a time. Files with saved versions remain restorable from history. Folders must be empty and do not create restorable copies.")
+                append("These items are removed from their Windows folder one at a time. Files with saved versions remain restorable from history. Folders are moved into recovery first, including everything inside them.")
                 append("\n\n")
                 append(deleteBatch.take(4).joinToString("\n") { it.name })
                 if (deleteBatch.size > 4) append("\nand ${deleteBatch.size - 4} more")
@@ -2951,7 +2951,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 append("\n\nThis removes the item from its Windows folder. ")
                 append(
                     when {
-                        deleteTarget.isDir -> "A folder must be empty first, and removing it does not create a restorable copy."
+                        deleteTarget.isDir -> "The whole folder is moved into recovery first, including everything inside it. You can restore it from Review. If that recovery move cannot be made safely, the delete is refused instead."
                         else ->
                             "This file keeps a restorable copy in version history. If that copy cannot be written, the delete is refused instead."
                     },

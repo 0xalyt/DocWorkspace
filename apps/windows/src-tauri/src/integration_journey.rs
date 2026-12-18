@@ -161,7 +161,11 @@ impl Client {
                 .unwrap(),
             None => builder.body(Body::empty()).unwrap(),
         };
-        let response = self.sender.send_request(request).await.expect("host answered");
+        let response = self
+            .sender
+            .send_request(request)
+            .await
+            .unwrap_or_else(|error| panic!("host answered {method} {uri}: {error:?}"));
         let status = response.status().as_u16();
         // hyper's `Incoming` and axum's `Body` are different types; axum wraps
         // any `http_body::Body` and then knows how to drain it under a limit.
@@ -173,6 +177,15 @@ impl Client {
         let value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
         (status, value, bytes)
     }
+}
+
+/// These journeys use independent document folders, but they intentionally
+/// share the process-wide host database, service advertisement and port range.
+/// Serialize the socket-level journeys so one cannot close or race the other's
+/// real listener while still preserving the production constraints they test.
+fn journey_test_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
 fn insert_pairing_code(code: &str) {
@@ -194,6 +207,7 @@ fn insert_pairing_code(code: &str) {
 /// then collide with a stale base revision and check that nothing is lost.
 #[tokio::test(flavor = "multi_thread")]
 async fn tls_journey_pair_read_write_and_collide() {
+    let _journey_guard = journey_test_lock().lock().await;
     let data_dir = test_data_dir("session");
     let root_dir = data_dir.join("shared");
     std::fs::create_dir_all(root_dir.join("notes")).unwrap();
@@ -564,6 +578,7 @@ async fn tls_journey_pair_read_write_and_collide() {
 /// take the host with it.
 #[tokio::test(flavor = "multi_thread")]
 async fn tls_journey_limits_and_dropped_clients() {
+    let _journey_guard = journey_test_lock().lock().await;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let data_dir = test_data_dir("limits");

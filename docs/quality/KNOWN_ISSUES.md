@@ -81,8 +81,8 @@ Limits:
 | Area | Limitation |
 |---|---|
 | Window execution | The rebuilt Tauri window was not rendered or captured. Selection, context-menu rename, filtering and delete confirmation are exercised in jsdom; the device page, real focus order, layout at narrow widths, high-DPI rendering and visual polish were not observed. |
-| Delete | Not the Windows Recycle Bin. Recovery depends on the in-app version history, is bounded to files of 8 MB or less, and the deleted file stays listed as Missing. Folders must be empty. There is no undo. |
-| An empty file | A 0-byte file has no version snapshot, so deleting it is not restorable. |
+| Delete | Not the Windows Recycle Bin or an off-device backup. File recovery uses in-app version history; folder recovery uses same-drive whole-tree recovery. Occupied restore locations are refused rather than merged. |
+| An empty file | A 0-byte file has little byte-level evidence to preview, though deliberate deletes still keep a recovery copy when the host can write one. |
 | Single-file shares | A share that exposes one file cannot be renamed, moved or deleted from Files; remove the share instead. |
 | Missing operations | No drag-and-drop, no bulk rename, no create-file folder action on Windows (creation is a phone capability), no file-operation history view. |
 | Device connection state | Inferred from the last request the host recorded, not a live socket. A phone idle on a document can read as “not seen recently” until its next request. |

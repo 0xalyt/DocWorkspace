@@ -7,6 +7,7 @@ import com.docworkspace.app.net.ApiJson
 import com.docworkspace.app.net.DeletedRecoveryResponse
 import com.docworkspace.app.net.FileMetaBatchResponse
 import com.docworkspace.app.net.FailureKind
+import com.docworkspace.app.net.FolderRecoveryResponse
 import com.docworkspace.app.net.FolderStatsDto
 import com.docworkspace.app.net.HostFailure
 import com.docworkspace.app.net.IndexStateDto
@@ -79,6 +80,34 @@ class HostContractTest {
         assertEquals(2, response.files.size)
         assertEquals("eA==", response.files[0].contentB64)
         assertEquals("EXTERNAL_MODIFIED", response.files[1].error)
+    }
+
+    @Test
+    fun folderRecoveryContractParsesInventoryAndRestoreOutcome() {
+        val inventory = ApiJson.decode(
+            "/v1/recovery/folders",
+            """{"root_id":"r","folders":[{"deletion_id":"del-1","rel_path":"Docs/Old","name":"Old","file_count":4,"folder_count":2,"total_bytes":88,"link_count":1,"backup_available":true,"state":"HELD","deleted_at":123,"device_name":"Pixel"}]}""",
+            gson,
+            FolderRecoveryResponse::class.java,
+        )
+        val folder = inventory.folders.single()
+        assertEquals("del-1", folder.deletionId)
+        assertEquals("Docs/Old", folder.relPath)
+        assertEquals(4L, folder.fileCount)
+        assertEquals(2L, folder.folderCount)
+        assertEquals(88L, folder.totalBytes)
+        assertEquals(1L, folder.linkCount)
+        assertTrue(folder.backupAvailable)
+
+        val outcome = ApiJson.decode(
+            "/v1/recovery/folders/del-1/restore",
+            """{"status":"APPLIED","result":"APPLIED","kind":"restore_folder","deletion_id":"del-1","op_id":"op-1","rel_path":"Docs/Old","name":"Old"}""",
+            gson,
+            com.docworkspace.app.net.OpResult::class.java,
+        )
+        assertEquals("APPLIED", outcome.status)
+        assertEquals("op-1", outcome.opId)
+        assertEquals("Docs/Old", outcome.relPath)
     }
 
     @Test
