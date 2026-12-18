@@ -253,6 +253,27 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                 // A full-screen look should not cost the original bytes. The PC
                 // proves the derivative against its indexed source hash before
                 // sending it; it remains presentation data, never the document.
+                // If browsing already earned the small row derivative, paint it
+                // immediately instead of leaving paper-blank space while the
+                // larger edge arrives. It is still the same revision-scoped PC
+                // preview, merely at a lower resolution.
+                var quickPreviewShown = false
+                if (target.rev > 0) {
+                    val quickFile = withContext(Dispatchers.IO) {
+                        repo.existingThumbnailFile(target.fileId, target.rev, ThumbnailCache.ROW_EDGE)
+                    }
+                    if (quickFile != null) {
+                        val decodedQuick = withContext(Dispatchers.Default) { decodeImage(quickFile, 2048) }
+                        if (decodedQuick != null) {
+                            image = decodedQuick
+                            derivedPreview = true
+                            entrySize = target.size.coerceAtLeast(0)
+                            entryRev = target.rev
+                            entryPinned = false
+                            quickPreviewShown = true
+                        }
+                    }
+                }
                 val previewFile = if (target.rev > 0) {
                     withContext(Dispatchers.IO) {
                         repo.thumbnailFile(target.fileId, target.rev, ThumbnailCache.VIEWER_EDGE)
@@ -271,6 +292,10 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         loading = false
                         return@LaunchedEffect
                     }
+                }
+                if (quickPreviewShown) {
+                    loading = false
+                    return@LaunchedEffect
                 }
 
                 // No verified original and no usable derivative: try once for
@@ -514,7 +539,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                 .background(if (capability == "pdf") DocColors.Elevated else DocColors.Background),
         ) {
             when {
-                loading -> ViewerLoading(if (capability == "image") "Opening the image…" else "Opening the verified copy…")
+                loading && image == null -> ViewerLoading(if (capability == "image") "Opening the image…" else "Opening the verified copy…")
                 problem != null && image == null && pdfPage == null -> Column(
                     Modifier
                         .align(Alignment.Center)
@@ -569,6 +594,19 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                     startPosition = mediaPosition,
                     onPosition = { mediaPosition = it },
                     onError = { problem = it },
+                )
+            }
+            if (loading && capability == "image" && image != null) {
+                Text(
+                    "Preparing detail…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Muted,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 18.dp)
+                        .clip(RoundedCornerShape(DocRadii.pill))
+                        .background(DocColors.Elevated.copy(alpha = 0.94f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
         }
