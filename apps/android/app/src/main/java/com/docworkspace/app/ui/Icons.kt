@@ -47,6 +47,8 @@ enum class DocIconKind {
     Review,
     MediaAudio,
     MediaVideo,
+    MediaPlay,
+    MediaPause,
     Pen,
     Copy,
     Download,
@@ -544,6 +546,26 @@ fun DocIcon(
                     close()
                 }
                 drawPath(play, tint, style = stroke)
+            }
+
+            DocIconKind.MediaPlay -> {
+                val play = path {
+                    moveTo(9.2f * s, 6.2f * s)
+                    lineTo(18.2f * s, 12f * s)
+                    lineTo(9.2f * s, 17.8f * s)
+                    close()
+                }
+                drawPath(play, tint, style = stroke)
+            }
+
+            DocIconKind.MediaPause -> {
+                val pause = path {
+                    moveTo(9f * s, 6.4f * s)
+                    lineTo(9f * s, 17.6f * s)
+                    moveTo(15f * s, 6.4f * s)
+                    lineTo(15f * s, 17.6f * s)
+                }
+                drawPath(pause, tint, style = stroke)
             }
 
             DocIconKind.More -> {
