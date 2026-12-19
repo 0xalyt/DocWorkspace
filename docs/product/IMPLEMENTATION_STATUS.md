@@ -1,6 +1,6 @@
 # DocWorkspace — Current Implementation Status
 
-**Date:** 18 December 2026
+**Date:** 19 December 2026
 **Purpose:** current engineering-foundation truth for the Windows + Android product. This supersedes older transformation reports and feature matrices wherever they disagree.
 
 This file is intentionally evidence-oriented. “Verified” below means host/unit tests plus emulator or browser runtime evidence in this repository's recent pull requests. It does **not** mean physical-device, real Windows OS, real Tailscale, or cross-network proof unless those words are explicit.
@@ -9,10 +9,10 @@ This file is intentionally evidence-oriented. “Verified” below means host/un
 
 | Surface | Current evidence |
 | --- | --- |
-| Windows host Rust | 77 passed, 0 failed, 2 ignored |
+| Windows host Rust | 92 passed, 0 failed |
 | Host failure-injection suites | 92/92 scenario checks plus 28/28 wire-level checks passed |
-| Windows frontend | 99/99 tests, TypeScript clean, production build passing |
-| Android | 362/362 JVM tests, `assembleDebug` passing |
+| Windows frontend | 107/107 tests, TypeScript clean, production build passing |
+| Android | 423/423 JVM tests, `assembleRelease` passing |
 | Runtime evidence | Android emulator + isolated test host; browser/native-Linux Windows-shell harness |
 | Not proven here | physical Android phone, physical Windows PC/WebView2, real Tailscale/WireGuard network, cross-network route, store packaging |
 
@@ -41,7 +41,9 @@ Canonical architecture documents already present and still relevant:
 | Rename/move/copy/delete | **Implemented and tested** | Host operation kinds and Android/Windows workflows exist, including single-item and batch move/copy through a visual drill-in destination picker that can also create a new destination folder, with explicit partial-failure selection, mixed batch deletion, visible/result-aware select-all batching, and no false success when an item is already in the chosen folder. Recursive folder copies are staged complete-or-absent and refuse links instead of following them outside the share. Recursive folder deletion moves the complete tree into recovery before deletion and can be restored or permanently purged on Android and Windows; it uses atomic same-drive custody moves rather than racy copy-delete. Deleted files enter explicit recovery rather than vanishing quietly. |
 | Text editing | **Verified locally** | Android and Windows editors preserve LF/CRLF, autosave after a quiet pause, keep durable journals, and protect conflicts. |
 | Markdown/JSON/editor tools | **Verified locally** | Markdown preview, find/replace, strict JSON validation/formatting and large-document highlighting are implemented. |
-| Binary/Office editing | **Partial by design** | Android can preview PDFs/media from verified copies, inspect images through bounded derived PC previews with progressive quick-preview painting and visible-sequence navigation, natively edit small unknown-extension files only when their verified bytes are strict UTF-8 text, and hand genuinely opaque files to another app with durable verified write-back. External image handoff deliberately downloads and verifies original bytes. There is no in-place structural Office/PDF/binary editor. |
+| Binary/Office reading | **Verified locally** | docx/xlsx/pptx open in-app instantly as extracted text from the PC's index — no download needed to look inside — and pinned Office copies are readable with no PC at all through on-device OOXML extraction with decompression-bomb guards. PDFs read progressively: extracted text first on slow links, rendered pages when the verified bytes arrive. Unsupported formats get an honest no-preview surface with the verified copy in hand, never binary noise or blank space. Spreadsheet extraction resolves shared strings in place as real rows. The Windows details pane shows extracted document text for text/Office/PDF files. |
+| Media playback | **Verified locally** | Video and audio stream straight from the PC over the pinned, authenticated connection with range-request seeking — no waiting for the whole download — while a verified local copy always wins and plays with no PC at all. Streaming is presentation playback: nothing is stored and the provenance line says so. |
+| Binary/Office editing | **Partial by design** | Android natively edits small unknown-extension files only when their verified bytes are strict UTF-8 text, and hands genuinely opaque files to another app with durable verified write-back. External image handoff deliberately downloads and verifies original bytes. There is no in-place structural Office/PDF/binary editor. |
 | Large file transfer | **Verified locally** | Ranged downloads, resumable replacements, fsync-confirmed chunks, progress and force-stop resume are implemented. No binary delta sync. |
 | Version history | **Verified locally** | Host snapshots, Android full-history access, truthful preview limits, attribution and safe restore exist. Ordinary snapshots remain bounded and plaintext on the PC disk. |
 | Delete/crash recovery | **Verified locally** | Deleted-file recovery, Windows crash-journal discovery, Android orphan draft recovery, damaged-evidence preservation and explicit keep/discard flows exist. |
