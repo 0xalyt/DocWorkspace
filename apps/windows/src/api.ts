@@ -165,7 +165,7 @@ export const fileTextPreview = (fileId: string) =>
 export const listDeletedRecovery = (rootId: string) =>
   invoke<DeletedRecovery[]>('deleted_recovery', { rootId });
 export const readVersion = (versionId: string) =>
-  invoke<{ version_id: string; rev: number; text: string; matches_recorded: boolean }>(
+  invoke<{ version_id: string; rev: number; text: string; structure?: string; matches_recorded: boolean }>(
     'read_version',
     { versionId },
   );

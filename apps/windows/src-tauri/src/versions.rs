@@ -153,8 +153,8 @@ pub fn read(version_id: &str) -> Result<serde_json::Value, String> {
     // Integrity is verified against the snapshot bytes themselves, whatever
     // the format — never against a re-encoded derivation.
     let matches = util::blake3_hex(&bytes) == content_hash;
-    let (text, extracted) = match String::from_utf8(bytes) {
-        Ok(text) => (text, false),
+    let (text, extracted, structure) = match String::from_utf8(bytes) {
+        Ok(text) => (text, false, String::new()),
         Err(_) => {
             // Binary formats are not unpreviewable: the same extractors the
             // indexer uses can read Office documents and PDFs, so a restore
@@ -169,10 +169,10 @@ pub fn read(version_id: &str) -> Result<serde_json::Value, String> {
                 )
                 .unwrap_or_default()
             };
-            let (status, extracted_text, _) =
+            let (status, extracted_text, marks) =
                 crate::text_extract::extract_binary_document(&rel_path, std::path::Path::new(&path));
             match status {
-                crate::text_extract::ExtractStatus::Ready => (extracted_text, true),
+                crate::text_extract::ExtractStatus::Ready => (extracted_text, true, marks),
                 crate::text_extract::ExtractStatus::Empty => {
                     return Err("This version has no readable text in it.".to_string());
                 }
@@ -191,6 +191,7 @@ pub fn read(version_id: &str) -> Result<serde_json::Value, String> {
         "rev": rev,
         "text": text,
         "extracted": extracted,
+        "structure": structure,
         "matches_recorded": matches,
     }))
 }
