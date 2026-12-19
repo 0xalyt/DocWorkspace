@@ -271,6 +271,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     onDirtyChange(dirty, needsDecision);
   }, [autosaveBlockedText, conflict, dirty, onDirtyChange, recoveredJournal, text]);
 
+  /* Opening a document removes the row that had focus. Put the caret in the
+     document itself rather than dropping keyboard focus back on <body>. */
+  useEffect(() => {
+    if (!docId || !journalReady || tooLarge) return;
+    textareaRef.current?.focus();
+  }, [docId, journalReady, tooLarge]);
+
   // The text area is controlled by `text`, so keystrokes stay urgent. Counting
   // waits for React to have spare time; a 200k-character document no longer
   // makes every key press walk the whole document before it can paint.

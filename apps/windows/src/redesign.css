@@ -1114,6 +1114,13 @@ h1 {
   z-index: 1;
 }
 
+/* The document itself is the control. Keep the keyboard ring inside the page
+   surface instead of removing it with the textarea's borderless chrome. */
+.editor:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: -3px;
+}
+
 .editor-shell .editor-highlight.editor {
   position: absolute;
   z-index: 2;

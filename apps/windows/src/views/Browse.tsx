@@ -1361,7 +1361,10 @@ export function Browse({
         return;
       }
       if (event.key === 'F2' && !inField) {
-        const entry = visible.find((item) => item.rel_path === primary);
+        const focusedPath = target?.closest?.('[data-row-path]')?.getAttribute('data-row-path');
+        const entry =
+          visible.find((item) => item.rel_path === primary) ??
+          visible.find((item) => item.rel_path === focusedPath);
         if (entry) {
           event.preventDefault();
           startRename(entry);
@@ -3529,7 +3532,6 @@ function ContextMenu({
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   const previousFocus = useRef<HTMLElement | null>(null);
-  const restoreFocus = useRef(false);
   close.current = onClose;
 
   useEffect(() => {
@@ -3543,7 +3545,6 @@ function ContextMenu({
     const handler = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        restoreFocus.current = true;
         close.current();
         return;
       }
@@ -3563,9 +3564,10 @@ function ContextMenu({
     window.addEventListener('keydown', handler);
     return () => {
       window.removeEventListener('keydown', handler);
-      // Escape returns the caret to the row that opened the menu. Choosing an
-      // item does not: that action opens a dialog which takes focus itself.
-      if (restoreFocus.current) previousFocus.current?.focus();
+      // Return to the row when the menu goes away. If the chosen action opens
+      // a dialog or document instead, that destination's own focus management
+      // runs afterwards and takes over.
+      if (previousFocus.current?.isConnected) previousFocus.current.focus();
     };
   }, []);
 
