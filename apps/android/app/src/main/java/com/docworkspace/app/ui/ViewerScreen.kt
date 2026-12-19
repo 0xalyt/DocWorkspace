@@ -303,6 +303,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var pdfPageCount by remember(target.fileId) { mutableStateOf(0) }
     var pageLoading by remember(target.fileId) { mutableStateOf(false) }
     var textPreview by remember(target.fileId) { mutableStateOf<TextPreviewDto?>(null) }
+    var unsupportedFormat by remember(target.fileId) { mutableStateOf(false) }
 
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -484,6 +485,12 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
             entrySize = currentEntry?.size ?: target.size.coerceAtLeast(0)
             entryRev = currentEntry?.rev ?: target.rev
             entryPinned = currentEntry?.pinned == true
+            if (capability !in setOf("pdf", "audio", "video")) {
+                // An opaque binary is never blank space or hexadecimal noise:
+                // say honestly that this format opens elsewhere, with the
+                // verified copy already in hand for exactly that handoff.
+                unsupportedFormat = true
+            }
         }
         loading = false
     }
@@ -721,6 +728,26 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                     )
                     Spacer(Modifier.height(12.dp))
                     QuietButton("Try another app", onClick = { openOutside() })
+                }
+                unsupportedFormat -> Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    DocIcon(DocIconKind.Document, DocColors.Faint, size = 34.dp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "No preview for this format",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DocColors.Foreground,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "The verified copy is on this phone. Open it in another app to use it.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DocColors.Muted,
+                    )
                 }
                 isTextPreview && textPreview != null -> TextPreviewBody(textPreview!!)
                 capability == "image" && image != null -> ZoomableBitmap(

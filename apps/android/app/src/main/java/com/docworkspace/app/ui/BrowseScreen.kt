@@ -2009,9 +2009,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
 
     fun openCached(entry: CacheEntry) {
         val capability = Capabilities.forName(entry.name)
-        // Read-only formats belong in the viewer, never in the editor: opening
-        // a pinned docx or PDF in the text editor just renders binary bytes.
-        if (Capabilities.canViewInApp(capability) || Capabilities.canTextPreview(entry.name, entry.size)) {
+        // Only editable text belongs in the editor. Everything else — media,
+        // Office documents, opaque binaries — opens in the viewer, which
+        // renders what it can and says honestly what it cannot; the editor
+        // would render binary bytes as document text.
+        if (!Capabilities.isText(capability)) {
             controller.openViewer(
                 ViewerTarget(
                     fileId = entry.fileId,
