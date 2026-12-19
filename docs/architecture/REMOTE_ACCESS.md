@@ -98,6 +98,40 @@ Requirements and limits, stated plainly:
 - Route lists contain addresses only. They carry no credentials, and the
   bearer token is sent only over the pinned connection.
 
+## The relay route (built, in progress)
+
+Option D from the research is now being built under the constraints this file
+set: frames are end-to-end encrypted between phone and PC, the relay
+authenticates neither side, stores no document bytes, and the host can refuse
+the relay with a setting.
+
+**Why a relay and not hole-punching first.** ICE/STUN-style NAT traversal
+still needs a TURN relay for symmetric NATs and carrier-grade NAT — the exact
+cases a phone on mobile data most often hits. A relay-only first iteration
+therefore is not a shortcut past the hard case; it covers every case, at the
+price of bandwidth on the relay host. Direct peer-to-peer can later be added
+as a faster preferred route without changing anything the phone or PC already
+does, because identity is pinned end-to-end on every route.
+
+**Why the relay cannot read anything.** The tunnel is byte-level, not
+TLS-terminating. The phone performs the same pinned TLS handshake with the PC
+through the tunnel as it does on the LAN — same certificate, same device
+credential, same protocol. The relay sees ciphertext, timing and volume. A
+TLS-terminating relay remains rejected by design.
+
+**The protocol** (`apps/relay`): plain TCP, one ASCII line, then raw bytes.
+The host keeps a small pool of idle `HOST <host-id>` listener connections;
+a phone sends `JOIN <host-id>` and the relay splices the two sockets
+byte-for-byte. The host id is a 256-bit capability. Abuse resistance is
+structural: per-host listener and session caps, join rate limits, idle
+timeouts. There is no accounting of content because content is unreadable.
+
+**What a relay deployment means.** One small static binary, one TCP port,
+no database, no accounts, no keys of its own. It can run on any cheap VPS or
+a home server. Bandwidth is the only real cost: every remote byte crosses it
+twice. Failure behaviour is honest: the phone treats a dead relay exactly
+like any dead route and says so, never falling back to anything unpinned.
+
 ## What is not built or not verified
 
 - No test has run with the phone and PC on different networks. The route
