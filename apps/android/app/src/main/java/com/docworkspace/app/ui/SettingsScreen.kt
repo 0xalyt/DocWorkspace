@@ -534,6 +534,7 @@ fun SettingsScreen(controller: AppController) {
                                 HostAddress.RouteKind.LOCAL_NETWORK -> "local-network address"
                                 HostAddress.RouteKind.PRIVATE_OVERLAY -> "private-network address"
                                 HostAddress.RouteKind.CUSTOM_ROUTE -> "custom route"
+                                HostAddress.RouteKind.RELAY -> "relay route"
                             }
                             val labels = mutableListOf(kindLabel)
                             if (route in manualRoutes) labels += "added on this phone"

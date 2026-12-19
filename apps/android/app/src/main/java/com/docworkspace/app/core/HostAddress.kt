@@ -28,7 +28,7 @@ object HostAddress {
     const val DEFAULT_PORT = 47821
 
     /** How the active address reaches the same pinned PC. */
-    enum class RouteKind { LOCAL_NETWORK, PRIVATE_OVERLAY, CUSTOM_ROUTE }
+    enum class RouteKind { LOCAL_NETWORK, PRIVATE_OVERLAY, CUSTOM_ROUTE, RELAY }
 
     /**
      * Classifies the route without treating the address as identity. Tailscale's
@@ -56,7 +56,8 @@ object HostAddress {
         if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
             val a = parts[0].toInt()
             val b = parts[1].toInt()
-            if (a == 127 || a == 10 || a == 192 && b == 168 || a == 172 && b in 16..31 || a == 169 && b == 254) {
+            if (a == 127) return RouteKind.RELAY
+            if (a == 10 || a == 192 && b == 168 || a == 172 && b in 16..31 || a == 169 && b == 254) {
                 return RouteKind.LOCAL_NETWORK
             }
             if (a == 100 && b in 64..127) return RouteKind.PRIVATE_OVERLAY
@@ -82,6 +83,7 @@ object HostAddress {
         RouteKind.LOCAL_NETWORK -> "local network"
         RouteKind.PRIVATE_OVERLAY -> "private network"
         RouteKind.CUSTOM_ROUTE -> "custom route"
+        RouteKind.RELAY -> "through the relay"
     }
 
     /**
@@ -168,8 +170,12 @@ object HostAddress {
     ): List<String> {
         val hiddenSet = hidden.toSet()
         val merged = routes(primary, (reported + existing).joinToString("|"))
-        val visible = merged.filter { it !in hiddenSet }
-        return visible.ifEmpty { listOfNotNull(parse(primary)) }
+        // Relay loopback addresses are ephemeral runtime artifacts of the
+        // tunnel on this phone, never facts about the PC: persisting one
+        // would save a dead port the moment the process ends. The tunnel
+        // re-materialises its own fresh route on every launch instead.
+        val visible = merged.filter { it !in hiddenSet && routeKind(it) != RouteKind.RELAY }
+        return visible.ifEmpty { listOfNotNull(parse(primary)).filter { routeKind(it) != RouteKind.RELAY } }
     }
 
     fun mergeObservedRoutes(

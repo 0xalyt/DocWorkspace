@@ -608,6 +608,7 @@ private fun RailStatus(controller: AppController) {
             HostAddress.RouteKind.LOCAL_NETWORK -> "LAN"
             HostAddress.RouteKind.PRIVATE_OVERLAY -> "Private"
             HostAddress.RouteKind.CUSTOM_ROUTE -> "Custom"
+            HostAddress.RouteKind.RELAY -> "Relay"
             null -> "Live"
         }
         Connection.CHECKING -> DocColors.Faint to "Checking"
