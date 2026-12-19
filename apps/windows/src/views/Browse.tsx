@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
+import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import * as api from '../api';
 import {
   rememberRowCount,
@@ -467,6 +467,15 @@ function parentOf(relPath: string): string {
 }
 
 type EntryBatchOperation = 'move' | 'copy';
+
+// HTML5 drag events cannot read their payload during dragover, only on drop.
+// The payload lives module-side for the duration of the drag instead — only
+// one drag can be active in a window, and dragend always clears it.
+type EntryDragPayload = {
+  rootId: string;
+  items: { relPath: string; name: string; kind: Entry['kind'] }[];
+};
+let activeEntryDrag: EntryDragPayload | null = null;
 
 type EntryBatchResult = {
   changes: EntryChange[];
@@ -1336,6 +1345,124 @@ export function Browse({
     currentRoot && currentRoot.access_mode === 'EDIT' && !currentRoot.paused && !currentRoot.missing,
   );
 
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  // Drag move goes through the same batch completion path as the Move dialog:
+  // partial failures stay selected and visible instead of vanishing.
+  const performDragMove = useCallback(
+    async (payload: EntryDragPayload, destDir: string) => {
+      const changes: EntryChange[] = [];
+      const failures: EntryBatchResult['failures'] = [];
+      for (const item of payload.items) {
+        if (parentOf(item.relPath) === destDir) continue;
+        if (
+          item.kind === 'folder' &&
+          (destDir === item.relPath || destDir.startsWith(`${item.relPath}/`))
+        ) {
+          failures.push({
+            relPath: item.relPath,
+            name: item.name,
+            error: 'A folder cannot move into itself.',
+          });
+          continue;
+        }
+        try {
+          changes.push(await api.moveEntry(payload.rootId, item.relPath, destDir));
+        } catch (e) {
+          failures.push({ relPath: item.relPath, name: item.name, error: api.errorText(e) });
+        }
+      }
+      if (changes.length > 0 || failures.length > 0) {
+        finishEntryBatch('move', { changes, failures });
+      }
+    },
+    [finishEntryBatch],
+  );
+
+  const dropAccepts = useCallback(
+    (destDir: string) => {
+      if (!activeEntryDrag || activeEntryDrag.rootId !== rootId || !editableRoot) return false;
+      return activeEntryDrag.items.some(
+        (item) =>
+          parentOf(item.relPath) !== destDir &&
+          !(
+            item.kind === 'folder' &&
+            (destDir === item.relPath || destDir.startsWith(`${item.relPath}/`))
+          ),
+      );
+    },
+    [rootId, editableRoot],
+  );
+
+  // Drag events fire enter/leave pairs for every child boundary inside a
+  // row, and relatedTarget is always null during a drag in Chromium, so the
+  // highlight tracks enter/leave depth per target instead.
+  const dragDepth = useRef<Record<string, number>>({});
+
+  const dropPropsFor = useCallback(
+    (key: string, destDir: string) => ({
+      onDragEnter: () => {
+        if (!dropAccepts(destDir)) return;
+        dragDepth.current[key] = (dragDepth.current[key] ?? 0) + 1;
+        if (dropTarget !== key) setDropTarget(key);
+      },
+      onDragOver: (event: ReactDragEvent) => {
+        if (!dropAccepts(destDir)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        if (dropTarget !== key) setDropTarget(key);
+      },
+      onDragLeave: () => {
+        dragDepth.current[key] = Math.max(0, (dragDepth.current[key] ?? 0) - 1);
+        if (dragDepth.current[key] === 0) {
+          setDropTarget((current) => (current === key ? null : current));
+        }
+      },
+      onDrop: (event: ReactDragEvent) => {
+        if (!activeEntryDrag) return;
+        event.preventDefault();
+        const payload = activeEntryDrag;
+        activeEntryDrag = null;
+        dragDepth.current = {};
+        setDropTarget(null);
+        void performDragMove(payload, destDir);
+      },
+    }),
+    [dropAccepts, dropTarget, performDragMove],
+  );
+
+  const startEntryDrag = useCallback(
+    (entry: Entry, isSelected: boolean, event: ReactDragEvent) => {
+      if (!rootId || !editableRoot || entry.missing) {
+        event.preventDefault();
+        return;
+      }
+      const dragEntries =
+        isSelected && selectedEntries.length > 1 ? selectedEntries : [entry];
+      activeEntryDrag = {
+        rootId,
+        items: dragEntries.map((item) => ({
+          relPath: item.rel_path,
+          name: item.name,
+          kind: item.kind,
+        })),
+      };
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData(
+        'text/plain',
+        dragEntries.length === 1 ? entry.name : `${dragEntries.length} items`,
+      );
+    },
+    [rootId, editableRoot, selectedEntries],
+  );
+
+  const endEntryDrag = useCallback(() => {
+    activeEntryDrag = null;
+    dragDepth.current = {};
+    setDropTarget(null);
+  }, []);
+
+
   const selectRow = (entry: Entry, index: number, event: ReactMouseEvent<HTMLButtonElement>) => {
     if (event.shiftKey && anchor) {
       const anchorIndex = visible.findIndex((item) => item.rel_path === anchor);
@@ -1875,7 +2002,12 @@ export function Browse({
           <div className="file-bar toolbar" role="toolbar" aria-label="File actions">
             <div className={`file-nav-row ${dir ? '' : 'is-root'}`}>
               <div className="crumbs">
-              <button onClick={() => setDir('')} title="Top of this shared location">
+              <button
+                onClick={() => setDir('')}
+                title="Top of this shared location"
+                className={dropTarget === 'crumb:' ? 'drop-target' : ''}
+                {...dropPropsFor('crumb:', '')}
+              >
                 <span className="row" style={{ gap: 6 }}>
                   <Icon name="folder" size={14} />
                   {currentRoot?.name ?? 'Home'}
@@ -1888,7 +2020,13 @@ export function Browse({
                     <span className="sep" aria-hidden>
                       ›
                     </span>
-                    <button onClick={() => setDir(path)}>{segment}</button>
+                    <button
+                      onClick={() => setDir(path)}
+                      className={dropTarget === `crumb:${path}` ? 'drop-target' : ''}
+                      {...dropPropsFor(`crumb:${path}`, path)}
+                    >
+                      {segment}
+                    </button>
                   </span>
                 );
               })}
@@ -2351,7 +2489,11 @@ export function Browse({
                     key={entry.rel_path}
                     role="row"
                     data-row-path={entry.rel_path}
-                    className={`doc-row ${isSelected ? 'is-selected' : ''} ${entry.search_snippet ? 'has-snippet' : ''}`}
+                    className={`doc-row ${isSelected ? 'is-selected' : ''} ${entry.search_snippet ? 'has-snippet' : ''} ${dropTarget === `folder:${entry.rel_path}` ? 'drop-target' : ''}`}
+                    draggable={editableRoot && !entry.missing}
+                    onDragStart={(event) => startEntryDrag(entry, isSelected, event)}
+                    onDragEnd={endEntryDrag}
+                    {...(entry.kind === 'folder' ? dropPropsFor(`folder:${entry.rel_path}`, entry.rel_path) : {})}
                     onClick={(event) => selectRow(entry, index, event)}
                     onDoubleClick={() => void openEntry(entry)}
                     onContextMenu={(event) => {
