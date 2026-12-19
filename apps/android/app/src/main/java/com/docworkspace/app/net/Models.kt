@@ -305,6 +305,21 @@ data class TextPreviewDto(
     @SerializedName("text") val text: String = "",
 )
 
+data class ArchiveEntryDto(
+    @SerializedName("path") val path: String = "",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("is_dir") val isDir: Boolean = false,
+)
+
+data class ArchiveListingDto(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("status") val status: String = "",
+    @SerializedName("entries") val entries: List<ArchiveEntryDto> = emptyList(),
+    @SerializedName("entry_count") val entryCount: Int = 0,
+    @SerializedName("shortened") val shortened: Boolean = false,
+    @SerializedName("total_size") val totalSize: Long = 0,
+)
+
 data class VersionDto(
     @SerializedName("version_id") val versionId: String = "",
     @SerializedName("rev") val rev: Long = 0,

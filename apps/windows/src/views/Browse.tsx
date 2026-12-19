@@ -483,6 +483,129 @@ function DocumentReaderDialog({
   );
 }
 
+/** Read-only browsing of a zip archive. The listing is what the archive
+ * itself records — never extraction, never a writable view — so the rule
+ * about verified bytes stays intact: contents are presentation data. */
+function ArchiveDialog({
+  entry,
+  onClose,
+  onOpenExternal,
+}: {
+  entry: Entry;
+  onClose: () => void;
+  onOpenExternal: () => void;
+}) {
+  const [state, setState] = useState<
+    | { phase: 'loading' }
+    | {
+        phase: 'ready';
+        entries: { path: string; size: number; is_dir: boolean }[];
+        entryCount: number;
+        shortened: boolean;
+        totalSize: number;
+      }
+    | { phase: 'too_large'; size: number }
+    | { phase: 'failed'; message: string }
+  >({ phase: 'loading' });
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ phase: 'loading' });
+    if (!entry.file_id) return;
+    api
+      .archiveListing(entry.file_id)
+      .then((result) => {
+        if (cancelled) return;
+        if (result.status === 'too_large') {
+          setState({ phase: 'too_large', size: result.size ?? entry.size });
+          return;
+        }
+        if (result.status !== 'ready' || !result.entries) {
+          setState({ phase: 'failed', message: 'The archive could not be read.' });
+          return;
+        }
+        setState({
+          phase: 'ready',
+          entries: result.entries,
+          entryCount: result.entry_count ?? result.entries.length,
+          shortened: result.shortened ?? false,
+          totalSize: result.total_size ?? 0,
+        });
+      })
+      .catch((error) => {
+        if (!cancelled) setState({ phase: 'failed', message: api.errorText(error) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.file_id, entry.rev, entry.size]);
+
+  return (
+    <Dialog
+      title={entry.name}
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn" onClick={onOpenExternal}>
+            Open in default app
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onClose} autoFocus>
+            Done
+          </button>
+        </>
+      }
+    >
+      {state.phase === 'loading' ? (
+        <div className="image-viewer-message">
+          <span className="spinner" aria-hidden />
+          <span>Reading the archive…</span>
+        </div>
+      ) : state.phase === 'too_large' ? (
+        <div className="image-viewer-message">
+          <Icon name="file" size={28} />
+          <strong>This archive is too large to list here</strong>
+          <span>
+            At {formatBytes(state.size)} it is beyond what the window reads comfortably. Open it in
+            the default app instead.
+          </span>
+        </div>
+      ) : state.phase === 'failed' ? (
+        <div className="image-viewer-message">
+          <Icon name="file" size={28} />
+          <strong>Could not read this archive</strong>
+          <span>{state.message}</span>
+        </div>
+      ) : state.phase === 'ready' && state.entries.length === 0 ? (
+        <div className="image-viewer-message">
+          <Icon name="file" size={28} />
+          <strong>This archive is empty</strong>
+          <span>Nothing is packed inside it.</span>
+        </div>
+      ) : state.phase === 'ready' ? (
+        <>
+          <div className="archive-list" role="list" aria-label="Archive contents">
+            {state.entries.map((item) => (
+              <div className="archive-row" role="listitem" key={item.path}>
+                <Icon name={item.is_dir ? 'folder' : 'file'} size={15} />
+                <span className="archive-row-path" title={item.path}>
+                  {item.path}
+                </span>
+                <span className="archive-row-size">{item.is_dir ? '' : formatBytes(item.size)}</span>
+              </div>
+            ))}
+          </div>
+          <p className="small faint image-viewer-note">
+            {state.entryCount} {state.entryCount === 1 ? 'item' : 'items'} ·{' '}
+            {formatBytes(state.totalSize)} unpacked
+            {state.shortened ? ' · listing shortened; open in the default app for everything' : ''}
+            {' '}· contents are read-only here
+          </p>
+        </>
+      ) : null}
+    </Dialog>
+  );
+}
+
 /** In-window playback reads the original bytes through the IPC bridge and
  * hands them to the element as a blob. The cap is honest: very large files
  * say their size instead of pretending, and the default player stays one
@@ -854,6 +977,7 @@ export function Browse({
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry } | null>(null);
   const [viewingImage, setViewingImage] = useState<Entry | null>(null);
   const [playingMedia, setPlayingMedia] = useState<Entry | null>(null);
+  const [browsingArchive, setBrowsingArchive] = useState<Entry | null>(null);
   const [readingEntry, setReadingEntry] = useState<Entry | null>(null);
   const [renaming, setRenaming] = useState<Entry | null>(null);
   const [moving, setMoving] = useState<Entry[] | null>(null);
@@ -1452,6 +1576,10 @@ export function Browse({
       }
       if (entry.capability === 'video' || entry.capability === 'audio') {
         setPlayingMedia(entry);
+        return;
+      }
+      if (entry.name.toLowerCase().endsWith('.zip')) {
+        setBrowsingArchive(entry);
         return;
       }
       if (!entry.editable && !TEXT_CAPABILITIES.has(entry.capability)) {
@@ -3156,6 +3284,15 @@ export function Browse({
         />
       ) : null}
 
+      {browsingArchive ? (
+        <ArchiveDialog
+          entry={browsingArchive}
+          onClose={() => setBrowsingArchive(null)}
+          onOpenExternal={() => {
+            if (browsingArchive.file_id) void api.openExternal(browsingArchive.file_id);
+          }}
+        />
+      ) : null}
       {playingMedia ? (
         <MediaPlayerDialog
           entry={playingMedia}

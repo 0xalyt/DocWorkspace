@@ -195,6 +195,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/file/:file_id/download-info", get(download_info))
         .route("/v1/file/:file_id/content", get(file_content))
         .route("/v1/file/:file_id/text-preview", get(file_text_preview))
+        .route("/v1/file/:file_id/archive", get(file_archive_listing))
         .route("/v1/file/:file_id/thumbnail", get(file_thumbnail))
         .route("/v1/file/:file_id/versions", get(file_versions))
         .route("/v1/version/:version_id", get(version_content))
@@ -1693,6 +1694,49 @@ async fn download_info(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) 
 /// unbounded JSON body. The preview is presentation data only; a client that
 /// needs the full document downloads the verified original.
 const TEXT_PREVIEW_MAX_BYTES: usize = 256 * 1024;
+
+/// Read-only zip archive listing. Same presentation-data rule as the text
+/// preview: names and sizes as the archive records them, never extraction.
+async fn file_archive_listing(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if file.deleted {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "ok": false, "error": "DELETED_ON_HOST" })),
+        )
+            .into_response();
+    }
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "Windows paused sharing, or this phone no longer has access",
+        )
+        .into_response();
+    }
+    match crate::archive::list_indexed_archive(&file_id) {
+        Ok(mut listing) => {
+            listing
+                .as_object_mut()
+                .map(|object| object.insert("ok".to_string(), json!(true)));
+            Json(listing).into_response()
+        }
+        Err(message) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "ok": false, "error": message })),
+        )
+            .into_response(),
+    }
+}
 
 /// Read-only text preview served from the already-indexed search text. Used by
 /// the Android in-app viewer for Office binaries (docx/xlsx/pptx): the index

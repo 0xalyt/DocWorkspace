@@ -359,6 +359,14 @@ class HostApi(
         DownloadInfoDto::class.java,
     )
 
+    /** Read-only zip listing; powers the in-app archive browser. */
+    fun archiveListing(fileId: String): ArchiveListingDto = ApiJson.decode(
+        "/v1/file/$fileId/archive",
+        get("/v1/file/$fileId/archive"),
+        gson,
+        ArchiveListingDto::class.java,
+    )
+
     /** Text the PC extracted during indexing; powers the in-app Office preview. */
     fun textPreview(fileId: String): TextPreviewDto = ApiJson.decode(
         "/v1/file/$fileId/text-preview",

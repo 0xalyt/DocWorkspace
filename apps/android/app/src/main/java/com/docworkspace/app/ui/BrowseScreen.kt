@@ -1943,6 +1943,28 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         )
                     }
                 }
+            } else if (entry.name.endsWith(".zip", ignoreCase = true)) {
+                // A zip is a container, not a document: the viewer lists what
+                // the archive records — from the verified local copy when one
+                // exists, or straight from the PC's directory read without
+                // downloading the archive just to look inside it.
+                val fileId = entry.fileId
+                if (fileId == null) {
+                    openExternally(entry, ownerRootId)
+                    return
+                }
+                controller.openViewer(
+                    ViewerTarget(
+                        fileId = fileId,
+                        name = entry.name,
+                        rootId = ownerRootId,
+                        relPath = entry.relPath,
+                        capability = capability,
+                        mime = entry.mime,
+                        size = entry.size,
+                        rev = entry.rev,
+                    ),
+                )
             } else if (Capabilities.canTextPreview(entry.name, entry.size)) {
                 // docx/xlsx/pptx: read in-app from the PC's already-extracted
                 // search text — no original download needed just to look inside.
