@@ -736,6 +736,7 @@ class Repository(
         db.cacheDao().all().forEach {
             files.delete(File(it.localPath))
             db.cacheDao().delete(it.fileId)
+            db.offlineTextDao().delete(it.fileId)
         }
         db.draftDao().all().forEach {
             files.deleteJournal(it.fileId)
@@ -1420,6 +1421,11 @@ class Repository(
                 hostDeleted = false,
             )
             db.cacheDao().upsert(entry)
+            // The download just proved the PC is right there: indexing the
+            // extracted text now costs one small lookup and keeps offline
+            // content search current for interactive copies. Mirror batches do
+            // not pass through here; the bounded sync backfill indexes those.
+            indexCopyText(fileId)
             // Retire the superseded copy only after Room points at the verified
             // target. If the database write fails, the previous path still opens.
             if (existing != null && existing.localPath != target.absolutePath) {
@@ -1761,8 +1767,56 @@ class Repository(
 
     /** Extracted search text for an in-app Office preview. Presentation data
      * only — the verified original remains the authoritative download. */
-    suspend fun textPreview(fileId: String): Result<com.docworkspace.app.net.TextPreviewDto> =
-        routed("GET /v1/file/text-preview") { client -> client.textPreview(fileId) }
+    suspend fun textPreview(fileId: String): Result<com.docworkspace.app.net.TextPreviewDto> {
+        val result = routed("GET /v1/file/text-preview") { client -> client.textPreview(fileId) }
+        result.onSuccess { preview ->
+            // The text was fetched anyway; if a copy lives on this phone, the
+            // offline content index can keep it without another request.
+            if (db.cacheDao().find(fileId) != null && preview.text.isNotEmpty()) {
+                db.offlineTextDao().replace(fileId, preview.text.take(OFFLINE_TEXT_INDEX_MAX_CHARS))
+            }
+        }
+        return result
+    }
+
+    /** Largest amount of extracted text indexed per copy. Search evidence does
+     * not need the tail of a huge document, and an unbounded index would grow
+     * without serving anyone. */
+    private val OFFLINE_TEXT_INDEX_MAX_CHARS = 200_000
+
+    /**
+     * Indexes one copy's extracted text for offline content search. Best
+     * effort: a failure leaves the copy unindexed, which search treats as
+     * "no evidence", never as an error. Only presentation text is stored.
+     */
+    suspend fun indexCopyText(fileId: String): Boolean = withContext(Dispatchers.IO) {
+        if (db.cacheDao().find(fileId) == null) return@withContext false
+        val result = try {
+            withRoute { client -> client.textPreview(fileId) }
+        } catch (_: Exception) {
+            return@withContext false
+        }
+        db.offlineTextDao().replace(fileId, result.text.take(OFFLINE_TEXT_INDEX_MAX_CHARS))
+        true
+    }
+
+    data class OfflineContentHit(val fileId: String, val snippet: String)
+
+    /** Copies on this phone whose indexed text matches the query words. */
+    suspend fun searchOfflineContent(query: String): List<OfflineContentHit> = withContext(Dispatchers.IO) {
+        val match = com.docworkspace.app.core.OfflineSearch.ftsMatch(query) ?: return@withContext emptyList()
+        try {
+            db.offlineTextDao().search(match).map {
+                // Document text is full of line breaks and structure marks;
+                // a snippet reads as one flowing line.
+                OfflineContentHit(it.fileId, it.snippet.replace(Regex("\\s+"), " ").trim())
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+
 
     suspend fun archiveListing(fileId: String): Result<com.docworkspace.app.net.ArchiveListingDto> =
         routed("GET /v1/file/archive") { client -> client.archiveListing(fileId) }
@@ -3044,6 +3098,7 @@ class Repository(
             val entry = entries.first { it.fileId == candidate.fileId }
             files.delete(File(entry.localPath))
             db.cacheDao().delete(entry.fileId)
+            db.offlineTextDao().delete(entry.fileId)
             freed += candidate.size
         }
         freed

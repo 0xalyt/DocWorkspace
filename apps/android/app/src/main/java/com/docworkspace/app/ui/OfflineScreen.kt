@@ -101,6 +101,16 @@ fun OfflineScreen(controller: AppController) {
     var busy by remember { mutableStateOf(false) }
     var totalBytes by remember { mutableStateOf(0L) }
     var query by rememberSaveable { mutableStateOf("") }
+    var contentHits by remember { mutableStateOf<List<Repository.OfflineContentHit>>(emptyList()) }
+    LaunchedEffect(query) {
+        val text = query.trim()
+        if (text.isEmpty()) {
+            contentHits = emptyList()
+        } else {
+            kotlinx.coroutines.delay(250)
+            contentHits = repo.searchOfflineContent(text)
+        }
+    }
     var deepIntegrity by remember { mutableStateOf<Map<String, DeepIntegrity>>(emptyMap()) }
     var verifyingCopies by remember { mutableStateOf(false) }
     var verifyDone by remember { mutableStateOf(0) }
@@ -365,13 +375,17 @@ fun OfflineScreen(controller: AppController) {
     }
 
     val pinnedCount = entries.count { it.pinned }
-    val visibleEntries = remember(entries, query) {
+    val visibleEntries = remember(entries, query, contentHits) {
         if (query.isBlank()) {
             entries
         } else {
-            entries.filter { OfflineSearch.matches(it.name, it.relPath, query) }
+            val contentMatch = contentHits.map { it.fileId }.toSet()
+            entries.filter {
+                OfflineSearch.matches(it.name, it.relPath, query) || it.fileId in contentMatch
+            }
         }
     }
+    val hitSnippets = remember(contentHits) { contentHits.associate { it.fileId to it.snippet } }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -538,7 +552,7 @@ fun OfflineScreen(controller: AppController) {
                     EmptyState(
                         icon = DocIconKind.Search,
                         title = "No offline copies match",
-                        body = "Try a different file name or folder.",
+                        body = "Try different words. Search covers names, folders and the text inside offline copies.",
                         actionLabel = "Clear search",
                         onAction = { query = "" },
                     )
@@ -583,6 +597,7 @@ fun OfflineScreen(controller: AppController) {
                     ) {
                         OfflineRow(
                             entry = entry,
+                            contentSnippet = hitSnippets[entry.fileId],
                             state = states[entry.fileId],
                             integrity = integrity[entry.fileId] ?: OfflineIntegrity.READY,
                             actualBytes = integrityBytes[entry.fileId] ?: 0,
@@ -660,6 +675,7 @@ private fun OfflineRow(
     integrity: OfflineIntegrity,
     actualBytes: Long,
     busy: Boolean,
+    contentSnippet: String? = null,
     onOpen: () -> Unit,
     onTogglePin: () -> Unit,
     onDownloadAgain: () -> Unit,
@@ -749,6 +765,16 @@ private fun OfflineRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!contentSnippet.isNullOrBlank()) {
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        contentSnippet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(1.dp))
                 Text(
                     shownDetail,

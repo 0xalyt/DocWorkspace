@@ -1803,3 +1803,17 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - The offline phone extractor and the host extractor must produce interchangeable output for the same bytes; a divergence is a bug in whichever side disagrees with the document.
 - Extractor-version bumps re-extract exactly once; the structure column is rebuilt with the FTS table because FTS5 cannot be altered.
 ---
+
+## A-91 — The offline text index is search evidence, never document truth
+
+**Decision.** Android keeps a phone-local FTS table (`offline_text_fts`) over the extracted text of copies present in the cache, so content search works while the PC is away. A row in that table is evidence for search only — never a statement about the document — and a copy with no extractable text gets an empty-content row as a tombstone meaning "indexed, nothing found".
+
+**Why.** Content search offline must answer from what the phone holds; re-deriving it per query would scan every copy every time. The tombstone matters because without it a copy that yields no text (images, binaries) would be re-attempted on every sync pass forever — a permanent tax that never converges. And because the index is derived data, it may be dropped, rebuilt or lag behind reality at any time: the interface must never treat a missing row as "no text" or a snippet as the document.
+
+**Rules.**
+
+- Index rows are written only for copies present in the verified cache, and are deleted with the copy — eviction, unpair and the sync-pass prune all remove them.
+- A missing row means "not indexed yet", never "no extractable text".
+- Indexed content is bounded (200k characters); search cannot see beyond the bound and the interface must not imply it can.
+- Snippets shown in results are presentation of the evidence, collapsed to one flowing line; they are never a reading surface.
+- Query terms are stripped to letters and digits and lowercased before reaching FTS: nothing the user types can become a query operator.

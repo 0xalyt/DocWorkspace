@@ -275,3 +275,40 @@ interface ConflictDao {
     @Query("SELECT COUNT(*) FROM conflicts WHERE resolvedAt IS NULL")
     suspend fun openCount(): Int
 }
+
+/** One matched copy from the offline content index. */
+data class OfflineTextMatch(
+    @androidx.room.ColumnInfo(name = "file_id") val fileId: String,
+    val snippet: String,
+)
+
+@Dao
+interface OfflineTextDao {
+    /** Replace the indexed text for one copy. FTS tables carry no unique
+     * constraint, so replacement is an explicit delete plus insert. */
+    @Query("DELETE FROM offline_text_fts WHERE file_id = :fileId")
+    suspend fun delete(fileId: String)
+
+    @Query("INSERT INTO offline_text_fts(file_id, content) VALUES (:fileId, :content)")
+    suspend fun insert(fileId: String, content: String)
+
+    @androidx.room.Transaction
+    suspend fun replace(fileId: String, content: String) {
+        delete(fileId)
+        insert(fileId, content)
+    }
+
+    /**
+     * Copies whose indexed text matches. [match] must already be a safe FTS
+     * expression — built only from the query's own word characters.
+     */
+    @Query("SELECT file_id, snippet(offline_text_fts, '', '', '…', 1, 24) AS snippet FROM offline_text_fts WHERE offline_text_fts MATCH :match LIMIT 50")
+    suspend fun search(match: String): List<OfflineTextMatch>
+
+    @Query("SELECT file_id FROM offline_text_fts")
+    suspend fun indexedFileIds(): List<String>
+
+    /** Copies present on the phone but not yet indexed, for bounded backfill. */
+    @Query("SELECT COUNT(*) FROM offline_text_fts")
+    suspend fun count(): Int
+}

@@ -199,3 +199,18 @@ data class ExternalEditEntity(
     val createdAt: Long,
     val updatedAt: Long,
 )
+
+/**
+ * Extracted text of copies on this phone, indexed for offline content search.
+ * This is search evidence, never document truth: the bytes in the cache entry
+ * remain the document, and this text is presentation derived from them exactly
+ * as the PC extracted it (DECISIONS A-89/A-90). A missing row means "not
+ * indexed", never "no text in the file".
+ */
+@androidx.room.Fts4
+@Entity(tableName = "offline_text_fts")
+data class OfflineTextFtsEntity(
+    @androidx.room.ColumnInfo(name = "file_id")
+    val fileId: String,
+    val content: String,
+)
