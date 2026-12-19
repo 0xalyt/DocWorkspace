@@ -5,6 +5,7 @@ edition = "2021"
 description = "Untrusted byte-splice relay for DocWorkspace remote access"
 
 [dependencies]
+socket2 = { version = "0.5", features = ["all"] }
 tokio = { version = "1", features = ["full"] }
 
 [profile.release]
