@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -35,6 +36,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.docworkspace.app.core.Capabilities
+import com.docworkspace.app.core.CopyIntegrity
 import com.docworkspace.app.core.CountFormat
 import com.docworkspace.app.core.DocState
 import com.docworkspace.app.core.OfflineIntegrity
@@ -47,6 +49,8 @@ import com.docworkspace.app.data.OutboxEntity
 import com.docworkspace.app.data.Repository
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -56,6 +60,18 @@ private data class IntegrityScan(
     val byFileId: Map<String, OfflineIntegrity>,
     val presentBytes: Long,
     val actualBytesByFileId: Map<String, Long>,
+)
+
+private data class DeepIntegrity(
+    val result: OfflineIntegrity,
+    val localSha256: String,
+)
+
+private data class CopyVerificationScan(
+    val damaged: Map<String, DeepIntegrity>,
+    val checked: Int,
+    val withoutChecksum: Int,
+    val alreadyDamaged: Int,
 )
 
 private enum class OfflineGroup(val label: String, val hint: String) {
@@ -85,6 +101,12 @@ fun OfflineScreen(controller: AppController) {
     var busy by remember { mutableStateOf(false) }
     var totalBytes by remember { mutableStateOf(0L) }
     var query by rememberSaveable { mutableStateOf("") }
+    var deepIntegrity by remember { mutableStateOf<Map<String, DeepIntegrity>>(emptyMap()) }
+    var verifyingCopies by remember { mutableStateOf(false) }
+    var verifyDone by remember { mutableStateOf(0) }
+    var verifyTotal by remember { mutableStateOf(0) }
+    var verifyJob by remember { mutableStateOf<Job?>(null) }
+    val listState = rememberLazyListState()
 
     suspend fun reload() {
         val (stats, ops) = coroutineScope {
@@ -140,7 +162,15 @@ fun OfflineScreen(controller: AppController) {
         totalBytes = integrityScan.presentBytes
         pending = ops
         states = map
-        integrity = integrityScan.byFileId
+        // Size evidence is refreshed on every pass. Hash evidence is only
+        // produced by the explicit deep check below, and remains meaningful only
+        // while the cache row still claims the same verified bytes.
+        val entriesById = stats.entries.associateBy { it.fileId }
+        deepIntegrity = deepIntegrity.filter { (fileId, damage) ->
+            entriesById[fileId]?.localSha256 == damage.localSha256
+        }
+        val deepResults = deepIntegrity.mapValues { it.value.result }
+        integrity = integrityScan.byFileId + deepResults.filterKeys { it !in integrityScan.byFileId }
         integrityBytes = integrityScan.actualBytesByFileId
         loading = false
     }
@@ -202,6 +232,7 @@ fun OfflineScreen(controller: AppController) {
                 )
             }
             busy = false
+            if (result.success) deepIntegrity = deepIntegrity - entry.fileId
             reload()
             if (result.success) {
                 controller.showTransient("Copy downloaded again", Tone.SUCCESS)
@@ -228,6 +259,97 @@ fun OfflineScreen(controller: AppController) {
                 report.message ?: "Every change has a proven result.",
                 if (report.message == null) Tone.INFO else Tone.WARNING,
             )
+        }
+    }
+
+    fun verifyCopies() {
+        verifyJob?.let { job ->
+            if (job.isActive) {
+                job.cancel()
+                return
+            }
+        }
+        if (entries.isEmpty() || verifyingCopies) return
+        val snapshot = entries
+        val startingIntegrity = integrity
+        fun copyCount(count: Int): String = if (count == 1) "1 copy" else "${CountFormat.grouped(count.toLong())} copies"
+        fun repairCount(count: Int): String = if (count == 1) "1 copy needs repair" else "${CountFormat.grouped(count.toLong())} copies need repair"
+        fun repairAdvice(count: Int): String = if (count == 1) "Download it again while your PC is reachable." else "Download them again while your PC is reachable."
+        verifyingCopies = true
+        verifyDone = 0
+        verifyTotal = snapshot.size
+        verifyJob = scope.launch {
+            try {
+                val scan = withContext(Dispatchers.IO) {
+                    val damaged = mutableMapOf<String, DeepIntegrity>()
+                    var checked = 0
+                    var withoutChecksum = 0
+                    var alreadyDamaged = 0
+                    snapshot.forEachIndexed { index, entry ->
+                        ensureActive()
+                        val prior = startingIntegrity[entry.fileId] ?: OfflineIntegrity.READY
+                        when {
+                            prior != OfflineIntegrity.READY -> alreadyDamaged++
+                            entry.localSha256.length != 64 -> withoutChecksum++
+                            else -> {
+                                val file = File(entry.localPath)
+                                val actual = try {
+                                    file.inputStream().use { input -> CopyIntegrity.hash(input) }
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                if (actual == null) {
+                                    damaged[entry.fileId] = DeepIntegrity(OfflineIntegrity.MISSING, entry.localSha256)
+                                } else {
+                                    checked++
+                                    if (!actual.equals(entry.localSha256, ignoreCase = true)) {
+                                        damaged[entry.fileId] = DeepIntegrity(OfflineIntegrity.HASH_MISMATCH, entry.localSha256)
+                                    }
+                                }
+                            }
+                        }
+                        val done = index + 1
+                        // Thousands of tiny files otherwise produce thousands of
+                        // composition writes for one linear progress number.
+                        if (done % 25 == 0 || done == snapshot.size) verifyDone = done
+                    }
+                    CopyVerificationScan(damaged, checked, withoutChecksum, alreadyDamaged)
+                }
+                if (scan.damaged.isNotEmpty()) {
+                    deepIntegrity = deepIntegrity + scan.damaged
+                    integrity = integrity + scan.damaged.mapValues { it.value.result }
+                    // Damage re-groups the row at the very top. Do not leave the
+                    // old scroll position past the one result the person asked for.
+                    listState.scrollToItem(0)
+                }
+                val checked = scan.checked
+                val withoutChecksum = scan.withoutChecksum
+                val alreadyDamaged = scan.alreadyDamaged
+                val damagedCount = scan.damaged.size
+                val bodyParts = mutableListOf<String>()
+                if (damagedCount > 0) {
+                    bodyParts += "${repairCount(damagedCount)}. ${repairAdvice(damagedCount)}"
+                } else if (checked > 0) {
+                    bodyParts += "No byte damage found in ${copyCount(checked)}."
+                } else {
+                    bodyParts += "No copies could be byte-checked."
+                }
+                if (withoutChecksum > 0) {
+                    bodyParts += "${copyCount(withoutChecksum)} have no checksum yet, so this check could not prove their bytes."
+                }
+                if (alreadyDamaged > 0) {
+                    bodyParts += "${copyCount(alreadyDamaged)} already had size damage."
+                }
+                controller.setNotice(
+                    if (damagedCount > 0) "Copies need repair" else if (checked > 0) "Copies checked" else "No checksums yet",
+                    bodyParts.joinToString(" "),
+                    if (damagedCount > 0) Tone.DANGER else if (withoutChecksum > 0 || alreadyDamaged > 0 || checked == 0) Tone.WARNING else Tone.SUCCESS,
+                )
+            } finally {
+                verifyingCopies = false
+                verifyDone = 0
+                verifyTotal = 0
+            }
         }
     }
 
@@ -261,15 +383,23 @@ fun OfflineScreen(controller: AppController) {
                 else -> OfflineSummary.subtitle(pinnedCount, entries.size, totalBytes)
             },
             trailing = {
-                IconAction(
-                    icon = DocIconKind.Sync,
-                    label = "Sync now",
-                    enabled = !controller.syncing && controller.host != null,
-                    onClick = {
-                        controller.syncNow(force = true, manual = true)
-                        scope.launch { reload() }
-                    },
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    QuietButton(
+                        if (verifyingCopies) "Stop" else "Verify",
+                        enabled = entries.isNotEmpty(),
+                        onClick = { verifyCopies() },
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    IconAction(
+                        icon = DocIconKind.Sync,
+                        label = "Sync now",
+                        enabled = !controller.syncing && controller.host != null,
+                        onClick = {
+                            controller.syncNow(force = true, manual = true)
+                            scope.launch { reload() }
+                        },
+                    )
+                }
             },
         )
 
@@ -287,8 +417,18 @@ fun OfflineScreen(controller: AppController) {
             )
         }
 
+        if (verifyingCopies) {
+            Text(
+                "Checking copies · ${CountFormat.grouped(verifyDone.toLong())} of ${CountFormat.grouped(verifyTotal.toLong())}",
+                style = MaterialTheme.typography.labelSmall,
+                color = DocColors.Muted,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 3.dp),
+            )
+        }
+
         LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.Top,
         ) {
@@ -515,6 +655,7 @@ private fun OfflineRow(
             "copy incomplete · ${StoragePolicy.formatBytes(actualBytes)} of ${StoragePolicy.formatBytes(entry.size)}"
         OfflineIntegrity.SIZE_MISMATCH ->
             "copy size mismatch · ${StoragePolicy.formatBytes(actualBytes)} on phone · ${StoragePolicy.formatBytes(entry.size)} expected"
+        OfflineIntegrity.HASH_MISMATCH -> "copy bytes changed · download again"
         OfflineIntegrity.READY -> null
     }
     val shownDetail = if (integrityLabel == null) {

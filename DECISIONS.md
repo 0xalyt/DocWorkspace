@@ -1743,3 +1743,17 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Never judge a release-shrinking change by unit tests or a debug install alone.
 - At minimum the exact signed artifact must launch, connect through pinned authentication, browse host rows, edit and sync a file, and open the media paths affected by the change.
 - Keep rules must name the smallest necessary surface. Do not keep the whole application merely to make shrinking easy.
+---
+
+## A-87 — Offline byte verification is explicit, and verified checksums must be durable
+
+**Decision.** Android must preserve the SHA-256 produced while a download is verified. The Offline surface may use cheap size/type evidence for ordinary rendering, but same-size byte corruption is detected only through an explicit user-initiated byte verification pass; such a pass must run off the main thread, be cancellable and mark affected rows as needing repair.
+
+**Why.** Hashing an entire offline library on every screen load can read gigabytes and burn battery, yet size alone cannot prove that bytes are unchanged. Making the deep scan explicit keeps normal browsing fast without pretending that inexpensive metadata is cryptographic evidence.
+
+**Rules.**
+
+- Every verified download path — single file, sync refresh, batched mirror and large ranged mirror — must persist the verified SHA-256 beside the cache row.
+- Never silently discard a hash-mismatch result when an ordinary metadata refresh runs.
+- A successful download-again repair clears that row's prior deep-damage evidence only after replacement bytes are verified and committed.
+- Legacy rows without a SHA-256 must be reported as unproven, never treated as byte-verified.

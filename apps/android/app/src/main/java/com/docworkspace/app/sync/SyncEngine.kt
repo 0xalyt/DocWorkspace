@@ -488,6 +488,7 @@ class SyncEngine(
                     size = download.size,
                     rev = if (download.rev > 0) download.rev else meta.rev,
                     contentHash = download.contentHash.ifBlank { meta.contentHash },
+                    localSha256 = download.sha256,
                     lastAccess = System.currentTimeMillis(),
                     acknowledged = true,
                     hostDeleted = false,
