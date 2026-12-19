@@ -33,12 +33,12 @@
   --amber-soft: #fcf0de;
   --danger: #c0362b;
   --danger-soft: #fcecea;
-  --warning: #9a5b08;
-  --warning-soft: #fbf1df;
+  --warning: var(--amber);
+  --warning-soft: var(--amber-soft);
   --success: #0c6b4c;
   --success-soft: #e7f5ef;
-  --info: #1b5199;
-  --info-soft: #e8f0fa;
+  --info: var(--accent);
+  --info-soft: var(--accent-soft);
 
   --r-sm: 8px;
   --r: 12px;
@@ -88,12 +88,12 @@
     --amber-soft: #2c2418;
     --danger: #f6968d;
     --danger-soft: #2f1b1a;
-    --warning: #f0c684;
-    --warning-soft: #2b2418;
+    --warning: var(--amber);
+    --warning-soft: var(--amber-soft);
     --success: #82dfb7;
     --success-soft: #152b24;
-    --info: #9cc4f5;
-    --info-soft: #152437;
+    --info: var(--accent);
+    --info-soft: var(--accent-soft);
 
     --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-2: 0 14px 40px rgba(0, 0, 0, 0.45);
@@ -914,23 +914,17 @@ button.status-pill {
 }
 
 .skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--surface-2) 25%,
-    var(--surface-3) 37%,
-    var(--surface-2) 63%
-  );
-  background-size: 400% 100%;
-  animation: shimmer 1.4s ease infinite;
+  background: var(--surface-2);
+  animation: skeleton-pulse 1.6s ease-in-out infinite alternate;
   border-radius: 6px;
 }
 
-@keyframes shimmer {
-  0% {
-    background-position: 100% 0;
+@keyframes skeleton-pulse {
+  from {
+    opacity: 0.62;
   }
-  100% {
-    background-position: 0 0;
+  to {
+    opacity: 1;
   }
 }
 

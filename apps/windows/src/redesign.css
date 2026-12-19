@@ -496,20 +496,6 @@ h1 {
   }
 }
 
-/* Approved-content rows: actions move to their own line under the
-   name instead of being clipped at the right edge. */
-@media (max-width: 1450px) {
-  .approved-row {
-    flex-wrap: wrap;
-  }
-
-  .approved-actions {
-    width: 100%;
-    justify-content: flex-start;
-    margin-left: 57px;
-  }
-}
-
 .approved-toolbar .search {
   flex: 1 1 min(220px, 100%);
   min-width: 0;
@@ -1353,8 +1339,41 @@ h1 {
 
   .root-select-field {
     display: block;
+    box-sizing: border-box;
     padding: 8px 10px;
     border-bottom: 1px solid var(--line);
+  }
+
+  /* At a share's top level the breadcrumb only repeats the native location
+     select. Overlay the three compact actions on that row instead of spending
+     another 43px of phone height before the first document. Nested folders
+     keep the normal path row. */
+  .files-panel.has-root-switcher {
+    position: relative;
+  }
+
+  .files-panel.has-root-switcher .root-select-field {
+    padding-right: 116px;
+  }
+
+  .files-panel.has-root-switcher .root-select-field > svg {
+    right: 127px;
+  }
+
+  .files-panel.has-root-switcher .file-nav-row.is-root {
+    position: absolute;
+    z-index: 2;
+    top: 7px;
+    right: 6px;
+    width: auto;
+    min-height: 0;
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .files-panel.has-root-switcher .file-nav-row.is-root .crumbs,
+  .files-panel.has-root-switcher .file-nav-row.is-root .spacer {
+    display: none;
   }
 
   .type-filter-select-field {

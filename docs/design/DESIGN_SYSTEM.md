@@ -42,7 +42,7 @@ Every colour token names a **job**. A rule that says "use `--amber` for the fold
 | `--amber` | `#975707` | `#F2BC77` | attention — only attention |
 | `--danger` | `#C0362B` | `#F6968D` | destructive, error |
 | `--success` | `#0C6B4C` | `#82DFB7` | "Ready" |
-| `--warning` | `#9A5B08` | `#F0C684` | a state that needs a person but is not destructive |
+| `--warning` | `var(--amber)` | `var(--amber)` | a state that needs a person but is not destructive |
 
 ### 2.2 Rules
 
@@ -51,6 +51,7 @@ Every colour token names a **job**. A rule that says "use `--amber` for the fold
 3. **One hairline weight.** 1 px at `--line`. A 2 px rule is a structure, not a separator.
 4. **Dark mode lifts.** Surfaces get lighter as they come forward, except `--surface-3`, which is the sunken well behind a list.
 5. **Never start a new screen with a card.** Surfaces earn their border by grouping things that could not otherwise be read as a group.
+6. **Five chromatic families are enough.** Ink carries primary action, slate carries focus/information, amber carries attention, red carries danger, green carries success. `--warning` is amber and `--info` is slate, not extra hues. Neutrals are the canvas/surface/text/line roles above. Decorative gradients are not part of the palette; functional hard-stop theme previews and flat loading tints are the only exceptions.
 
 ### 2.3 Contrast
 

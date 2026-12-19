@@ -157,9 +157,6 @@ export function Activity({ onOpenFile, onChanged }: Props) {
           <div className="section-head">
             <div>
               <h2>Needs review</h2>
-              <div className="small faint">
-                Both versions exist. Nothing was merged or overwritten.
-              </div>
             </div>
             <Badge tone={data.conflicts.length ? 'warning' : 'success'}>
               {data.conflicts.length ? `${data.conflicts.length} open` : 'Clear'}
@@ -224,7 +221,6 @@ export function Activity({ onOpenFile, onChanged }: Props) {
           <div className="section-head">
             <div>
               <h2>In flight</h2>
-              <div className="small faint">A write leaves this list only with a proven result.</div>
             </div>
             <Badge tone={data.pending_ops.length ? 'accent' : 'neutral'}>
               {data.pending_ops.length}
@@ -251,8 +247,7 @@ export function Activity({ onOpenFile, onChanged }: Props) {
                         <strong>{op.device_name}</strong>
                       </div>
                       <div className="tl-sub">
-                        {stateLabel(op.state)} · started {formatTime(op.created_at)} · based on
-                        revision {op.base_rev}
+                        {stateLabel(op.state)} · based on revision {op.base_rev}
                       </div>
                       {reason ? <div className="tl-sub warn-text">{reason}</div> : null}
                       {op.state === 'UNKNOWN_RECOVERY' ? (
@@ -284,9 +279,6 @@ export function Activity({ onOpenFile, onChanged }: Props) {
         <div className="section-head">
           <div>
             <h2>Recent changes</h2>
-            <div className="small faint">
-              Completed writes, newest first. Only changes a phone initiated appear here.
-            </div>
           </div>
           <Badge>{recent.length}</Badge>
         </div>

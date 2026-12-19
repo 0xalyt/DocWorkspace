@@ -559,6 +559,11 @@ export function Devices({ host }: Props) {
               {devices.map((device) => {
                 const connection = connectionFor(device);
                 const shared = device.revoked ? [] : device.access_roots;
+                const accessNames = shared.map((rootId) => rootNames.get(rootId) ?? 'Shared location');
+                const accessText =
+                  accessNames.length > 4
+                    ? `${accessNames.slice(0, 3).join(', ')} +${accessNames.length - 3} more`
+                    : accessNames.join(', ');
                 return (
                   <div key={device.device_id} className="device-row">
                     <span className={`device-glyph ${device.revoked ? 'is-revoked' : ''}`}>
@@ -580,22 +585,14 @@ export function Devices({ host }: Props) {
                       </div>
 
                       <div className="device-access">
-                        <span className="device-fact-label">Can open</span>
                         {device.revoked ? (
-                          <span className="small faint">Revoked. Requests are refused.</span>
+                          <span className="small faint">Can open nothing. Requests are refused.</span>
                         ) : shared.length === 0 ? (
                           <span className="small faint">Nothing shared yet</span>
                         ) : (
-                          <>
-                            {shared.slice(0, 4).map((rootId) => (
-                              <span key={rootId} className="access-chip" title={rootId}>
-                                {rootNames.get(rootId) ?? 'Shared location'}
-                              </span>
-                            ))}
-                            {shared.length > 4 ? (
-                              <span className="access-chip">+{shared.length - 4} more</span>
-                            ) : null}
-                          </>
+                          <span className="small faint device-access-text" title={accessNames.join(', ')}>
+                            Can open {accessText}
+                          </span>
                         )}
                       </div>
                     </div>
