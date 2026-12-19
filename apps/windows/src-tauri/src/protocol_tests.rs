@@ -559,12 +559,23 @@ async fn host_protocol_end_to_end() {
     let root_dir = data_dir.join("shared");
     std::fs::create_dir_all(root_dir.join("notes")).unwrap();
     std::fs::write(root_dir.join("notes/todo.md"), b"# hello\n").unwrap();
+    crate::text_extract::write_docx_fixture(
+        &root_dir.join("notes/minutes.docx"),
+        "docpreview-sentinel text lives inside Word",
+    );
 
     let root = index::add_root(root_dir.to_str().unwrap()).unwrap();
     index::scan_roots().unwrap();
 
+    let docx_id = index::list_dir(&root.root_id, "notes")
+        .unwrap()
+        .iter()
+        .find(|e| e.name == "minutes.docx")
+        .and_then(|e| e.file_id.clone())
+        .expect("docx fixture indexed");
+
     let entries = index::list_dir(&root.root_id, "notes").unwrap();
-    assert_eq!(entries.len(), 1, "the fixture root contains exactly its fixture file");
+    assert_eq!(entries.len(), 2, "the fixture root contains exactly its fixture files");
     let file = entries
         .iter()
         .find(|e| e.name == "todo.md")
@@ -692,6 +703,26 @@ async fn host_protocol_end_to_end() {
     .await;
     assert_eq!(replay.0, StatusCode::BAD_REQUEST, "code must be single use");
 
+    // Extracted-text preview: unauthenticated calls are refused, the paired
+    // device gets the already-indexed text without touching the file bytes.
+    let preview_uri = format!("/v1/file/{docx_id}/text-preview");
+    let (status, _) = send(&router, request("GET", &preview_uri, None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, preview) = send(&router, request("GET", &preview_uri, Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK, "text preview failed: {preview}");
+    assert_eq!(preview["status"], "ready");
+    assert!(
+        preview["text"].as_str().unwrap_or("").contains("docpreview-sentinel"),
+        "preview text missing extracted content: {preview}"
+    );
+    assert_eq!(preview["truncated"], false);
+    let (status, _) = send(
+        &router,
+        request("GET", "/v1/file/no-such-file/text-preview", Some(&token), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     // Roots use the documented object envelope — never a bare array — and are
     // visible by name only, never by absolute path.
     let (status, body) = send(&router, request("GET", "/v1/roots", Some(&token), None)).await;
@@ -767,7 +798,14 @@ async fn host_protocol_end_to_end() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["entries"][0]["file_id"], file_id);
+    let returned_ids: Vec<&str> = body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["file_id"].as_str().unwrap_or(""))
+        .collect();
+    assert!(returned_ids.contains(&file_id.as_str()), "todo.md missing from tree: {returned_ids:?}");
+    assert!(returned_ids.contains(&docx_id.as_str()), "minutes.docx missing from tree: {returned_ids:?}");
 
     // Folder statistics use the same authentication and share boundary while
     // revealing only recursive metadata, never document bytes.
@@ -778,7 +816,7 @@ async fn host_protocol_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["root_id"], root.root_id);
     assert_eq!(body["dir"], "notes");
-    assert_eq!(body["file_count"], 1);
+    assert_eq!(body["file_count"], 2);
     assert_eq!(body["folder_count"], 0);
     assert_eq!(body["complete"], true);
     assert!(body["total_bytes"].as_u64().unwrap() > 0);
@@ -801,8 +839,8 @@ async fn host_protocol_end_to_end() {
     let (status, body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["root_id"], root.root_id);
-    assert_eq!(body["files"], 1);
-    assert_eq!(body["revision_sum"], 1);
+    assert_eq!(body["files"], 2);
+    assert_eq!(body["revision_sum"], 2);
     assert!(body["mtime_sum"].as_i64().unwrap() > 0);
     assert!(body.get("entries").is_none());
     let starting_epoch = body["epoch"].as_i64().unwrap();
@@ -863,8 +901,8 @@ async fn host_protocol_end_to_end() {
     }
     let (status, body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["files"], 1);
-    assert_eq!(body["revision_sum"], 1);
+    assert_eq!(body["files"], 2);
+    assert_eq!(body["revision_sum"], 2);
     assert!(body["epoch"].as_i64().unwrap() > starting_epoch);
     let first_updated = body["updated_at"].as_i64().unwrap();
     assert!(first_updated > 0);
@@ -929,12 +967,12 @@ async fn host_protocol_end_to_end() {
     let (status, woken_body) = waiter.await.unwrap();
     assert_eq!(status, StatusCode::OK);
     assert!(wake_started.elapsed() < std::time::Duration::from_secs(2));
-    assert_eq!(woken_body["files"], 2);
+    assert_eq!(woken_body["files"], 3);
     assert!(woken_body["epoch"].as_i64().unwrap() > first_epoch);
     let (status, body) = send(&router, request("GET", &state_uri, Some(&token), None)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["files"], 2);
-    assert_eq!(body["revision_sum"], 2);
+    assert_eq!(body["files"], 3);
+    assert_eq!(body["revision_sum"], 3);
     assert!(body["updated_at"].as_i64().unwrap() >= first_updated);
     let after_file_epoch = body["epoch"].as_i64().unwrap();
 
@@ -962,7 +1000,7 @@ async fn host_protocol_end_to_end() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(mkdir_body["files"], 2);
+    assert_eq!(mkdir_body["files"], 3);
     assert!(mkdir_body["epoch"].as_i64().unwrap() > after_file_epoch);
     let after_mkdir_epoch = mkdir_body["epoch"].as_i64().unwrap();
 
@@ -974,7 +1012,7 @@ async fn host_protocol_end_to_end() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(rmdir_body["files"], 2);
+    assert_eq!(rmdir_body["files"], 3);
     assert!(rmdir_body["epoch"].as_i64().unwrap() > after_mkdir_epoch);
 
     // Traversal is rejected.

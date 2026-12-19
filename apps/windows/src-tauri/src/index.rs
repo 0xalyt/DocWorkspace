@@ -3127,6 +3127,19 @@ pub fn file_row(file_id: &str) -> Option<FileRow> {
     .ok()
 }
 
+/// Extracted text row for a file, if the text index holds one. Serves
+/// already-indexed text only — never triggers extraction and never reads the
+/// original bytes. Returns `(extract_status, content)`.
+pub fn file_text_row(file_id: &str) -> Option<(String, String)> {
+    let conn = db::db().read().ok()?;
+    conn.query_row(
+        "SELECT extract_status, content FROM file_text WHERE file_id = ?1",
+        [file_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )
+    .ok()
+}
+
 /// Register a newly written file (e.g. a conflict copy) in the index.
 pub fn register_new_file(root_id: &str, rel_path: &str, size: i64, hash: &str) -> Result<String> {
     let id = uuid::Uuid::now_v7().to_string();

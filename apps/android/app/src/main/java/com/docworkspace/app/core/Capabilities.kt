@@ -67,15 +67,18 @@ object Capabilities {
     }
 
     /** What the phone can honestly do with this file. */
-    fun actionLabel(capability: String): String = when (capability) {
-        "markdown" -> "Edit and preview"
-        "json" -> "Edit with validation"
-        "text", "xml" -> "Edit"
-        "pdf" -> "View"
-        "image" -> "View"
-        "word", "spreadsheet", "presentation", "rtf" -> "Open in another app"
-        "audio", "video" -> "Play"
-        else -> "Open in another app"
+    fun actionLabel(capability: String, name: String = "", size: Long = -1): String {
+        if (canTextPreview(name, size)) return "Preview text or open elsewhere"
+        return when (capability) {
+            "markdown" -> "Edit and preview"
+            "json" -> "Edit with validation"
+            "text", "xml" -> "Edit"
+            "pdf" -> "View"
+            "image" -> "View"
+            "word", "spreadsheet", "presentation", "rtf" -> "Open in another app"
+            "audio", "video" -> "Play"
+            else -> "Open in another app"
+        }
     }
 
     fun canEditInApp(capability: String, size: Long): Boolean =
@@ -84,6 +87,15 @@ object Capabilities {
     /** Read-only formats Android can render/play inside the workspace. */
     fun canViewInApp(capability: String): Boolean =
         capability in setOf("pdf", "image", "audio", "video")
+
+    /** Mirrors the host's binary text-extraction ceiling (32 MiB). The PC
+     * indexes text for docx/xlsx/pptx during scans, so these files can be
+     * previewed in-app without downloading the original. Legacy doc/xls/ppt
+     * have no extraction path on the host. */
+    const val MAX_TEXT_PREVIEW_BYTES = 32L * 1024 * 1024
+    fun canTextPreview(name: String, size: Long): Boolean =
+        extension(name) in setOf("docx", "xlsx", "pptx") &&
+            size >= 0 && size <= MAX_TEXT_PREVIEW_BYTES
 
     /** MIME for an external handoff; never used to reinterpret the bytes. */
     fun externalMime(capability: String, hostMime: String, name: String): String {

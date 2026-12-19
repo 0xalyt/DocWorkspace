@@ -1741,6 +1741,11 @@ class Repository(
     suspend fun versions(fileId: String): Result<com.docworkspace.app.net.VersionsResponse> =
         routed("GET /v1/file/versions") { client -> client.versions(fileId) }
 
+    /** Extracted search text for an in-app Office preview. Presentation data
+     * only — the verified original remains the authoritative download. */
+    suspend fun textPreview(fileId: String): Result<com.docworkspace.app.net.TextPreviewDto> =
+        routed("GET /v1/file/text-preview") { client -> client.textPreview(fileId) }
+
     suspend fun versionContent(versionId: String): Result<VersionContentDto> =
         routed("GET /v1/version") { client -> client.versionContent(versionId) }
 

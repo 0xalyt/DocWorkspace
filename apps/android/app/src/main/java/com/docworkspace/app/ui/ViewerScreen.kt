@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,6 +59,7 @@ import com.docworkspace.app.core.Tone
 import com.docworkspace.app.core.ViewerPolicy
 import com.docworkspace.app.core.ThumbnailCache
 import com.docworkspace.app.data.CacheEntry
+import com.docworkspace.app.net.TextPreviewDto
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
@@ -206,6 +208,53 @@ private fun ViewerDetailRetry(onClick: () -> Unit) {
     }
 }
 
+/** Read-only scrollable page of the PC-extracted document text. */
+@Composable
+private fun TextPreviewBody(preview: TextPreviewDto) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+    ) {
+        when (preview.status) {
+            "ready" -> {
+                SelectionContainer {
+                    Text(
+                        preview.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DocColors.Foreground,
+                    )
+                }
+                if (preview.truncated) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Preview shortened — open the original for the full document.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Warning,
+                    )
+                }
+            }
+            "pending" -> PreviewNotice("The PC is still reading this file's text. Try again shortly.")
+            "empty" -> PreviewNotice("No readable text was found in this file.")
+            else -> PreviewNotice("The PC could not read text from this file. Open the original to view it.")
+        }
+    }
+}
+
+@Composable
+private fun PreviewNotice(message: String) {
+    Column(
+        Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        DocIcon(DocIconKind.Document, DocColors.Faint, size = 34.dp)
+        Spacer(Modifier.height(12.dp))
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = DocColors.Muted)
+    }
+}
+
 @Composable
 fun ViewerLoading(label: String) {
     Column(
@@ -252,12 +301,16 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var pdfPage by remember(target.fileId) { mutableStateOf<PdfPage?>(null) }
     var pdfPageCount by remember(target.fileId) { mutableStateOf(0) }
     var pageLoading by remember(target.fileId) { mutableStateOf(false) }
+    var textPreview by remember(target.fileId) { mutableStateOf<TextPreviewDto?>(null) }
 
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val renderWidth = remember(configuration.screenWidthDp, density.density) {
         (configuration.screenWidthDp * density.density).toInt()
     }
+    // docx/xlsx/pptx read from the PC's extracted search text — the original
+    // binary is only downloaded if the user explicitly opens it outside.
+    val isTextPreview = Capabilities.canTextPreview(target.name, target.size)
 
     suspend fun loadViewerPreview(): Boolean {
         if (target.rev <= 0) return false
@@ -292,6 +345,19 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         localFile = null
         derivedPreview = false
         detailUnavailable = false
+        if (isTextPreview) {
+            val result = withContext(Dispatchers.IO) { repo.textPreview(target.fileId) }
+            result.onSuccess { dto ->
+                textPreview = dto
+                derivedPreview = true
+                entrySize = target.size.coerceAtLeast(0)
+                entryRev = if (dto.rev > 0) dto.rev else target.rev
+            }.onFailure {
+                problem = "The PC could not provide a text preview for this file. Open the original instead."
+            }
+            loading = false
+            return@LaunchedEffect
+        }
         var currentEntry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
         var verified = verifiedOriginalFile(currentEntry)
 
@@ -620,6 +686,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                     Spacer(Modifier.height(12.dp))
                     QuietButton("Try another app", onClick = { openOutside() })
                 }
+                isTextPreview && textPreview != null -> TextPreviewBody(textPreview!!)
                 capability == "image" && image != null -> ZoomableBitmap(
                     bitmap = image!!.bitmap,
                     description = "${target.name}, image",

@@ -194,6 +194,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/file/:file_id", get(file_meta))
         .route("/v1/file/:file_id/download-info", get(download_info))
         .route("/v1/file/:file_id/content", get(file_content))
+        .route("/v1/file/:file_id/text-preview", get(file_text_preview))
         .route("/v1/file/:file_id/thumbnail", get(file_thumbnail))
         .route("/v1/file/:file_id/versions", get(file_versions))
         .route("/v1/version/:version_id", get(version_content))
@@ -1684,6 +1685,70 @@ async fn download_info(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) 
         "size": size,
         "content_hash": file.content_hash,
         "sha256": sha256,
+    }))
+    .into_response()
+}
+
+/// Cap an extracted-text preview so a pathological document cannot produce an
+/// unbounded JSON body. The preview is presentation data only; a client that
+/// needs the full document downloads the verified original.
+const TEXT_PREVIEW_MAX_BYTES: usize = 256 * 1024;
+
+/// Read-only text preview served from the already-indexed search text. Used by
+/// the Android in-app viewer for Office binaries (docx/xlsx/pptx): the index
+/// already extracted this text during a scan, so the endpoint costs one SQLite
+/// read and never touches the original file.
+async fn file_text_preview(headers: HeaderMap, AxumPath(file_id): AxumPath<String>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if file.deleted {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "ok": false, "error": "DELETED_ON_HOST" })),
+        )
+            .into_response();
+    }
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "Windows paused sharing, or this phone no longer has access",
+        )
+        .into_response();
+    }
+    let Some((status, content)) = index::file_text_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "PREVIEW_UNAVAILABLE" })),
+        )
+            .into_response();
+    };
+    // Cut on a UTF-8 char boundary so the JSON body never carries a partial
+    // multi-byte sequence.
+    let (text, truncated) = if content.len() > TEXT_PREVIEW_MAX_BYTES {
+        let mut end = TEXT_PREVIEW_MAX_BYTES;
+        while !content.is_char_boundary(end) {
+            end -= 1;
+        }
+        (content[..end].to_string(), true)
+    } else {
+        (content, false)
+    };
+    Json(json!({
+        "ok": true,
+        "file_id": file.id,
+        "rev": file.rev,
+        "status": status,
+        "truncated": truncated,
+        "text": text,
     }))
     .into_response()
 }
