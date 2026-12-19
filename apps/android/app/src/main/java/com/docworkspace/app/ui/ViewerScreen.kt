@@ -314,18 +314,22 @@ private fun parseStructureMarks(structure: String): Map<Int, Int> {
 
 /** Flat extraction plus its heading structure as one annotated string. */
 private fun structuredText(text: String, marks: Map<Int, Int>, bodyStyle: androidx.compose.ui.text.TextStyle): androidx.compose.ui.text.AnnotatedString {
+    if (marks.isEmpty()) return androidx.compose.ui.text.AnnotatedString(text)
+    val lines = text.split('\n')
     return androidx.compose.ui.text.buildAnnotatedString {
-        append(text)
-        var lineStart = 0
-        var lineIndex = 0
-        for (i in text.indices) {
-            if (text[i] == '\n') {
-                applyHeading(marks[lineIndex], lineStart, i, bodyStyle)
-                lineStart = i + 1
-                lineIndex++
-            }
+        var wroteContent = false
+        lines.forEachIndexed { index, line ->
+            val level = marks[index]
+            // A heading straight against the paragraph above reads cramped;
+            // documents breathe before their headings. One empty line gives
+            // that room — presentation spacing only, the words never change.
+            if (level != null && wroteContent && line.isNotBlank()) append('\n')
+            val start = length
+            append(line)
+            applyHeading(level, start, length, bodyStyle)
+            append('\n')
+            if (line.isNotBlank()) wroteContent = true
         }
-        applyHeading(marks[lineIndex], lineStart, text.length, bodyStyle)
     }
 }
 
