@@ -1,6 +1,7 @@
 package com.docworkspace.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.Image
@@ -387,8 +388,7 @@ fun HomeScreen(controller: AppController) {
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(pcOnlyRecents.size, key = { pcOnlyRecents[it].fileId }) { index ->
-                        val file = pcOnlyRecents[index]
+                    items(pcOnlyRecents, key = { it.fileId }) { file ->
                         PcRecentCard(
                             file = file,
                             repo = repo,
@@ -435,8 +435,7 @@ fun HomeScreen(controller: AppController) {
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(recents.size, key = { recents[it].fileId }) { index ->
-                        val entry = recents[index]
+                    items(recents, key = { it.fileId }) { entry ->
                         RecentCard(
                             entry = entry,
                             repo = repo,
@@ -454,8 +453,7 @@ fun HomeScreen(controller: AppController) {
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(pcOnlyRecents.size, key = { pcOnlyRecents[it].fileId }) { index ->
-                        val file = pcOnlyRecents[index]
+                    items(pcOnlyRecents, key = { it.fileId }) { file ->
                         PcRecentCard(
                             file = file,
                             repo = repo,
