@@ -698,6 +698,106 @@ pub fn heal_restored_version_paths() -> Result<i64> {
 mod tests {
     use super::*;
 
+    /// The brief's rule: never claim backup works without completing a
+    /// restore test. This is the whole chain with real bytes — scan, export,
+    /// lose the originals, recover documents byte-for-byte, and verify the
+    /// backup index can be staged for restore without damage.
+    #[test]
+    fn full_chain_backup_and_recovery_returns_byte_identical_documents() {
+        let stamp = db::now_ms();
+        let base = std::env::temp_dir().join(format!("docworkspace-chain-{stamp}"));
+        let docs = base.join("docs");
+        let backup_dest = base.join("backups");
+        let extract_dest = base.join("extract");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::create_dir_all(&backup_dest).unwrap();
+        std::fs::create_dir_all(&extract_dest).unwrap();
+        let content_a = b"# the chain test\n\nthese exact bytes must come back.\n".repeat(30);
+        let content_b: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(docs.join("notes.md"), &content_a).unwrap();
+        std::fs::create_dir_all(docs.join("Photos")).unwrap();
+        std::fs::write(docs.join("Photos").join("binary.bin"), &content_b).unwrap();
+
+        let root_id = uuid::Uuid::now_v7().to_string();
+        {
+            let conn = db::db().conn();
+            conn.execute(
+                "INSERT INTO roots (id, path, name, kind, access_mode, recursive, paused, created_at) VALUES (?1, ?2, ?3, 'folder', 'EDIT', 1, 0, ?4)",
+                rusqlite::params![root_id, docs.to_string_lossy(), "ChainTest", db::now_ms()],
+            )
+            .unwrap();
+        }
+        crate::index::scan_root_id(&root_id).unwrap();
+
+        let exported = export_workspace_backup(&backup_dest).unwrap();
+        let backup_dir = std::fs::read_dir(&backup_dest)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.is_dir() && p.join("manifest.json").is_file())
+            .unwrap();
+        let _ = exported;
+        assert!(backup_dir.join("manifest.json").is_file());
+
+        // Lose the originals completely.
+        std::fs::remove_dir_all(&docs).unwrap();
+        assert!(!docs.exists());
+
+        // Recover the documents from nothing but the backup.
+        let recovered = extract_workspace_documents(&backup_dir, &extract_dest).unwrap();
+        assert!(recovered["documents"].as_i64().unwrap_or(0) >= 2);
+        let recovery_root = std::fs::read_dir(&extract_dest)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        let mut notes = None;
+        let mut binary = None;
+        for entry in walkdir(&recovery_root) {
+            if entry.ends_with("notes.md") {
+                notes = Some(std::fs::read(&entry).unwrap());
+            }
+            if entry.ends_with("binary.bin") {
+                binary = Some(std::fs::read(&entry).unwrap());
+            }
+        }
+        assert_eq!(notes.as_deref(), Some(content_a.as_slice()), "text bytes differ after recovery");
+        assert_eq!(binary.as_deref(), Some(content_b.as_slice()), "binary bytes differ after recovery");
+
+        // And the backup index must stage cleanly — proof the workspace itself
+        // can come back, not only the documents inside it.
+        let staged = stage_workspace_restore(&backup_dir).unwrap();
+        assert_eq!(staged["restart_required"], serde_json::json!(true));
+        // Do not apply it here: applying replaces the process-wide test index.
+        // The apply path is gated by validate_version_payloads within stage,
+        // which is the damage check that matters before any replacement.
+        let _ = std::fs::remove_dir_all(workspace_restore_staging_dir());
+
+        {
+            let conn = db::db().conn();
+            let _ = conn.execute("DELETE FROM files WHERE root_id = ?1", [&root_id]);
+            let _ = conn.execute("DELETE FROM roots WHERE id = ?1", [&root_id]);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn walkdir(root: &Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     #[test]
     fn relative_backup_paths_reject_traversal() {
         let base = Path::new("backup");
