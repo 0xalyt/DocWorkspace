@@ -596,3 +596,44 @@ fun DocIcon(
         }
     }
 }
+
+/**
+ * File-type presentation: one quiet tinted tile per format family. The hues
+ * are desaturated on purpose — paper-compatible tints, never candy — and the
+ * tile is the only place type color appears, so rows stay calm while types
+ * become scannable. Folders keep their own warm identity because a folder is
+ * a place, not a format.
+ */
+enum class FileTypeFace(val lightBg: Long, val lightFg: Long, val darkBg: Long, val darkFg: Long) {
+    FOLDER(0xFFF3E9D7, 0xFF8A6D3B, 0xFF2E2A1E, 0xFFD9BC7A),
+    PDF(0xFFF9E8E4, 0xFF9C4038, 0xFF33201E, 0xFFE89A90),
+    DOCUMENT(0xFFE9EFF5, 0xFF2F5D8A, 0xFF1E2A38, 0xFF9DC0E8),
+    SPREADSHEET(0xFFE7F2EA, 0xFF3D7050, 0xFF1B2B22, 0xFF93D3AE),
+    PRESENTATION(0xFFF8EEDF, 0xFF96620A, 0xFF2E2617, 0xFFE6C078),
+    IMAGE(0xFFEDEAF5, 0xFF6B5580, 0xFF272230, 0xFFC4AEE0),
+    MEDIA(0xFFE8F0F2, 0xFF3A6B75, 0xFF1A2A2D, 0xFF8FC7CF),
+    CODE(0xFFECEAE4, 0xFF5C6470, 0xFF24272C, 0xFFAEB6C2),
+    ARCHIVE(0xFFEFE9E4, 0xFF77593F, 0xFF2B241C, 0xFFC9A87F),
+    OTHER(0xFFEFEDE6, 0xFF626B76, 0xFF22262B, 0xFF99A2AE),
+}
+
+fun fileTypeFace(name: String, capability: String, isDir: Boolean): FileTypeFace {
+    if (isDir) return FileTypeFace.FOLDER
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return when {
+        capability == "pdf" -> FileTypeFace.PDF
+        capability == "image" -> FileTypeFace.IMAGE
+        capability == "audio" || capability == "video" -> FileTypeFace.MEDIA
+        capability == "json" || capability == "xml" -> FileTypeFace.CODE
+        capability == "spreadsheet" -> FileTypeFace.SPREADSHEET
+        capability == "presentation" -> FileTypeFace.PRESENTATION
+        capability in setOf("word", "rtf", "text", "markdown") -> FileTypeFace.DOCUMENT
+        capability == "archive" -> FileTypeFace.ARCHIVE
+        ext in setOf("doc", "docx", "rtf", "odt", "txt", "md") -> FileTypeFace.DOCUMENT
+        ext in setOf("xls", "xlsx", "csv", "ods") -> FileTypeFace.SPREADSHEET
+        ext in setOf("ppt", "pptx", "odp", "key") -> FileTypeFace.PRESENTATION
+        ext in setOf("zip", "rar", "7z", "tar", "gz") -> FileTypeFace.ARCHIVE
+        ext in setOf("py", "js", "ts", "html", "css", "java", "kt", "rs", "c", "cpp", "h", "sh", "sql") -> FileTypeFace.CODE
+        else -> FileTypeFace.OTHER
+    }
+}

@@ -393,20 +393,33 @@ private fun BrowseVisual(entry: EntryDto, repo: Repository) {
             )
         }
     } else {
-        Box(
-            Modifier.size(38.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            DocIcon(
-                kind = if (entry.isDir) {
-                    DocIconKind.Folder
-                } else {
-                    fileIcon(capability)
-                },
-                tint = if (entry.isDir) DocColors.Muted else DocColors.Faint,
-                size = 20.dp,
-            )
-        }
+        FileTypeTile(name = entry.name, capability = capability, isDir = entry.isDir)
+    }
+}
+
+/**
+ * The quiet tinted tile that gives each format family its scannable identity.
+ * Color lives only here in the row — never in the text — so the list stays
+ * calm while types become glanceable. Paper-compatible tints in both themes.
+ */
+@Composable
+fun FileTypeTile(name: String, capability: String, isDir: Boolean, size: androidx.compose.ui.unit.Dp = 38.dp) {
+    val face = fileTypeFace(name, capability, isDir)
+    val dark = (0.2126f * DocColors.Background.red + 0.7152f * DocColors.Background.green + 0.0722f * DocColors.Background.blue) < 0.35f
+    val bg = Color(if (dark) face.darkBg else face.lightBg)
+    val fg = Color(if (dark) face.darkFg else face.lightFg)
+    Box(
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        DocIcon(
+            kind = if (isDir) DocIconKind.Folder else fileIcon(capability),
+            tint = fg,
+            size = (size.value * 0.52f).dp,
+        )
     }
 }
 

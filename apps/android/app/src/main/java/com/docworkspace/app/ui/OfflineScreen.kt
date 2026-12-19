@@ -750,17 +750,27 @@ private fun OfflineRow(
                 .padding(start = 13.dp, end = 5.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (integrity != OfflineIntegrity.READY) DocColors.WarningSoft else if (entry.pinned) DocColors.SuccessSoft else DocColors.Subtle),
-                contentAlignment = Alignment.Center,
-            ) {
-                DocIcon(
-                    if (integrity != OfflineIntegrity.READY) DocIconKind.Alert else if (entry.pinned) DocIconKind.Check else fileIcon(Capabilities.forName(entry.name)),
-                    if (integrity != OfflineIntegrity.READY) DocColors.Warning else if (entry.pinned) DocColors.Success else DocColors.Muted,
-                    size = 16.dp,
+            if (integrity != OfflineIntegrity.READY) {
+                // A copy whose integrity needs a decision wears the warning, not
+                // its type: the state is the reason the row exists.
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DocColors.WarningSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DocIcon(DocIconKind.Alert, DocColors.Warning, size = 16.dp)
+                }
+            } else {
+                // Type identity belongs in the tile; pin state already reads in
+                // the row's provenance text, so a green check on every row only
+                // erased the type the tile is for.
+                FileTypeTile(
+                    name = entry.name,
+                    capability = Capabilities.forName(entry.name),
+                    isDir = false,
+                    size = 34.dp,
                 )
             }
             Spacer(Modifier.width(11.dp))

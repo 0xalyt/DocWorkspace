@@ -582,18 +582,7 @@ private fun RecentRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val capability = Capabilities.forName(entry.name)
-        val (glyph, glyphTint) = when (capability) {
-            "pdf" -> Pair(DocIconKind.Pdf, DocColors.Danger)
-            "image" -> Pair(DocIconKind.Image, DocColors.Success)
-            "json", "xml" -> Pair(DocIconKind.Code, DocColors.Info)
-            else -> Pair(fileIcon(capability), DocColors.Muted)
-        }
-        Box(
-            Modifier.size(36.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            DocIcon(glyph, glyphTint, size = 20.dp, strokeWidth = 1.8f)
-        }
+        FileTypeTile(name = entry.name, capability = capability, isDir = false, size = 36.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
