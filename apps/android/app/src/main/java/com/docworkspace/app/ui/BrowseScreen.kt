@@ -502,6 +502,21 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var shareContentSearch by remember { mutableStateOf<SearchResponse?>(null) }
     var shareContentLoading by remember { mutableStateOf(false) }
     var shareContentError by remember { mutableStateOf<String?>(null) }
+    // What the phone's own copies can answer when the PC cannot. Null until a
+    // share search has actually failed; empty means even the copies had nothing.
+    var offlineCopyResults by remember { mutableStateOf<List<EntryDto>?>(null) }
+    var offlineSnippets by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(query) {
+        val text = query.trim()
+        if (text.isEmpty()) {
+            offlineSnippets = emptyMap()
+        } else {
+            kotlinx.coroutines.delay(250)
+            offlineSnippets = withContext(Dispatchers.IO) {
+                repo.searchOfflineContent(text).associate { it.fileId to it.snippet }
+            }
+        }
+    }
     var shareSearchRefresh by remember { mutableStateOf(0) }
     // Multi-selection covers files and folders. Document-only actions such as
     // offline keeping still hide themselves when a folder is selected.
@@ -934,6 +949,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             shareInventoryError = null
             shareContentSearch = null
             shareContentError = null
+            offlineCopyResults = null
         }
         if (searchScope == "share" && query.isNotBlank() && id != null) loadShareInventory(id)
     }
@@ -947,6 +963,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             shareContentSearch = null
             shareContentError = null
             shareContentLoading = false
+            offlineCopyResults = null
             return@LaunchedEffect
         }
         shareContentLoading = true
@@ -957,10 +974,16 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         result.onSuccess {
             shareContentSearch = it
             shareContentError = null
+            offlineCopyResults = null
             loadStates(it.results.map { hit -> hit.toEntry() })
         }.onFailure {
             shareContentSearch = null
             shareContentError = HostFailure.from(it).detail
+            // The PC cannot answer, but copies on this phone still can. What
+            // they answer is evidence, not the share — the status line says so.
+            val copiesAnswer = withContext(Dispatchers.IO) { repo.offlineCopySearch(id, text) }
+            offlineCopyResults = copiesAnswer
+            loadStates(copiesAnswer)
         }
     }
 
@@ -2122,7 +2145,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     val activeContentSearch = shareContentSearch?.takeIf {
         shareSearchActive && it.rootId == rootId && it.query == query.trim() && shareContentError == null
     }
-    val shareSearch = remember(shareInventory, activeContentSearch, query, typeFilter, states, searchScope) {
+    val shareSearch = remember(shareInventory, activeContentSearch, offlineCopyResults, query, typeFilter, states, searchScope) {
         if (!shareSearchActive) {
             null
         } else if (activeContentSearch != null) {
@@ -2131,7 +2154,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         } else {
             val inventory = shareInventory
             if (inventory == null) {
-                Triple(emptyList<EntryDto>(), 0, false)
+                val copies = offlineCopyResults
+                if (copies != null) {
+                    val filtered = copies.filter { matchesType(it) }
+                    Triple(filtered, filtered.size, false)
+                } else {
+                    Triple(emptyList<EntryDto>(), 0, false)
+                }
             } else {
                 val candidates = inventory.files.filter { matchesType(it) }
                 val documents = candidates.map {
@@ -2423,7 +2452,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             Spacer(Modifier.height(10.dp))
         }
 
-        if (!singleFileRoot && error == null) {
+        // The toolbar survives the PC going away: folder search filters the
+        // copies already here, and share search falls back to what those copies
+        // can answer rather than vanishing exactly when searching matters most.
+        if (!singleFileRoot) {
             BrowseToolbar(
                 query = query,
                 onQuery = { query = it },
@@ -2572,6 +2604,8 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             failure != null -> DisconnectedContent(
                 failure = failure,
                 offline = offline,
+                query = query,
+                snippets = offlineSnippets,
                 pendingCreates = pendingCreates,
                 rootName = currentRoot?.name ?: "your PC",
                 onRetry = { loadAll() },
@@ -2709,6 +2743,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         ShareSearchStatus(
                             loading = shareContentLoading || (activeContentSearch == null && shareContentError == null && (shareInventoryLoading || (shareInventory == null && shareInventoryError == null))),
                             error = if (activeContentSearch == null) shareInventoryError else null,
+                            copiesAnswered = offlineCopyResults != null,
                             contentError = shareContentError,
                             contentSearch = activeContentSearch != null,
                             contentIndexIncomplete = activeContentSearch?.indexComplete == false,
@@ -4325,6 +4360,8 @@ private fun BrowseRow(
 private fun DisconnectedContent(
     failure: HostFailure,
     offline: List<CacheEntry>,
+    query: String,
+    snippets: Map<String, String>,
     pendingCreates: List<OutboxEntity>,
     rootName: String,
     onRetry: () -> Unit,
@@ -4445,7 +4482,26 @@ private fun DisconnectedContent(
             }
         }
 
-        if (offline.isNotEmpty()) {
+        val searchTerms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val shownOffline = if (searchTerms.isEmpty()) {
+            offline
+        } else {
+            offline.filter { entry ->
+                val haystack = "${entry.name} ${entry.relPath}".lowercase()
+                searchTerms.all { haystack.contains(it) } || snippets.containsKey(entry.fileId)
+            }
+        }
+        if (offline.isNotEmpty() && searchTerms.isNotEmpty() && shownOffline.isEmpty()) {
+            item(key = "offline-no-match") {
+                Text(
+                    "No copy on this phone matches. The rest of the share cannot be searched until the PC returns.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DocColors.Faint,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+            }
+        }
+        if (shownOffline.isNotEmpty()) {
             item(key = "offline-header") {
                 Row(
                     Modifier
@@ -4460,13 +4516,17 @@ private fun DisconnectedContent(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        "${offline.size} on this phone",
+                        if (searchTerms.isEmpty()) {
+                            "${offline.size} on this phone"
+                        } else {
+                            "${shownOffline.size} of ${offline.size} match"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = DocColors.Faint,
                     )
                 }
             }
-            items(offline, key = { "offline-${it.fileId}" }) { entry ->
+            items(shownOffline, key = { "offline-${it.fileId}" }) { entry ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -4506,11 +4566,22 @@ private fun DisconnectedContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Faint,
                         )
+                        snippets[entry.fileId]?.let { snippet ->
+                            if (snippet.isNotBlank()) {
+                                Text(
+                                    snippet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DocColors.Muted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                     DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 16.dp)
                 }
             }
-        } else {
+        } else if (offline.isEmpty()) {
             item(key = "offline-empty") {
                 Text(
                     "No verified copies are on this phone yet. When the PC is reachable, open a document or tap Offline next to it.",
@@ -4634,6 +4705,7 @@ private fun SelectionAction(
 private fun ShareSearchStatus(
     loading: Boolean,
     error: String?,
+    copiesAnswered: Boolean,
     contentError: String?,
     contentSearch: Boolean,
     contentIndexIncomplete: Boolean,
@@ -4660,7 +4732,11 @@ private fun ShareSearchStatus(
 
             error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    error,
+                    if (copiesAnswered) {
+                        "$error — only copies on this phone could answer, so results below are not the whole share."
+                    } else {
+                        error
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Warning,
                     modifier = Modifier.weight(1f),
