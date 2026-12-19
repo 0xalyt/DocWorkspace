@@ -474,6 +474,118 @@ function DocumentReaderDialog({
   );
 }
 
+/** In-window playback reads the original bytes through the IPC bridge and
+ * hands them to the element as a blob. The cap is honest: very large files
+ * say their size instead of pretending, and the default player stays one
+ * action away. Nothing is written anywhere — playback changes no bytes. */
+function MediaPlayerDialog({
+  entry,
+  onClose,
+  onOpenExternal,
+}: {
+  entry: Entry;
+  onClose: () => void;
+  onOpenExternal: () => void;
+}) {
+  const [state, setState] = useState<
+    | { phase: 'loading' }
+    | { phase: 'ready'; url: string }
+    | { phase: 'too_large'; size: number }
+    | { phase: 'failed'; message: string }
+  >({ phase: 'loading' });
+  const isVideo = entry.capability === 'video';
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setState({ phase: 'loading' });
+    if (!entry.file_id) return;
+    api
+      .readMedia(entry.file_id)
+      .then((result) => {
+        if (cancelled) return;
+        if (result.status === 'too_large') {
+          setState({ phase: 'too_large', size: result.size ?? entry.size });
+          return;
+        }
+        if (result.status !== 'ready' || !result.base64 || !result.mime) {
+          setState({ phase: 'failed', message: 'The file could not be read for playback.' });
+          return;
+        }
+        const binary = atob(result.base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+        objectUrl = URL.createObjectURL(new Blob([bytes], { type: result.mime }));
+        setState({ phase: 'ready', url: objectUrl });
+      })
+      .catch((error) => {
+        if (!cancelled) setState({ phase: 'failed', message: api.errorText(error) });
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [entry.file_id, entry.rev]);
+
+  return (
+    <Dialog
+      title={entry.name}
+      onClose={onClose}
+      wide
+      className="media-player-dialog"
+      actions={
+        <>
+          <button className="btn" onClick={onOpenExternal}>
+            Open in default app
+          </button>
+          <button className="btn btn-primary" data-autofocus="true" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <div className={`media-player-stage ${isVideo ? 'is-video' : 'is-audio'}`}>
+        {state.phase === 'loading' ? (
+          <div className="image-viewer-message">
+            <Spinner />
+            <span>Reading the original…</span>
+          </div>
+        ) : state.phase === 'too_large' ? (
+          <div className="image-viewer-message">
+            <Icon name="file" size={28} />
+            <strong>Too large to play inside the window</strong>
+            <span>
+              This {isVideo ? 'video' : 'audio'} is {formatBytes(state.size)}. It plays in the
+              default app instead — nothing about the file changes.
+            </span>
+          </div>
+        ) : state.phase === 'failed' ? (
+          <div className="image-viewer-message">
+            <Icon name="file" size={28} />
+            <strong>This media cannot play inside the window</strong>
+            <span>{state.message} The file itself was not changed.</span>
+          </div>
+        ) : isVideo ? (
+          <video
+            key={state.url}
+            controls
+            playsInline
+            preload="auto"
+            src={state.url}
+            aria-label={`Play ${entry.name}`}
+          />
+        ) : (
+          <div className="media-audio-face">
+            <Icon name="file" size={30} />
+            <span className="media-audio-name">{entry.name}</span>
+            <audio key={state.url} controls preload="auto" src={state.url} aria-label={`Play ${entry.name}`} />
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
 function ImageViewerDialog({
   entry,
   position,
@@ -733,6 +845,7 @@ export function Browse({
   const [reloadKey, setReloadKey] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry } | null>(null);
   const [viewingImage, setViewingImage] = useState<Entry | null>(null);
+  const [playingMedia, setPlayingMedia] = useState<Entry | null>(null);
   const [readingEntry, setReadingEntry] = useState<Entry | null>(null);
   const [renaming, setRenaming] = useState<Entry | null>(null);
   const [moving, setMoving] = useState<Entry[] | null>(null);
@@ -1327,6 +1440,10 @@ export function Browse({
       }
       if (entry.capability === 'image') {
         setViewingImage(entry);
+        return;
+      }
+      if (entry.capability === 'video' || entry.capability === 'audio') {
+        setPlayingMedia(entry);
         return;
       }
       if (!entry.editable && !TEXT_CAPABILITIES.has(entry.capability)) {
@@ -3025,6 +3142,19 @@ export function Browse({
           onOpenExternal={() => {
             if (!viewingImage.file_id) return;
             void api.openExternal(viewingImage.file_id).catch((error) => {
+              notify(api.errorText(error), 'danger');
+            });
+          }}
+        />
+      ) : null}
+
+      {playingMedia ? (
+        <MediaPlayerDialog
+          entry={playingMedia}
+          onClose={() => setPlayingMedia(null)}
+          onOpenExternal={() => {
+            if (!playingMedia.file_id) return;
+            void api.openExternal(playingMedia.file_id).catch((error) => {
               notify(api.errorText(error), 'danger');
             });
           }}

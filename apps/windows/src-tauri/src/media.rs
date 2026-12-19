@@ -1,0 +1,74 @@
+//! In-app media playback bytes for the desktop interface.
+//!
+//! Video and audio play inside the window from the original bytes — never a
+//! derivative — capped so a huge file cannot exhaust memory through the IPC
+//! bridge. Larger files get an honest surface and remain one click away in
+//! the default player. (Custom URI scheme streaming was tried and abandoned:
+//! WebKitGTK's media pipeline never accepts the responses, and shipping
+//! playback that only works on some platforms is not playback.)
+
+use crate::index;
+use base64::Engine;
+
+/// Beyond this the copy through the IPC bridge costs more memory than a
+/// phone video is worth. The surface says the size honestly instead of
+/// pretending, and the default player stays one action away.
+pub const MAX_IN_APP_MEDIA_BYTES: u64 = 256 * 1024 * 1024;
+
+pub fn mime_for(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "m4a" | "aac" => "audio/mp4",
+        "ogg" | "oga" => "audio/ogg",
+        "opus" => "audio/opus",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        _ => "application/octet-stream",
+    }
+}
+
+pub enum MediaRead {
+    Bytes { mime: &'static str, base64: String },
+    TooLarge { size: u64 },
+}
+
+pub fn read_indexed_media(file_id: &str) -> Result<MediaRead, String> {
+    let file = index::file_row(file_id).ok_or_else(|| "File not found.".to_string())?;
+    if file.deleted {
+        return Err("This file was deleted or moved.".to_string());
+    }
+    let capability = index::capability_for(&file.name);
+    if capability != "video" && capability != "audio" {
+        return Err("This file is not video or audio.".to_string());
+    }
+    if file.size as u64 > MAX_IN_APP_MEDIA_BYTES {
+        return Ok(MediaRead::TooLarge { size: file.size as u64 });
+    }
+    let path = index::resolve_read_target(&file.root_id, &file.rel_path).map_err(|e| format!("{e:#}"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("Could not read the file: {e}"))?;
+    if bytes.len() as u64 > MAX_IN_APP_MEDIA_BYTES {
+        return Ok(MediaRead::TooLarge { size: bytes.len() as u64 });
+    }
+    Ok(MediaRead::Bytes {
+        mime: mime_for(&file.name),
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mime_covers_the_formats_phones_record() {
+        assert_eq!(mime_for("clip.mp4"), "video/mp4");
+        assert_eq!(mime_for("voice note.m4a"), "audio/mp4");
+        assert_eq!(mime_for("song.mp3"), "audio/mpeg");
+        assert_eq!(mime_for("unknown.xyz"), "application/octet-stream");
+    }
+}

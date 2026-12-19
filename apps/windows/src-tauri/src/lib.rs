@@ -7,6 +7,7 @@ mod editor_journal;
 mod discovery;
 mod identity;
 mod index;
+mod media;
 mod ops;
 mod paths;
 mod power;
@@ -218,6 +219,7 @@ pub fn run() {
             commands::index_state,
             commands::share_files,
             commands::image_thumbnail,
+            commands::read_media,
             commands::read_document,
             commands::save_document,
             commands::write_editor_journal,

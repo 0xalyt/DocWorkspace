@@ -519,6 +519,25 @@ pub async fn image_thumbnail(file_id: String, edge: Option<u32>) -> Result<serde
 }
 
 #[tauri::command]
+pub async fn read_media(file_id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match crate::media::read_indexed_media(&file_id)? {
+            crate::media::MediaRead::Bytes { mime, base64 } => Ok(json!({
+                "status": "ready",
+                "mime": mime,
+                "base64": base64,
+            })),
+            crate::media::MediaRead::TooLarge { size } => Ok(json!({
+                "status": "too_large",
+                "size": size,
+            })),
+        }
+    })
+    .await
+    .map_err(|error| format!("Could not read the media: {error}"))?
+}
+
+#[tauri::command]
 pub fn read_document(file_id: String) -> Result<DocumentView, String> {
     let file = index::file_row(&file_id).ok_or_else(|| "File not found.".to_string())?;
     if file.deleted {
