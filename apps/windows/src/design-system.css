@@ -2440,6 +2440,9 @@ h1 {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
+  /* The older single-line .doc-card-name rule sets nowrap; without resetting
+     it here the clamp never wraps and long names truncate anyway. */
+  white-space: normal;
 }
 
 .doc-card-sub {
