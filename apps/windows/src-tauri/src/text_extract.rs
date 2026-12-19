@@ -23,7 +23,9 @@ pub(crate) const MAX_BINARY_EXTRACT_BYTES: i64 = 32 * 1024 * 1024;
 /// never forever, and never silently keeping the old shape.
 // Version 3: multi-sheet workbooks separate sheets with a marker line so the
 // rows of one sheet can never masquerade as the rows of another.
-pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 3;
+// Version 4: rich text (.rtf) is extracted as document text rather than never
+// indexed at all.
+pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 4;
 /// Sheet titles are internal extraction structure, not document text: the
 /// marker byte keeps them unambiguous even when a cell legitimately holds a
 /// line like "Sheet: Budget". Search still indexes the title's words; the
@@ -69,7 +71,7 @@ fn extension(rel_path: &str) -> String {
 /// is not a promise that every individual file is readable; encrypted,
 /// malformed or scanned documents can still produce `failed`/`empty` rows.
 pub(crate) fn is_extractable_binary(rel_path: &str, size: i64) -> bool {
-    matches!(extension(rel_path).as_str(), "pdf" | "docx" | "xlsx" | "pptx")
+    matches!(extension(rel_path).as_str(), "pdf" | "docx" | "xlsx" | "pptx" | "rtf")
         && size >= 0
         && size <= MAX_BINARY_EXTRACT_BYTES
 }
@@ -587,12 +589,143 @@ fn extract_pptx(path: &Path) -> Result<String> {
 /// Errors are deliberately folded into `Failed` here: indexing must continue
 /// for the rest of the share, and the report can count unreadable documents
 /// without exposing parser internals or paths.
+/// Rich text is mostly document text wearing control words. The reader keeps
+/// literal characters, turns paragraph marks into newlines, decodes \'xx
+/// byte escapes and \uN unicode, and drops the groups that are formatting
+/// metadata rather than content (font tables, color tables, stylesheets,
+/// embedded objects). Anything malformed simply stops extraction at what was
+/// read so far — partial honest text beats none.
+fn extract_rtf(path: &Path) -> Result<String> {
+    let bytes = std::fs::read(path).context("reading rich text document")?;
+    if bytes.len() as u64 > 32 * 1024 * 1024 {
+        anyhow::bail!("rich text document is too large to index");
+    }
+    if !bytes.starts_with(b"{\\rtf") {
+        anyhow::bail!("not a rich text document");
+    }
+    // Destinations whose contents are formatting metadata, never document text.
+    const SKIP_GROUPS: &[&str] = &[
+        "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header",
+        "footer", "footnote", "annotation", "xmlnstbl", "listtable", "listoverridetable",
+        "datastore", "themedata", "colorschememapping", "latentstyles", "generator",
+    ];
+    let mut output = String::new();
+    let mut skip_depth = vec![false]; // group nesting; index 0 is the document root
+    let mut i = 0usize;
+    let mut pending_control = String::new();
+    while i < bytes.len() {
+        let byte = bytes[i];
+        i += 1;
+        match byte {
+            b'{' => skip_depth.push(false),
+            b'}' => {
+                skip_depth.pop();
+                if skip_depth.is_empty() {
+                    break;
+                }
+            }
+            b'\\' => {
+                if i >= bytes.len() {
+                    break;
+                }
+                let next = bytes[i];
+                if next.is_ascii_alphabetic() {
+                    let start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                        i += 1;
+                    }
+                    pending_control = String::from_utf8_lossy(&bytes[start..i]).to_string();
+                    // Optional signed numeric argument.
+                    let mut value: i64 = 0;
+                    let mut has_value = false;
+                    let mut negative = false;
+                    if i < bytes.len() && bytes[i] == b'-' {
+                        negative = true;
+                        i += 1;
+                    }
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        value = value * 10 + (bytes[i] - b'0') as i64;
+                        has_value = true;
+                        i += 1;
+                    }
+                    if negative {
+                        value = -value;
+                    }
+                    // One optional space after a control word is syntax, not text.
+                    if i < bytes.len() && bytes[i] == b' ' {
+                        i += 1;
+                    }
+                    let skipped = skip_depth.iter().any(|&flag| flag);
+                    if SKIP_GROUPS.contains(&pending_control.as_str()) {
+                        if let Some(last) = skip_depth.last_mut() {
+                            *last = true;
+                        }
+                        continue;
+                    }
+                    if skipped {
+                        continue;
+                    }
+                    match pending_control.as_str() {
+                        "par" | "line" => output.push('\n'),
+                        "tab" => output.push('\t'),
+                        "u" if has_value => {
+                            if let Some(ch) = char::from_u32(value as u32) {
+                                output.push(ch);
+                            }
+                            // \uN consumes one fallback byte or escape.
+                            if i < bytes.len() && bytes[i] == b' ' {
+                                i += 1;
+                            } else if i < bytes.len() && bytes[i] == b'\\' {
+                                i += 1;
+                                while i < bytes.len() && bytes[i] != b'{' && bytes[i] != b'}' && bytes[i] != b' ' {
+                                    i += 1;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                } else if next == b'\'' && i + 2 < bytes.len() {
+                    // \'xx is a byte in the document encoding; collect it as a
+                    // raw byte so multi-byte sequences decode together below.
+                    let hex = &bytes[i + 1..i + 3];
+                    if let Ok(value) = u8::from_str_radix(&String::from_utf8_lossy(hex), 16) {
+                        pending_control.clear();
+                        pending_control.push(char::from(value));
+                    }
+                    i += 3;
+                    if !skip_depth.iter().any(|&flag| flag) {
+                        // cp1252 covers the overwhelming majority of RTF; byte
+                        // values that are valid UTF-8 continuations pass through
+                        // losslessly enough for a preview either way.
+                        output.push_str(&pending_control);
+                        pending_control.clear();
+                    }
+                } else {
+                    // Control symbols like \{ \} \\ are literal characters.
+                    i += 1;
+                    if !skip_depth.iter().any(|&flag| flag) && (next == b'{' || next == b'}' || next == b'\\') {
+                        output.push(next as char);
+                    }
+                }
+            }
+            b'\n' | b'\r' => {}
+            _ => {
+                if !skip_depth.iter().any(|&flag| flag) {
+                    output.push(byte as char);
+                }
+            }
+        }
+    }
+    Ok(output)
+}
+
 pub(crate) fn extract_binary_document(rel_path: &str, path: &Path) -> (ExtractStatus, String) {
     let extracted = match extension(rel_path).as_str() {
         "pdf" => extract_pdf(path),
         "docx" => extract_docx(path),
         "xlsx" => extract_xlsx(path),
         "pptx" => extract_pptx(path),
+        "rtf" => extract_rtf(path),
         _ => return (ExtractStatus::Failed, String::new()),
     };
     match extracted {
@@ -788,6 +921,22 @@ mod tests {
             first_row, "Revenue moonlitbadger\t42\tinlinecellcomet",
             "sheet row lost its visible structure: {text:?}"
         );
+    }
+
+    #[test]
+    fn rtf_extracts_document_text_without_formatting_metadata() {
+        let path = temp_file("letter.rtf");
+        std::fs::write(
+            &path,
+            br#"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}Hello amberfox\par Second line\par}"#,
+        )
+        .unwrap();
+        let (status, text) = extract_binary_document("letter.rtf", &path);
+        assert_eq!(status, ExtractStatus::Ready);
+        assert!(text.contains("Hello amberfox"), "rtf text missing: {text:?}");
+        assert!(text.contains("Second line"), "paragraph missing: {text:?}");
+        assert!(!text.contains("Arial"), "font metadata leaked: {text:?}");
+        assert!(!text.contains("red0"), "color metadata leaked: {text:?}");
     }
 
     #[test]

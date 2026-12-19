@@ -53,7 +53,7 @@ object Capabilities {
     /** Version snapshots the PC can honestly show as text: plain text directly,
      * Office documents and PDFs through the same extractors the indexer uses. */
     fun canPreviewVersion(capability: String, name: String): Boolean =
-        isText(capability) || extension(name) in setOf("docx", "xlsx", "pptx", "pdf")
+        isText(capability) || extension(name) in setOf("docx", "xlsx", "pptx", "pdf", "rtf")
 
     fun label(capability: String): String = when (capability) {
         "markdown" -> "Markdown"
@@ -99,7 +99,7 @@ object Capabilities {
      * have no extraction path on the host. */
     const val MAX_TEXT_PREVIEW_BYTES = 32L * 1024 * 1024
     fun canTextPreview(name: String, size: Long): Boolean =
-        extension(name) in setOf("docx", "xlsx", "pptx") &&
+        extension(name) in setOf("docx", "xlsx", "pptx", "rtf") &&
             size >= 0 && size <= MAX_TEXT_PREVIEW_BYTES
 
     /** MIME for an external handoff; never used to reinterpret the bytes. */
