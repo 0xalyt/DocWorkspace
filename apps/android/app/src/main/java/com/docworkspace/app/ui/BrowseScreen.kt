@@ -454,8 +454,8 @@ private fun BrowseCard(
                 DocIcon(
                     kind = if (entry.isDir) DocIconKind.Folder else fileIcon(capability),
                     tint = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg),
-                    size = 34.dp,
-                    strokeWidth = 1.5f,
+                    size = 46.dp,
+                    strokeWidth = 1.35f,
                 )
             }
             if (offlinePrepared) {

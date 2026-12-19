@@ -99,7 +99,7 @@ object HomeSummary {
 
             else -> HomeStatus(
                 title = "Everything is in step",
-                body = "Your PC and this phone agree.$sync",
+                body = if (sync.isNotEmpty()) sync.trim() else "Your PC and this phone agree.",
                 tone = Tone.SUCCESS,
                 action = null,
             )
