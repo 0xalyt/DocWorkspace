@@ -368,7 +368,7 @@ export function Devices({ host }: Props) {
               <div>
                 <h2>Scan this with the Android app</h2>
                 <div className="small faint">
-                  Open DocWorkspace on the phone and tap “Scan the code”.
+                  Open DocWorkspace on the phone and tap “Open the scanner”.
                 </div>
               </div>
               <Badge tone={expired ? 'warning' : 'success'}>
@@ -414,15 +414,15 @@ export function Devices({ host }: Props) {
                 <div className="stack" style={{ gap: 8 }}>
                   <div className="check-row">
                     <span className="tick tick-step">1</span>
-                    <span>On the phone, allow the camera when asked — it is used only to read this code.</span>
+                    <span>Allow the camera on the phone.</span>
                   </div>
                   <div className="check-row">
                     <span className="tick tick-step">2</span>
-                    <span>Point the phone at the code. Pairing completes on its own.</span>
+                    <span>Point it at the code. Pairing completes on its own.</span>
                   </div>
                   <div className="check-row">
                     <span className="tick tick-step">3</span>
-                    <span>The phone keeps a fingerprint of this PC, so an impostor on the network is refused.</span>
+                    <span>The phone verifies this PC's fingerprint before pairing.</span>
                   </div>
                   {(session.urls?.length ?? 0) > 1 ? (
                     <div className="check-row">
@@ -443,73 +443,73 @@ export function Devices({ host }: Props) {
                   <button className="btn btn-sm btn-ghost" onClick={() => setSession(null)}>
                     Hide
                   </button>
-                  <div className="spacer" />
-                  <span className="small faint mono">{session.url.replace('https://', '')}</span>
                 </div>
 
                 {/* Typing by hand needs all three values, so show them here
                     instead of hiding the fingerprint in Connection details. */}
-                <div className="pair-hand">
-                  <div className="eyebrow">Typing it on the phone instead</div>
-                  <div className="pair-hand-row">
-                    <span className="pair-hand-label">Address</span>
-                    <span className="mono pair-hand-value">
-                      {session.url.replace('https://', '')}
-                    </span>
-                    <button
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => void copy(session.url)}
-                    >
-                      {copied === session.url ? 'Copied' : 'Copy'}
-                    </button>
+                <details className="pair-hand">
+                  <summary>Type it on the phone instead</summary>
+                  <div className="pair-hand-body">
+                    <div className="pair-hand-row">
+                      <span className="pair-hand-label">Address</span>
+                      <span className="mono pair-hand-value">
+                        {session.url.replace('https://', '')}
+                      </span>
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => void copy(session.url)}
+                      >
+                        {copied === session.url ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    {(session.urls?.length ?? 0) > 1 ? (
+                      <>
+                        {session.urls
+                          ?.filter((url) => url !== session.url)
+                          .map((url) => (
+                            <div className="pair-hand-row" key={url}>
+                              <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
+                              <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
+                              <button
+                                className="btn btn-sm btn-ghost"
+                                onClick={() => void copy(url)}
+                              >
+                                {copied === url ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
+                          ))}
+                        <p className="small faint" style={{ marginTop: 0 }}>
+                          Away from home, use the private-network route if one is listed. The
+                          certificate check is the same on every route.
+                        </p>
+                      </>
+                    ) : null}
+                    <div className="pair-hand-row">
+                      <span className="pair-hand-label">Code</span>
+                      <span className="mono pair-hand-value">{session.code}</span>
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => void copy(session.code)}
+                      >
+                        {copied === session.code ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <div className="pair-hand-row">
+                      <span className="pair-hand-label">Fingerprint</span>
+                      <span className="mono pair-hand-value">{session.fingerprint}</span>
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => void copy(session.fingerprint)}
+                      >
+                        {copied === session.fingerprint ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <p className="small faint" style={{ marginTop: 2 }}>
+                      If the phone reports a different certificate, this PC was reinstalled or is
+                      running a second copy. Generate a new code here and pair again.
+                    </p>
                   </div>
-                  {(session.urls?.length ?? 0) > 1 ? (
-                    <>
-                      {session.urls
-                        ?.filter((url) => url !== session.url)
-                        .map((url) => (
-                          <div className="pair-hand-row" key={url}>
-                            <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
-                            <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
-                            <button
-                              className="btn btn-sm btn-ghost"
-                              onClick={() => void copy(url)}
-                            >
-                              {copied === url ? 'Copied' : 'Copy'}
-                            </button>
-                          </div>
-                        ))}
-                      <p className="small faint" style={{ marginTop: 0 }}>
-                        Away from home, use the private-network route if one is listed. The
-                        certificate check is the same on every route.
-                      </p>
-                    </>
-                  ) : null}
-                  <div className="pair-hand-row">
-                    <span className="pair-hand-label">Code</span>
-                    <span className="mono pair-hand-value">{session.code}</span>
-                    <button
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => void copy(session.code)}
-                    >
-                      {copied === session.code ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                  <div className="pair-hand-row">
-                    <span className="pair-hand-label">Fingerprint</span>
-                    <span className="mono pair-hand-value">{session.fingerprint}</span>
-                    <button
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => void copy(session.fingerprint)}
-                    >
-                      {copied === session.fingerprint ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                  <p className="small faint" style={{ marginTop: 2 }}>
-                    If the phone reports a different certificate, this PC was reinstalled or is
-                    running a second copy. Generate a new code here and pair again.
-                  </p>
-                </div>
+                </details>
               </div>
               )}
             </div>

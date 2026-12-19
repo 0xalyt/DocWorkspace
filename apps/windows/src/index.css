@@ -1517,15 +1517,33 @@ button.status-pill {
   letter-spacing: 0.08em;
 }
 
-/* Values needed for a hand-typed pairing, kept together and copyable. */
+/* Values needed for a hand-typed pairing stay available without making the
+   primary scan flow carry a second nested card. */
 .pair-hand {
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+}
+
+.pair-hand summary {
+  cursor: pointer;
+  padding: 11px 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pair-hand summary:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 2px;
+}
+
+.pair-hand-body {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--surface-2);
+  padding-bottom: 8px;
 }
 
 .pair-hand-row {
@@ -1533,6 +1551,13 @@ button.status-pill {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.pair-hand-row:first-child {
+  padding-top: 2px;
+  border-top: 0;
 }
 
 .pair-hand-label {
@@ -1553,6 +1578,18 @@ button.status-pill {
   height: 26px;
   padding: 0 8px;
   flex: none;
+}
+
+@media (max-width: 560px) {
+  .pair-hand-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .pair-hand-label {
+    grid-column: 1 / -1;
+    width: auto;
+  }
 }
 
 .kv {
