@@ -799,9 +799,6 @@ export function Settings({ host, notify, onChanged }: Props) {
       <div className="page-head">
         <div>
           <h1>Settings</h1>
-          <p className="subtitle">
-            What this PC shares, who may open it, and whether a device can send edits back.
-          </p>
         </div>
         <div className="row">
           <button className="btn" onClick={() => void addFiles()} disabled={busy}>
