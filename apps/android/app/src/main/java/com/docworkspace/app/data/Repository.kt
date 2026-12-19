@@ -1815,7 +1815,15 @@ class Repository(
             db.offlineTextDao().search(match).map {
                 // Document text is full of line breaks and structure marks;
                 // a snippet reads as one flowing line.
-                OfflineContentHit(it.fileId, it.snippet.replace(Regex("\\s+"), " ").trim())
+                // Structure section markers (control byte 0x01) live inside
+                // extraction text; they are bytes, not words. They become a
+                // space — dropping them would glue the words they separate.
+                val clean = it.snippet
+                    .map { ch -> if (ch.isISOControl()) ' ' else ch }
+                    .joinToString("")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                OfflineContentHit(it.fileId, clean)
             }
         } catch (_: Exception) {
             emptyList()
