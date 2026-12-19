@@ -217,7 +217,9 @@ private fun ExoMediaPlayback(
                 if (playbackState == Player.STATE_ENDED) {
                     playing = false
                     if (duration > 0) position = duration
-                    onPosition(position.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    // A finished title resumes from the start next time, not
+                    // from one frame before the end credits.
+                    onPosition(0)
                 }
             }
 
@@ -246,7 +248,12 @@ private fun ExoMediaPlayback(
         player.playWhenReady = false
         player.prepare()
         onDispose {
-            runCatching { onPosition(latestPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
+            runCatching {
+                // Leaving within the last moments counts as finished: resume
+                // from the start next time rather than one frame before the end.
+                val resume = if (duration > 0 && latestPosition >= duration - 2000) 0L else latestPosition
+                onPosition(resume.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
+            }
             player.removeListener(listener)
             player.release()
         }
