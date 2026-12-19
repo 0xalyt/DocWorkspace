@@ -98,6 +98,7 @@ fun SettingsScreen(controller: AppController) {
     val relayPrefs = remember { context.getSharedPreferences("docworkspace", android.content.Context.MODE_PRIVATE) }
     var relayAddress by remember { mutableStateOf(relayPrefs.getString("relay_address", null).orEmpty()) }
     var showRelay by remember { mutableStateOf(false) }
+    var relayDraftInvalid by remember { mutableStateOf(false) }
     var relayDraft by remember { mutableStateOf("") }
     val routeScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val scanned = result.contents?.let(RouteQrParser::parse)
@@ -1144,8 +1145,17 @@ fun SettingsScreen(controller: AppController) {
                         Column {
                             OutlinedTextField(
                                 value = relayDraft,
-                                onValueChange = { relayDraft = it },
+                                onValueChange = {
+                                    relayDraft = it
+                                    relayDraftInvalid = false
+                                },
                                 singleLine = true,
+                                isError = relayDraftInvalid,
+                                supportingText = if (relayDraftInvalid) {
+                                    { Text("Use host:port — for example relay.example.com:7900") }
+                                } else {
+                                    null
+                                },
                                 label = { Text("host:port") },
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                     imeAction = androidx.compose.ui.text.input.ImeAction.Done,
@@ -1160,6 +1170,8 @@ fun SettingsScreen(controller: AppController) {
                                             relayPrefs.edit().putString("relay_address", candidate).apply()
                                             showRelay = false
                                             controller.checkConnection()
+                                        } else {
+                                            relayDraftInvalid = true
                                         }
                                     },
                                 ),
@@ -1189,6 +1201,8 @@ fun SettingsScreen(controller: AppController) {
                                         relayPrefs.edit().putString("relay_address", candidate).apply()
                                         showRelay = false
                                         controller.checkConnection()
+                                    } else {
+                                        relayDraftInvalid = true
                                     }
                                 }
                             },
