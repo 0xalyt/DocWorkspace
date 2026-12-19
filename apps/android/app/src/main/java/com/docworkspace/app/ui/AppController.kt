@@ -244,6 +244,55 @@ class AppController(
         }
     }
 
+    // Push-channel sync: while the app is open, one long-poll per share asks
+    // the PC to hold the answer until its index fingerprint moves. A change
+    // enqueues the ordinary sync immediately — pinned copies follow their
+    // upstream revision within seconds and journal edits leave the phone,
+    // instead of waiting for the periodic worker. Everything still degrades
+    // to exactly the previous behavior when the app is closed, the route is
+    // down, or the host is old: the periodic worker and manual sync carry on.
+    private val pushWatchJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+
+    private fun reconcilePushWatches(shares: List<com.docworkspace.app.net.RootDto>) {
+        val wanted = shares.map { it.rootId }.toSet()
+        for (stale in pushWatchJobs.keys - wanted) {
+            pushWatchJobs.remove(stale)?.cancel()
+        }
+        for (id in wanted - pushWatchJobs.keys) {
+            pushWatchJobs[id] = scope.launch { watchShareForChanges(id) }
+        }
+    }
+
+    private fun stopPushWatches() {
+        for (job in pushWatchJobs.values) job.cancel()
+        pushWatchJobs.clear()
+    }
+
+    private suspend fun watchShareForChanges(rootId: String) {
+        var baseline = ""
+        var failures = 0
+        while (true) {
+            val started = System.nanoTime()
+            val state = repo.liveIndexState(rootId, since = baseline, waitMs = com.docworkspace.app.core.LivePollTiming.WAIT_MS)
+            if (state == null) {
+                failures += 1
+                if (failures == 1) checkConnection()
+                kotlinx.coroutines.delay(com.docworkspace.app.core.LivePollTiming.failureDelayMs(failures))
+                continue
+            }
+            failures = 0
+            val moved = baseline.isNotEmpty() && baseline != state.fingerprint
+            baseline = state.fingerprint
+            if (moved) {
+                SyncWorker.requestNow(context)
+                continue
+            }
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            val pause = com.docworkspace.app.core.LivePollTiming.unchangedDelayMs(elapsedMs, fallbackMs = 4_000)
+            if (pause > 0) kotlinx.coroutines.delay(pause)
+        }
+    }
+
     fun start() {
         runCatching {
             context.getSystemService(ConnectivityManager::class.java)
@@ -283,6 +332,18 @@ class AppController(
                 if (foreground && host != null && connection != Connection.CHECKING && ProbeSchedule.shouldProbe(syncing)) {
                     checkConnection()
                 }
+            }
+        }
+        scope.launch {
+            // Reconcile push watches with the shares the phone knows about.
+            // Foreground-only: background recovery belongs to WorkManager.
+            while (true) {
+                if (foreground && host != null && connection == Connection.ONLINE) {
+                    reconcilePushWatches(withContext(Dispatchers.IO) { repo.cachedShares() })
+                } else if (pushWatchJobs.isNotEmpty()) {
+                    stopPushWatches()
+                }
+                kotlinx.coroutines.delay(6_000)
             }
         }
         scope.launch {
