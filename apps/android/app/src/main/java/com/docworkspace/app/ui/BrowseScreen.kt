@@ -339,7 +339,7 @@ private fun BrowseHeaderActions(
 }
 
 @Composable
-internal fun rememberEntryThumb(entry: EntryDto, repo: Repository): Bitmap? {
+internal fun rememberEntryThumb(entry: EntryDto, repo: Repository, edge: Int = 0): Bitmap? {
     val capability = Capabilities.resolve(entry.capability, entry.name)
     return rememberImageThumb(
         fileId = entry.fileId,
@@ -347,6 +347,7 @@ internal fun rememberEntryThumb(entry: EntryDto, repo: Repository): Bitmap? {
         isImage = !entry.isDir && capability == "image",
         missing = entry.missing,
         repo = repo,
+        edge = edge,
     )
 }
 
@@ -357,11 +358,12 @@ internal fun rememberImageThumb(
     isImage: Boolean,
     missing: Boolean,
     repo: Repository,
+    edge: Int = 0,
 ): Bitmap? {
     val canThumb = isImage && !missing && fileId != null && rev > 0
-    val bitmap by produceState<Bitmap?>(initialValue = null, fileId, rev, canThumb) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, fileId, rev, canThumb, edge) {
         if (!canThumb || fileId == null) return@produceState
-        val key = ThumbnailMemory.key(fileId, rev)
+        val key = ThumbnailMemory.key(fileId, rev, edge)
         ThumbnailMemory.get(key)?.let {
             value = it
             return@produceState
@@ -375,10 +377,10 @@ internal fun rememberImageThumb(
             var decodedBitmap: Bitmap? = null
             if (local != null && cached != null && local.isFile && local.length() == cached.size) {
                 val intact = cached.localSha256.length == 64 && local.inputStream().use { input -> CopyIntegrity.hash(input) }.equals(cached.localSha256, ignoreCase = true)
-                if (intact) decodedBitmap = decodeSampledBitmap(local, 192)
+                if (intact) decodedBitmap = decodeSampledBitmap(local, if (edge > 0) edge else 192)
             }
             if (decodedBitmap == null) {
-                val file = repo.thumbnailFile(fileId, rev)
+                val file = repo.thumbnailFile(fileId, rev, if (edge > 0) edge else com.docworkspace.app.core.ThumbnailCache.ROW_EDGE)
                 decodedBitmap = file?.let { thumbFile ->
                     val decoded = BitmapFactory.decodeFile(thumbFile.absolutePath)
                     if (decoded == null) thumbFile.delete()
@@ -414,7 +416,7 @@ private fun BrowseCard(
     onToggleSelect: (() -> Unit)?,
 ) {
     val capability = Capabilities.resolve(entry.capability, entry.name)
-    val thumb = rememberEntryThumb(entry, repo)
+    val thumb = rememberEntryThumb(entry, repo, edge = 384)
     val face = fileTypeFace(entry.name, capability, entry.isDir)
     val dark = (0.2126f * DocColors.Background.red + 0.7152f * DocColors.Background.green + 0.0722f * DocColors.Background.blue) < 0.35f
     Column(

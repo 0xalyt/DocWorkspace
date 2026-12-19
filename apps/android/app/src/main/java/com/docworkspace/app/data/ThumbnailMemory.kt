@@ -7,7 +7,7 @@ import android.util.LruCache
 object ThumbnailMemory {
     private val bitmaps = LruCache<String, Bitmap>(80)
 
-    fun key(fileId: String, rev: Long) = "$fileId:$rev"
+    fun key(fileId: String, rev: Long, edge: Int = 0) = if (edge == 0) "$fileId:$rev" else "$fileId:$rev:$edge"
     fun get(key: String): Bitmap? = bitmaps.get(key)
     fun put(key: String, bitmap: Bitmap) {
         bitmaps.put(key, bitmap)
