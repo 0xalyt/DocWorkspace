@@ -2076,3 +2076,54 @@ h1 {
   outline-offset: 2px;
   border-radius: 3px;
 }
+
+
+/* Narrow panels — the details inspector open, or a slim window: the bar
+   must never become a vertical stack of controls taller than the files.
+   It stays one line and scrolls sideways instead; every control remains
+   reachable, and the first document never moves. */
+@container files (max-width: 620px) {
+  .file-nav-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .file-nav-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .file-nav-row .crumbs {
+    flex: none;
+  }
+
+  .file-nav-row .spacer {
+    flex: 1 0 12px;
+  }
+
+  .files-panel .search-field {
+    flex: 0 0 140px;
+    min-width: 130px;
+    /* The frequent act outranks the occasional ones in scroll order too:
+       search sits right after the path, and the action icons are what
+       scrolls away when even they no longer fit. */
+    order: -1;
+    margin-left: 0;
+  }
+
+  .file-nav-row .spacer {
+    display: none;
+  }
+
+  /* Occasional refinements yield to the controls used every minute: at this
+     width the scope, filter and grid-sort selects step out of the bar, while
+     search — the frequent act — stays visible. They remain one tap away in
+     wider layouts; nothing is deleted, only prioritised. */
+  .file-nav-row .scope-field,
+  .file-nav-row .type-filter-select-field,
+  .file-nav-row > .sort-field {
+    display: none;
+  }
+}
