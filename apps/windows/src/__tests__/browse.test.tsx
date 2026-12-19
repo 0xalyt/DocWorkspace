@@ -306,6 +306,41 @@ describe('Files workspace', () => {
     expect(notify).toHaveBeenCalledWith('Moved 2 items', 'success');
   });
 
+  it('moves a file by dragging it onto a folder row', async () => {
+    api.moveEntry.mockImplementation(async (_rootId: string, relPath: string, destDir: string) => ({
+      rel_path: `${destDir}/${relPath}`,
+      name: relPath,
+    }));
+    const { notify } = renderBrowse();
+    const fileRow = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+    const folderRow = await screen.findByRole('row', { name: /Notes/ }, FIND);
+
+    const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() };
+    fireEvent.dragStart(fileRow, { dataTransfer });
+    fireEvent.dragOver(folderRow, { dataTransfer });
+    fireEvent.drop(folderRow, { dataTransfer });
+
+    await waitFor(() => expect(api.moveEntry).toHaveBeenCalledWith('root-1', 'report.txt', 'Notes'));
+    expect(notify).toHaveBeenCalledWith('Moved to Notes/report.txt', 'success');
+  });
+
+  it('dragging a file onto its current folder is a quiet no-op', async () => {
+    const { notify } = renderBrowse();
+    const fileRow = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+    const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() };
+
+    fireEvent.dragStart(fileRow, { dataTransfer });
+    // report.txt already lives at the top of the share, so the root crumb
+    // must not even accept the drag.
+    const homeCrumb = screen.getByTitle('Top of this shared location');
+    fireEvent.dragOver(homeCrumb, { dataTransfer });
+    fireEvent.drop(homeCrumb, { dataTransfer });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(api.moveEntry).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it('keeps folders visible when a type filter hides every file', async () => {
     renderBrowse();
     await screen.findByRole('row', { name: /report\.txt/ }, FIND);
