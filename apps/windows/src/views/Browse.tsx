@@ -2493,12 +2493,7 @@ export function Browse({
               <Icon name="plus" size={14} />
               <span className="btn-label">New</span>
             </button>
-            {dir ? (
-              <button className="btn btn-sm btn-ghost" onClick={goUp} aria-label="Go up one folder">
-                <Icon name="arrow-left" size={14} />
-                <span className="btn-label">Up</span>
-              </button>
-            ) : null}
+
             <IconButton
               icon="refresh"
               label="Refresh this folder"
@@ -2536,9 +2531,7 @@ export function Browse({
                 setShowDetails((value) => !value);
               }}
             />
-            </div>
-            <div className="file-query-row">
-              <label className="sort-field scope-field">
+            <label className="sort-field scope-field file-query-item">
                 <span className="visually-hidden">Search scope</span>
                 <select
                   className="sort-select scope-select"
@@ -2580,11 +2573,12 @@ export function Browse({
               label={searchScope === 'share' ? 'Search this share' : 'Search this folder'}
               value={query}
               onChange={setQuery}
-              hotkey="Ctrl F"
+              hotkey=""
               inputRef={searchRef}
             />
-            {/* One menu that names its direction, instead of three pills that
-                left the direction to be guessed. */}
+            {/* In list view the column headers carry sorting; the dropdown
+                only earns its space in grid view, where no headers exist. */}
+            {viewMode === 'grid' ? (
             <label className="sort-field">
               <span className="visually-hidden">Sort documents</span>
               <select
@@ -2601,28 +2595,9 @@ export function Browse({
               </span>
               <Icon name="chevron" size={13} />
             </label>
+            ) : null}
             </div>
           </div>
-
-          {entries.length > 1 ? (
-            <div className="filter-row" role="group" aria-label="Filter by type">
-              {FILTERS.map((item) => (
-                <button
-                  key={item.id}
-                  className="filter-chip"
-                  aria-pressed={filter === item.id}
-                  onClick={() => setFilter(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-              {filtered ? (
-                <span className="small faint filter-count" role="status" aria-live="polite">
-                  {visible.length} of {searchEntries.length}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
 
           {shareSearching && shareInventoryError ? (
             <Banner tone="warning">The whole share could not be searched. {shareInventoryError}</Banner>
@@ -2982,16 +2957,36 @@ export function Browse({
           ) : (
             <div role="table" aria-label={shareSearching ? "Documents in this share" : "Documents in this folder"} aria-rowcount={visible.length}>
               <div className="doc-head" role="row">
-                <span role="columnheader">Name</span>
+                <button
+                  role="columnheader"
+                  className={`col-sort ${sort === 'name' ? 'is-active' : ''}`}
+                  aria-sort={sort === 'name' ? 'ascending' : undefined}
+                  onClick={() => setSort('name')}
+                  title="Sort by name"
+                >
+                  Name{sort === 'name' ? ' ↓' : ''}
+                </button>
                 <span className="num" role="columnheader">
                   Type
                 </span>
-                <span className="num" role="columnheader">
-                  Size
-                </span>
-                <span className="num" role="columnheader">
-                  Updated
-                </span>
+                <button
+                  role="columnheader"
+                  className={`num col-sort ${sort === 'size' ? 'is-active' : ''}`}
+                  aria-sort={sort === 'size' ? 'descending' : undefined}
+                  onClick={() => setSort('size')}
+                  title="Sort by size, largest first"
+                >
+                  Size{sort === 'size' ? ' ↓' : ''}
+                </button>
+                <button
+                  role="columnheader"
+                  className={`num col-sort ${sort === 'newest' ? 'is-active' : ''}`}
+                  aria-sort={sort === 'newest' ? 'descending' : undefined}
+                  onClick={() => setSort('newest')}
+                  title="Sort by updated, recent first"
+                >
+                  Updated{sort === 'newest' ? ' ↓' : ''}
+                </button>
                 <span className="num" role="columnheader">
                   State
                 </span>
