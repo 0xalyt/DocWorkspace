@@ -21,7 +21,14 @@ pub(crate) const MAX_BINARY_EXTRACT_BYTES: i64 = 32 * 1024 * 1024;
 /// older build cannot represent. The scan treats rows below this version as
 /// absent, so an upgrade re-extracts each stale document exactly once —
 /// never forever, and never silently keeping the old shape.
-pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 2;
+// Version 3: multi-sheet workbooks separate sheets with a marker line so the
+// rows of one sheet can never masquerade as the rows of another.
+pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 3;
+/// Sheet titles are internal extraction structure, not document text: the
+/// marker byte keeps them unambiguous even when a cell legitimately holds a
+/// line like "Sheet: Budget". Search still indexes the title's words; the
+/// reading surfaces strip the marker and render the title as a caption.
+pub(crate) const SHEET_MARKER: char = '\u{1}';
 /// One OOXML XML part is bounded independently of the 32 MiB container cap.
 const MAX_OOXML_XML_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -397,6 +404,81 @@ fn append_xlsx_sheet_xml(xml: &str, shared: &[String], output: &mut String) -> R
     Ok(())
 }
 
+/// Sheet names in workbook order, paired with their worksheet part. The order
+/// and names live in xl/workbook.xml; the part each sheet points at lives in
+/// the workbook relationships. Sheets whose relationship cannot be resolved
+/// fall back to nothing rather than guessing by filename: reading the wrong
+/// sheet's rows under a name would be worse than reading them unnamed.
+fn xlsx_workbook_sheets(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<(String, String)> {
+    let workbook = match read_ooxml_part(archive, "xl/workbook.xml") {
+        Ok(xml) => xml,
+        Err(_) => return Vec::new(),
+    };
+    let rels = match read_ooxml_part(archive, "xl/_rels/workbook.xml.rels") {
+        Ok(xml) => xml,
+        Err(_) => return Vec::new(),
+    };
+    let mut targets = std::collections::HashMap::<String, String>::new();
+    let mut rel_reader = Reader::from_str(&rels);
+    loop {
+        match rel_reader.read_event() {
+            Ok(Event::Start(event)) | Ok(Event::Empty(event)) => {
+                if event.local_name().as_ref() == "Relationship" {
+                    let mut id = String::new();
+                    let mut target = String::new();
+                    for attr in event.attributes().flatten() {
+                        match attr.key.local_name().as_ref() {
+                            "Id" => id = attr.value.to_string(),
+                            "Target" => target = attr.value.to_string(),
+                            _ => {}
+                        }
+                    }
+                    // Targets are relative in most writers ("worksheets/sheet1.xml")
+                    // and absolute in others ("/xl/worksheets/sheet1.xml"); both
+                    // resolve to the same part inside the container.
+                    let part = if let Some(rest) = target.strip_prefix("/xl/") {
+                        Some(format!("xl/{rest}"))
+                    } else if target.starts_with("worksheets/") {
+                        Some(format!("xl/{target}"))
+                    } else {
+                        None
+                    };
+                    if let (false, Some(part)) = (id.is_empty(), part) {
+                        targets.insert(id, part);
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    let mut sheets = Vec::new();
+    let mut book_reader = Reader::from_str(&workbook);
+    loop {
+        match book_reader.read_event() {
+            Ok(Event::Start(event)) | Ok(Event::Empty(event)) => {
+                if event.local_name().as_ref() == "sheet" {
+                    let mut name = String::new();
+                    let mut rel_id = String::new();
+                    for attr in event.attributes().flatten() {
+                        if attr.key.as_ref() == "name" {
+                            name = attr.value.to_string();
+                        } else if attr.key.as_ref() == "r:id" {
+                            rel_id = attr.value.to_string();
+                        }
+                    }
+                    if let Some(part) = targets.get(&rel_id) {
+                        sheets.push((name, part.clone()));
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    sheets
+}
+
 fn extract_xlsx(path: &Path) -> Result<String> {
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String> {
         let mut archive = open_ooxml(path, "Excel workbook")?;
@@ -412,17 +494,26 @@ fn extract_xlsx(path: &Path) -> Result<String> {
         if sheets.is_empty() {
             anyhow::bail!("Excel workbook contains no worksheets");
         }
-        // Rows read in sheet order (sheet2 before sheet10), cells resolved
-        // against the shared-string table. The result is a document-shaped
-        // preview: one line per row, one tab-separated value per cell.
-        let sheet_number = |name: &str| -> u64 {
-            name.trim_start_matches("xl/worksheets/sheet")
-                .trim_end_matches(".xml")
-                .parse()
-                .unwrap_or(0)
+        // Rows read in workbook order with their real sheet names, cells
+        // resolved against the shared-string table. A workbook with more than
+        // one sheet separates them with a marker line: without it, the rows of
+        // one sheet read as if they belonged to the sheet before. Single-sheet
+        // workbooks keep the unmarked shape they already had.
+        let workbook_sheets = xlsx_workbook_sheets(&mut archive);
+        let ordered: Vec<(String, String)> = if workbook_sheets.is_empty() {
+            let sheet_number = |name: &String| -> u64 {
+                name.trim_start_matches("xl/worksheets/sheet")
+                    .trim_end_matches(".xml")
+                    .parse()
+                    .unwrap_or(0)
+            };
+            let mut fallback = sheets.clone();
+            fallback.sort_by_key(sheet_number);
+            fallback.into_iter().map(|name| (String::new(), name)).collect()
+        } else {
+            workbook_sheets
         };
-        let mut sheets = sheets;
-        sheets.sort_by_key(|name| sheet_number(name));
+        let multi_sheet = ordered.len() > 1;
         let mut shared_strings = Vec::new();
         for name in shared {
             let xml = read_ooxml_part(&mut archive, &name)?;
@@ -432,9 +523,22 @@ fn extract_xlsx(path: &Path) -> Result<String> {
             }
         }
         let mut output = String::new();
-        for name in sheets {
-            let xml = read_ooxml_part(&mut archive, &name)?;
-            append_xlsx_sheet_xml(&xml, &shared_strings, &mut output)?;
+        for (sheet_name, part) in &ordered {
+            let xml = read_ooxml_part(&mut archive, part)?;
+            let mut sheet_text = String::new();
+            append_xlsx_sheet_xml(&xml, &shared_strings, &mut sheet_text)?;
+            if sheet_text.trim().is_empty() {
+                continue;
+            }
+            if multi_sheet && !sheet_name.is_empty() {
+                if !output.is_empty() {
+                    output.push('\n');
+                }
+                output.push(SHEET_MARKER);
+                output.push_str(sheet_name);
+                output.push('\n');
+            }
+            output.push_str(&sheet_text);
             if output.len() > 16 * 1024 * 1024 {
                 anyhow::bail!("Excel workbook text is too large to index");
             }
@@ -599,7 +703,7 @@ pub(crate) fn write_pptx_fixture(path: &Path, text: &str) {
 mod tests {
     use super::{
         append_xml_text, extract_binary_document, simple_pdf_fixture, write_docx_fixture,
-        write_pptx_fixture, write_xlsx_fixture, ExtractStatus,
+        write_pptx_fixture, write_xlsx_fixture, write_zip_fixture, ExtractStatus,
     };
     use std::path::PathBuf;
 
@@ -684,6 +788,40 @@ mod tests {
             first_row, "Revenue moonlitbadger\t42\tinlinecellcomet",
             "sheet row lost its visible structure: {text:?}"
         );
+    }
+
+    #[test]
+    fn xlsx_multiple_sheets_are_separated_with_their_names() {
+        let path = temp_file("workbook.xlsx");
+        write_zip_fixture(
+            &path,
+            &[
+                (
+                    "xl/workbook.xml",
+                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" name="Infrastructure" sheetId="1" r:id="rId1"/><sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" name="Travel" sheetId="2" r:id="rId2"/></sheets></workbook>"#.to_string(),
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="t" Target="/xl/worksheets/sheet1.xml" Id="rId1"/><Relationship Type="t" Target="/xl/worksheets/sheet2.xml" Id="rId2"/></Relationships>"#.to_string(),
+                ),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>infrarow</t></is></c></row></sheetData></worksheet>"#.to_string(),
+                ),
+                (
+                    "xl/worksheets/sheet2.xml",
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>travelrow</t></is></c></row></sheetData></worksheet>"#.to_string(),
+                ),
+            ],
+        );
+        let (status, text) = extract_binary_document("workbook.xlsx", &path);
+        assert_eq!(status, ExtractStatus::Ready);
+        let infra = text.find("\u{1}Infrastructure").expect("infrastructure sheet marker missing");
+        let travel = text.find("\u{1}Travel").expect("travel sheet marker missing");
+        assert!(infra < travel, "sheets out of workbook order: {text:?}");
+        let infra_row = text.find("infrarow").unwrap();
+        let travel_row = text.find("travelrow").unwrap();
+        assert!(infra < infra_row && infra_row < travel && travel < travel_row, "rows outside their sheet: {text:?}");
     }
 
     #[test]

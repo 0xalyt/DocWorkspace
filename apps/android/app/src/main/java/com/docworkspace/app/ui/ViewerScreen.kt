@@ -240,9 +240,19 @@ private fun TextPreviewBody(preview: TextPreviewDto, spreadsheet: Boolean = fals
     ) {
         when (preview.status) {
             "ready" -> {
-                val rows = if (spreadsheet) com.docworkspace.app.core.SpreadsheetRows.parse(preview.text) else null
-                if (rows != null) {
-                    SpreadsheetTable(rows)
+                val sections = if (spreadsheet) com.docworkspace.app.core.SpreadsheetRows.parseSections(preview.text) else null
+                if (sections != null) {
+                    sections.forEach { section ->
+                        if (section.title != null) {
+                            Text(
+                                section.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = DocColors.Foreground,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+                        SpreadsheetTable(section.rows)
+                    }
                 } else {
                 SelectionContainer {
                     Text(

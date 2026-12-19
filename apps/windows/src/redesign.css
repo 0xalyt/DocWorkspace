@@ -631,6 +631,15 @@ h1 {
   border-bottom: 1px solid var(--line);
 }
 
+.sheet-title {
+  display: block;
+  margin: 10px 0 2px;
+}
+
+.sheet-section:first-child .sheet-title {
+  margin-top: 0;
+}
+
 .sheet-table th {
   font-weight: 600;
   color: var(--text);

@@ -354,14 +354,36 @@ function DetailsTextPreview({ entry }: { entry: Entry }) {
 /** Full in-workspace image viewing. The large preview is still derived and
  * hash-checked; opening the original in another app remains an explicit action. */
 /** Rows of cells parsed from extraction's tab-separated spreadsheet shape.
- *  Ragged rows are padded so every row lines up; trailing empty rows drop. */
-function parseSpreadsheetRows(text: string): string[][] | null {
+ *  Ragged rows are padded so every row lines up; trailing empty rows drop.
+ *  Multi-sheet workbooks separate sheets with the extractor's marker line
+ *  (control byte 0x01 + the sheet name), rendered here as section captions. */
+type SheetSection = { title: string | null; rows: string[][] };
+
+function parseSpreadsheetSections(text: string): SheetSection[] | null {
   const lines = text.replace(/\n+$/, '').split('\n');
   if (!lines.some((line) => line.includes('\t'))) return null;
-  const rows = lines.map((line) => line.split('\t'));
-  const width = Math.max(...rows.map((row) => row.length));
-  if (width < 2) return null;
-  return rows.map((row) => [...row, ...Array<string>(width - row.length).fill('')]);
+  const sections: SheetSection[] = [];
+  let title: string | null = null;
+  let current: string[][] = [];
+  const flush = () => {
+    if (current.length === 0) return;
+    const width = Math.max(...current.map((row) => row.length));
+    sections.push({
+      title,
+      rows: current.map((row) => [...row, ...Array<string>(width - row.length).fill('')]),
+    });
+    current = [];
+  };
+  for (const line of lines) {
+    if (line.startsWith('\u0001')) {
+      flush();
+      title = line.slice(1);
+      continue;
+    }
+    current.push(line.split('\t'));
+  }
+  flush();
+  return sections.length > 0 ? sections : null;
 }
 
 function DocumentReaderDialog({
@@ -429,24 +451,29 @@ function DocumentReaderDialog({
       ) : state.phase === 'ready' ? (
         <>
           <div className="document-reader-body">
-            {entry.capability === 'spreadsheet' && parseSpreadsheetRows(state.text) ? (
-              <table className="sheet-table">
-                <tbody>
-                  {parseSpreadsheetRows(state.text)!.map((row, rowIndex) => (
-                    <tr key={rowIndex}>
-                      {row.map((cell, cellIndex) =>
-                        rowIndex === 0 ? (
-                          <th key={cellIndex} scope="col">
-                            {cell}
-                          </th>
-                        ) : (
-                          <td key={cellIndex}>{cell}</td>
-                        ),
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            {entry.capability === 'spreadsheet' && parseSpreadsheetSections(state.text) ? (
+              parseSpreadsheetSections(state.text)!.map((section, sectionIndex) => (
+                <div key={sectionIndex} className="sheet-section">
+                  {section.title ? <span className="eyebrow sheet-title">{section.title}</span> : null}
+                  <table className="sheet-table">
+                    <tbody>
+                      {section.rows.map((row, rowIndex) => (
+                        <tr key={rowIndex}>
+                          {row.map((cell, cellIndex) =>
+                            rowIndex === 0 ? (
+                              <th key={cellIndex} scope="col">
+                                {cell}
+                              </th>
+                            ) : (
+                              <td key={cellIndex}>{cell}</td>
+                            ),
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))
             ) : (
               <pre>{state.text}</pre>
             )}
