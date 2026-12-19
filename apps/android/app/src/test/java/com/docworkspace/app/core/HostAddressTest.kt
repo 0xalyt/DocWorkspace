@@ -204,6 +204,34 @@ class HostAddressTest {
     }
 
     @Test
+    fun concurrentProbePrefersTheOrderedRouteWhenItAnswersCloseBehind() {
+        val (route, value) = HostAddress.firstRouteConcurrent(
+            listOf("https://preferred.example:47821", "https://fallback.example:47821"),
+        ) { candidate ->
+            if (candidate.contains("preferred")) Thread.sleep(60) else Thread.sleep(20)
+            "answered-by-$candidate"
+        }
+
+        assertEquals("https://preferred.example:47821", route)
+        assertEquals("answered-by-https://preferred.example:47821", value)
+    }
+
+    @Test
+    fun concurrentProbeDoesNotWaitBehindADistantPreferredRoute() {
+        val started = System.nanoTime()
+        val (route, _) = HostAddress.firstRouteConcurrent(
+            listOf("https://slow.example:47821", "https://fast.example:47821"),
+        ) { candidate ->
+            if (candidate.contains("slow")) Thread.sleep(500) else Thread.sleep(20)
+            "answered"
+        }
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+
+        assertEquals("https://fast.example:47821", route)
+        assertTrue("fallback waited too long: ${elapsedMs}ms", elapsedMs < 250)
+    }
+
+    @Test
     fun concurrentProbeDoesNotLetAFastWrongCertificateHideAValidRoute() {
         val (route, value) = HostAddress.firstRouteConcurrent(
             listOf("https://stale.example:47821", "https://valid.example:47821"),
@@ -303,6 +331,75 @@ class HostAddressTest {
         assertEquals(
             mapOf("https://10.8.0.2:47821" to "wg0"),
             HostAddress.decodeRouteMeta(encoded),
+        )
+    }
+
+    @Test
+    fun storedPrivateRouteDoesNotKeepLeadingWhenNoVpnIsVisible() {
+        val private = "https://100.64.1.2:47821"
+        val lan = "https://192.168.1.20:47821"
+
+        assertEquals(
+            listOf(lan, private),
+            HostAddress.orderRoutesForNetwork(
+                listOf(private, lan),
+                emptyMap(),
+                vpnActive = false,
+                lastWorkingRoute = private,
+            ),
+        )
+    }
+
+    @Test
+    fun networkOrderingNeverDropsOrDuplicatesRoutes() {
+        val routes = listOf(
+            "https://100.64.1.2:47821",
+            "https://192.168.1.20:47821",
+            "https://pc.example.com:47821",
+        )
+        val lasts = listOf<String?>(null) + routes + "https://gone.example:47821"
+        for (vpn in listOf(false, true)) {
+            for (last in lasts) {
+                val ordered = HostAddress.orderRoutesForNetwork(routes, emptyMap(), vpn, last)
+                assertEquals("vpn=$vpn last=$last", routes.toSet(), ordered.toSet())
+                assertEquals("vpn=$vpn last=$last", routes.size, ordered.size)
+                if (!vpn) {
+                    val firstPrivate = ordered.indexOfFirst {
+                        HostAddress.routeKind(it) == HostAddress.RouteKind.PRIVATE_OVERLAY
+                    }
+                    val firstNonPrivate = ordered.indexOfFirst {
+                        HostAddress.routeKind(it) != HostAddress.RouteKind.PRIVATE_OVERLAY
+                    }
+                    assertTrue(
+                        "without visible VPN a non-private route must lead: $ordered",
+                        firstNonPrivate == 0,
+                    )
+                    assertTrue(
+                        "private routes must remain as fallbacks: $ordered",
+                        firstPrivate == -1 || firstPrivate > firstNonPrivate,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun verifiedManualRouteBecomesFirstFallbackWithoutDisplacingCurrentRoute() {
+        val current = "https://192.168.1.20:47821"
+        val oldFallback = "https://old.example:47821"
+        val private = "https://100.64.1.2:47821"
+
+        assertEquals(
+            listOf(current, private, oldFallback),
+            HostAddress.insertionOrder(listOf(current, oldFallback), private, verified = true),
+        )
+        assertEquals(
+            listOf(current, oldFallback, private),
+            HostAddress.insertionOrder(listOf(current, oldFallback), private, verified = false),
+        )
+        assertEquals(
+            listOf(current, oldFallback),
+            HostAddress.insertionOrder(listOf(current, oldFallback), current, verified = true),
         )
     }
 }

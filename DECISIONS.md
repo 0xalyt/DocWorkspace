@@ -1704,3 +1704,16 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Never use `RECONCILED_WITH_HOST` as evidence that a file is not available offline; reconciliation is about edit provenance, not protected storage.
 - Browse availability actions, offline filters and spoken row descriptions must use pinned-plus-complete-file evidence. Sync pills and editor state continue using `DocState`.
 - Presence evidence may be supplied by an integrity scan so batch screens do not stat the same files twice, but missing or incomplete bytes must not be presented as protected offline copies.
+---
+
+## A-84 — Manual route proof does not seize the current network preference
+
+**Decision.** Adding or revalidating a private-network route may move it to the first fallback slot, but proof alone must not displace the route already serving the current network. When Android sees no VPN transport, overlay-looking routes are ordered behind non-private routes while remaining present as fallbacks; when VPN transport appears, private routes may lead as an optimization.
+
+**Why.** A Tailscale or WireGuard address can be verified while the phone is still beside the PC. Treating that proof as a reason to make the overlay primary would make ordinary local use depend on the wrong transport and could persist after the VPN disconnects. Ordering is a performance preference only: identity remains the pinned certificate, and no route is dropped because of the hint.
+
+**Rules.**
+
+- Never erase or duplicate routes while applying network-context ordering.
+- Never let manual route verification overwrite the last-working/base route by itself.
+- Network-context ordering may reorder transport preference, but probes and use still accept a route only through the pinned certificate and workspace identity. Parallel read-only probes give earlier routes a short preference grace so equivalent answers do not flap the primary route; a genuinely dead or slow route must not use that grace to hide a fast fallback.

@@ -430,7 +430,7 @@ class Repository(
     }
 
     /**
-     * Adds or promotes a route after proving what can be proved now. A route
+     * Adds or revalidates a route after proving what can be proved now. A route
      * that does not answer may still be saved intentionally — the phone may
      * simply not be on that network yet — but a certificate/identity refusal is
      * never saved. The pinned certificate remains the identity boundary.
@@ -466,12 +466,8 @@ class Repository(
                 ?: return@withLock Result.failure(IllegalStateException("Pair with a PC first."))
             val existing = HostAddress.routes(current.baseUrl, current.routes)
             val alreadySaved = normalized in existing
-            val ordered = if (verified) {
-                listOf(normalized) + existing.filter { it != normalized }
-            } else {
-                existing.filter { it != normalized } + normalized
-            }
-            val newBase = if (verified) normalized else current.baseUrl
+            val ordered = HostAddress.insertionOrder(existing, normalized, verified)
+            val newBase = current.baseUrl
             val hidden = HostAddress.routeList(current.hiddenRoutes).filter { it != normalized }
             val manual = (HostAddress.routeList(current.manualRoutes) + normalized).distinct()
             db.hostDao().insert(
@@ -482,7 +478,6 @@ class Repository(
                     manualRoutes = manual.joinToString("|"),
                 ),
             )
-            if (verified) workingRoute = normalized
             Result.success(RouteAddition(normalized, verified, alreadySaved))
         }
     }
