@@ -214,3 +214,15 @@ data class OfflineTextFtsEntity(
     val fileId: String,
     val content: String,
 )
+
+@Entity(tableName = "offline_text_index_state", primaryKeys = ["fileId"])
+data class OfflineTextIndexStateEntity(
+    /** The copy this index row was built from. */
+    val fileId: String,
+    /**
+     * Content hash of the indexed bytes. When the copy's hash moves on, the
+     * FTS row is stale evidence and must be rebuilt — a re-downloaded copy
+     * must never keep answering search with the text it used to have.
+     */
+    val contentHash: String,
+)

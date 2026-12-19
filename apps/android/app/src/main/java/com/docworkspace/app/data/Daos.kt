@@ -308,6 +308,21 @@ interface OfflineTextDao {
     @Query("SELECT file_id FROM offline_text_fts")
     suspend fun indexedFileIds(): List<String>
 
+    @Query("SELECT contentHash FROM offline_text_index_state WHERE fileId = :fileId")
+    suspend fun indexedHash(fileId: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertIndexState(state: OfflineTextIndexStateEntity)
+
+    @Query("DELETE FROM offline_text_index_state WHERE fileId = :fileId")
+    suspend fun deleteIndexState(fileId: String)
+
+    @Query("SELECT fileId FROM offline_text_index_state")
+    suspend fun indexStateFileIds(): List<String>
+
+    @Query("SELECT * FROM offline_text_index_state")
+    suspend fun indexStates(): List<OfflineTextIndexStateEntity>
+
     /** Copies present on the phone but not yet indexed, for bounded backfill. */
     @Query("SELECT COUNT(*) FROM offline_text_fts")
     suspend fun count(): Int
