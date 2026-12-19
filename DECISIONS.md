@@ -1702,5 +1702,5 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 
 - Never reorder the state machine so offline protection hides an unsent edit, conflict, unknown outcome or failure.
 - Never use `RECONCILED_WITH_HOST` as evidence that a file is not available offline; reconciliation is about edit provenance, not protected storage.
-- Browse availability actions, offline filters and spoken row descriptions must use pinned-plus-present-file evidence. Sync pills and editor state continue using `DocState`.
-- Presence evidence may be supplied by an integrity scan so batch screens do not stat the same files twice, but missing or damaged bytes must not be presented as protected offline copies.
+- Browse availability actions, offline filters and spoken row descriptions must use pinned-plus-complete-file evidence. Sync pills and editor state continue using `DocState`.
+- Presence evidence may be supplied by an integrity scan so batch screens do not stat the same files twice, but missing or incomplete bytes must not be presented as protected offline copies.

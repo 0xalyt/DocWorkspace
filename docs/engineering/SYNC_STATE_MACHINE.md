@@ -20,7 +20,7 @@ pinned flag, `hostDeleted`, and the persisted `sync_paused` preference.
 | User-visible state | Enum | Real condition | Label |
 | --- | --- | --- | --- |
 | Available locally | `CACHED` | verified bytes exist in `cache/`, no draft, no outbox | `Cached` |
-| Available offline | `OFFLINE_PREPARED` | cached **and** `pinned = true` | `Offline ready` |
+| Available offline | `OFFLINE_PREPARED` | complete cached bytes **and** `pinned = true` | `Offline ready` |
 | Saving locally | — | the fsync+DB write is synchronous; there is no interval the UI could observe | (not shown) |
 | Saved locally | `SAVED_LOCALLY` | `drafts` row exists, no active outbox, sync not paused | `Saved on device` |
 | Waiting to synchronize | `WAITING_TO_SYNC` | outbox `QUEUED` | `Waiting to sync` |

@@ -46,6 +46,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -916,7 +917,7 @@ class Repository(
             while (true) {
                 val batch = db.cacheDao().recent(fetch)
                 val usable = batch
-                    .filter { !it.hostDeleted && File(it.localPath).isFile }
+                    .filter { !it.hostDeleted && completeLocalCopy(it) }
                     .take(limit)
                 if (usable.size == limit || batch.size < fetch) return@withContext usable
                 val total = db.cacheDao().count()
@@ -925,6 +926,14 @@ class Repository(
             }
             error("recentDocuments expansion always returns")
         }
+
+    /** Bytes that are present with the byte count recorded for that copy. */
+    private fun completeLocalCopy(path: String, size: Long): Boolean {
+        val file = File(path)
+        return file.isFile && (size < 0 || file.length() == size)
+    }
+
+    private fun completeLocalCopy(entry: CacheEntry): Boolean = completeLocalCopy(entry.localPath, entry.size)
 
     suspend fun stateFor(fileId: String, hostDeleted: Boolean = false): DocState {
         val entry = db.cacheDao().find(fileId)
@@ -937,7 +946,7 @@ class Repository(
 
     data class StateSnapshot(
         val states: Map<String, DocState>,
-        /** Protected copies whose bytes are still present; independent of sync state. */
+        /** Protected copies whose bytes are complete; independent of sync state. */
         val offlinePrepared: Set<String>,
     )
 
@@ -975,7 +984,11 @@ class Repository(
                 .toSet()
             val paused = pausedDeferred.await()
             val presentById = entries.mapValues { (_, entry) ->
-                localFilePresence?.invoke(entry) ?: File(entry.localPath).isFile
+                // Presence alone is not availability: a truncated or partially
+                // overwritten protected copy must be repaired, not advertised
+                // as offline ready. Callers that batch a filesystem scan may
+                // supply the same completeness decision without repeating it.
+                localFilePresence?.invoke(entry) ?: completeLocalCopy(entry)
             }
             val states = wanted.associateWith { id ->
                 resolveState(
@@ -1013,9 +1026,10 @@ class Repository(
         paused: Boolean,
         localFilePresent: Boolean? = null,
     ): DocState {
+        val hasCompleteLocalContent = entry != null && (localFilePresent ?: completeLocalCopy(entry))
         val signals = DocSignals(
-            hasLocalContent = entry != null && (localFilePresent ?: File(entry.localPath).isFile),
-            offlinePrepared = entry?.pinned == true,
+            hasLocalContent = hasCompleteLocalContent,
+            offlinePrepared = entry?.pinned == true && hasCompleteLocalContent,
             hasUnsyncedDraft = (draft != null || externallyChanged) && outbox == null,
             hostAcknowledged = entry?.acknowledged == true && draft == null && outbox == null,
             outbox = outbox?.state?.let {
@@ -1068,7 +1082,7 @@ class Repository(
 
     /** Pinned documents only; no directory walk and no full cache scan. */
     suspend fun pinnedEntries(): List<CacheEntry> = withContext(Dispatchers.IO) {
-        db.cacheDao().pinned().filter { File(it.localPath).isFile }
+        db.cacheDao().pinned().filter { completeLocalCopy(it) }
     }
 
     /**
@@ -1077,13 +1091,15 @@ class Repository(
      * honest to offer them; the interface labels that difference explicitly.
      */
     suspend fun availableCachedEntries(): List<CacheEntry> = withContext(Dispatchers.IO) {
-        db.cacheDao().all().filter { !it.hostDeleted && File(it.localPath).isFile }
+        db.cacheDao().all().filter { !it.hostDeleted && completeLocalCopy(it) }
     }
 
     suspend fun pinnedCount(): Int = withContext(Dispatchers.IO) { db.cacheDao().pinnedCount() }
 
-    /** Reactive pinned-count evidence so bulk downloads cannot leave Home stale. */
-    fun pinnedCountFlow(): Flow<Int> = db.cacheDao().observePinnedCount()
+    /** Reactive offline-ready count: database changes trigger the scan, but only complete bytes count. */
+    fun pinnedCountFlow(): Flow<Int> = db.cacheDao().observePinnedCount().map {
+        db.cacheDao().pinnedCopyLocations().count { copy -> completeLocalCopy(copy.localPath, copy.size) }
+    }
 
     data class PrepareResult(val success: Boolean, val message: String?, val pinned: Boolean)
 

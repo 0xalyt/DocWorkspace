@@ -154,4 +154,79 @@ class DocumentStateResolverTest {
         assertTrue(DocumentStateResolver.mayNeedHostAction(DocState.WAITING_TO_SYNC))
         assertTrue(DocumentStateResolver.mayNeedHostAction(DocState.CONFLICT))
     }
+
+    @Test
+    fun resolutionInvariantsHoldAcrossTheWholeSignalSpace() {
+        val outboxes = listOf<OutboxState?>(null) + OutboxState.entries
+        var cases = 0
+        for (bits in 0 until 128) {
+            val hasLocalContent = bits and 1 != 0
+            val offlinePrepared = bits and 2 != 0
+            val hasUnsyncedDraft = bits and 4 != 0
+            val hostAcknowledged = bits and 8 != 0
+            val hasOpenConflict = bits and 16 != 0
+            val hostDeleted = bits and 32 != 0
+            val syncPaused = bits and 64 != 0
+            for (outbox in outboxes) {
+                for (attempts in 0..SyncRetry.MAX_AUTO_ATTEMPTS) {
+                    val signals = DocSignals(
+                        hasLocalContent = hasLocalContent,
+                        offlinePrepared = offlinePrepared,
+                        hasUnsyncedDraft = hasUnsyncedDraft,
+                        hostAcknowledged = hostAcknowledged,
+                        outbox = outbox,
+                        attempts = attempts,
+                        hasOpenConflict = hasOpenConflict,
+                        hostDeleted = hostDeleted,
+                        syncPaused = syncPaused,
+                    )
+                    val state = DocumentStateResolver.resolve(signals)
+                    val name = "state=$state signals=$signals"
+                    cases++
+
+                    if (hostDeleted) {
+                        assertEquals("$name: deletion must dominate recovery and sync noise", DocState.DELETED, state)
+                    } else if (hasOpenConflict) {
+                        assertEquals("$name: an open conflict must never be hidden", DocState.CONFLICT, state)
+                    }
+
+                    if (outbox != null || hasUnsyncedDraft || hasOpenConflict || hostDeleted) {
+                        assertFalse("$name: unfinished local work cannot be reconciled", DocumentStateResolver.isSavedOnHost(state))
+                    }
+                    if (state == DocState.RECONCILED_WITH_HOST) {
+                        assertTrue("$name: reconciled requires host acknowledgement", hostAcknowledged)
+                        assertTrue("$name: reconciled cannot have an active operation", outbox == null)
+                        assertFalse("$name: reconciled cannot hide a draft", hasUnsyncedDraft)
+                        assertFalse("$name: reconciled cannot hide a conflict", hasOpenConflict)
+                        assertFalse("$name: reconciled cannot hide deletion", hostDeleted)
+                    }
+                    when (state) {
+                        DocState.UNKNOWN_OUTCOME -> {
+                            assertEquals("$name: unknown outcome requires an unknown operation", OutboxState.UNKNOWN, outbox)
+                            assertTrue("$name: retry budget remains", attempts < SyncRetry.MAX_AUTO_ATTEMPTS)
+                        }
+                        DocState.RECOVERY_REQUIRED -> {
+                            assertEquals("$name: recovery requires an unknown operation", OutboxState.UNKNOWN, outbox)
+                            assertTrue("$name: recovery requires the exhausted retry budget", attempts >= SyncRetry.MAX_AUTO_ATTEMPTS)
+                        }
+                        DocState.PAUSED -> {
+                            assertTrue("$name: paused requires the user's pause choice", syncPaused)
+                            assertTrue(
+                                "$name: paused requires local work",
+                                hasUnsyncedDraft || outbox == OutboxState.QUEUED,
+                            )
+                        }
+                        DocState.OFFLINE_PREPARED -> assertTrue("$name: offline state requires offline evidence", offlinePrepared)
+                        else -> Unit
+                    }
+                    assertEquals("$name: host-saved is a one-state fact", state == DocState.RECONCILED_WITH_HOST, DocumentStateResolver.isSavedOnHost(state))
+                    assertTrue("$name: every state needs user-facing language", DocumentStateResolver.label(state).isNotBlank())
+                    if (state != DocState.RECONCILED_WITH_HOST) {
+                        assertFalse("$name: only reconciliation may say saved to Windows", DocumentStateResolver.label(state) == "Saved to Windows")
+                    }
+                }
+            }
+        }
+        assertEquals("exhaustive signal matrix size", 128 * 6 * (SyncRetry.MAX_AUTO_ATTEMPTS + 1), cases)
+    }
 }

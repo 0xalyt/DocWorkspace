@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.Flow
 /** Aggregate count for diagnostics without loading document payloads. */
 data class StateCount(val state: String, val count: Int)
 
+/** Only the facts needed to prove whether pinned bytes are complete. */
+data class PinnedCopyLocation(val localPath: String, val size: Long)
+
 @Dao
 interface HostDao {
     @Query("SELECT * FROM hosts LIMIT 1")
@@ -53,6 +56,9 @@ interface CacheDao {
 
     @Query("SELECT * FROM cache_entries WHERE pinned = 1 ORDER BY relPath")
     suspend fun pinned(): List<CacheEntry>
+
+    @Query("SELECT localPath, size FROM cache_entries WHERE pinned = 1")
+    suspend fun pinnedCopyLocations(): List<PinnedCopyLocation>
 
     @Query("SELECT COUNT(*) FROM cache_entries WHERE pinned = 1")
     suspend fun pinnedCount(): Int
