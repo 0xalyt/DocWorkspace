@@ -29,6 +29,11 @@ object OfficeText {
      * the format its extension claims. */
     fun extract(file: File, extension: String): Extraction? {
         if (!file.isFile || file.length() <= 0) return null
+        if (extension.lowercase() == "rtf") {
+            return RtfText.extract(file, MAX_TEXT_CHARS)?.let { (text, truncated) ->
+                Extraction(text, truncated)
+            }
+        }
         return runCatching {
             ZipFile(file).use { zip ->
                 if (!plausibleArchive(zip)) return null

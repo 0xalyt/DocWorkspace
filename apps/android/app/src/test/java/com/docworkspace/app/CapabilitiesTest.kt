@@ -82,14 +82,13 @@ class CapabilitiesTest {
 
     @Test
     fun officeXmlDocumentsAreTextPreviewableWithinTheHostCeiling() {
-        listOf("report.docx", "budget.xlsx", "deck.pptx").forEach { name ->
+        listOf("report.docx", "budget.xlsx", "deck.pptx", "notes.rtf").forEach { name ->
             assertTrue(Capabilities.canTextPreview(name, 100_000))
         }
         // Legacy Office formats have no host extraction path.
         assertFalse(Capabilities.canTextPreview("report.doc", 100_000))
         assertFalse(Capabilities.canTextPreview("budget.xls", 100_000))
         assertFalse(Capabilities.canTextPreview("deck.ppt", 100_000))
-        assertFalse(Capabilities.canTextPreview("notes.rtf", 100_000))
         // Above the host's 32 MiB extraction ceiling there is no indexed text.
         assertFalse(
             Capabilities.canTextPreview("report.docx", Capabilities.MAX_TEXT_PREVIEW_BYTES + 1),
