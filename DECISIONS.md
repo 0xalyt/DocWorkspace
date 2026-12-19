@@ -1772,3 +1772,19 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Backup status responses expose folder/backup names, counts, timestamps and redacted failure reasons, never absolute host paths.
 - Android must distinguish running, verified success, paused, unconfigured and failed states; a started backup is not a verified backup, and an older verified backup must not hide the fact that future backups are paused.
 - FTS5 integrity validation must run on a disposable writable copy; the backup artifact itself must never gain verifier writes or WAL/SHM sidecars.
+---
+
+## A-89 — Previews and streams are presentation data; only verified bytes are the document
+
+**Decision.** Reading a document and owning its bytes are separate concerns. The app may present a document through presentation data — host-extracted text, derived image previews, or media streamed over the pinned connection — but nothing presented is ever treated as the document itself. Only a hash-verified copy of the original bytes may be opened externally, edited, pinned, exported or written back.
+
+**Why.** Waiting for a whole verified download before showing anything makes large documents and media unusable on slow links, which defeats working with the PC's files from anywhere. At the same time, silently treating previews as the document would corrupt the trust model: a truncated text extraction must never be edited and saved back over the original.
+
+**Rules.**
+
+- Every presentation surface must be honestly labeled: `PC preview` for host-extracted text, `Smaller PC preview` for a low-detail image derivative, `streaming from PC` for media playback, versus `cached copy` or `protected offline` for verified local bytes.
+- A presentation surface must never be the source of an edit, export, external open or pin. Those actions always go through the verified-bytes path.
+- When verified bytes arrive where presentation data was showing (progressive PDF), the swap is a quality upgrade, not a state trick: provenance changes with it.
+- Office formats render in-app as extracted text — layout is faithfully neither promised nor implied; the original application remains the layout-true surface.
+- Streaming never populates the verified cache. A file that only ever streamed has no offline availability, and the interface must not imply otherwise.
+- Unsupported formats render nothing at all: no binary noise, no blank space — an explicit surface names the situation and offers the external handoff with the verified copy.
