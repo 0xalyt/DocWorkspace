@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp"
+    android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FF17202E" android:pathData="M24 0h60c13.25 0 24 10.75 24 24v60c0 13.25-10.75 24-24 24H24C10.75 108 0 97.25 0 84V24C0 10.75 10.75 0 24 0z"/>
-    <group android:scaleX="1.0" android:scaleY="1.0" android:pivotX="54" android:pivotY="54">
-    <path android:fillColor="#FFFFFEFA" android:pathData="M36 17h6a7 7 0 0 1 7 7v60a7 7 0 0 1-7 7h-6a7 7 0 0 1-7-7V24a7 7 0 0 1 7-7z"/>
-    <path android:fillColor="#FF2F5D8A" android:pathData="M53 17h7c17 0 29 15 29 37s-12 37-29 37h-7V75h7c8 0 13-8 13-21s-5-21-13-21h-7z"/>
-    </group>
+    <path android:fillColor="#FF17202E" android:fillType="evenOdd" android:pathData="M23 14 h60 a9 9 0 0 1 9 9 v60 a9 9 0 0 1-9 9 h-60 a9 9 0 0 1-9-9 v-60 a9 9 0 0 1 9-9 z M29 29 h48 v48 h-48 z M77 59 h15.02 v33.02 h-15.02 z M59 77.01 h18 v15 h-18 z"/>
+    <path android:fillColor="#FF2F5D8A" android:fillType="evenOdd" android:pathData="M67 62 h24 a5 5 0 0 1 5 5 v24 a5 5 0 0 1-5 5 h-24 a5 5 0 0 1-5-5 v-24 a5 5 0 0 1 5-5 z M70 70 h18 v18 h-18 z"/>
 </vector>
