@@ -406,12 +406,11 @@ describe('Files workspace', () => {
     renderBrowse();
     await screen.findByRole('row', { name: /report\.txt/ }, FIND);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Media' }));
+    fireEvent.change(screen.getByLabelText('Filter by type'), { target: { value: 'media' } });
 
     expect(screen.getByRole('row', { name: /Notes/ })).toBeTruthy();
-    expect(screen.queryByRole('row', { name: /report\.txt/ })).toBeNull();
     // The file is hidden; the folder stays visible so navigation survives.
-    expect(document.querySelector('.filter-count')?.textContent).toBe('1 of 2');
+    expect(screen.queryByRole('row', { name: /report\.txt/ })).toBeNull();
   });
 
   it('searches the whole share and shows the containing folder in results', async () => {

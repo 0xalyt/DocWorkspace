@@ -1195,7 +1195,7 @@ button.status-pill {
   grid-template-columns: minmax(0, 1fr) 96px 128px 104px;
   gap: 14px;
   align-items: center;
-  padding: 9px 16px;
+  padding: 6px 16px;
 }
 
 .doc-head {
@@ -1232,7 +1232,7 @@ button.status-pill {
 
 .doc-row {
   width: 100%;
-  height: 52px;
+  height: 44px;
   border: 0;
   border-top: 1px solid var(--line);
   background: transparent;
@@ -1246,7 +1246,7 @@ button.status-pill {
      height is fixed because the narrow layout reveals a second line: opening
      the inspector must never move the row being double-clicked. */
   content-visibility: auto;
-  contain-intrinsic-size: auto 52px;
+  contain-intrinsic-size: auto 44px;
 }
 
 .doc-row .item-title,

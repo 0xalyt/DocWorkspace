@@ -664,25 +664,20 @@ h1 {
   padding: 0;
 }
 
-.file-nav-row,
-.file-query-row {
+.file-nav-row {
+  /* One bar, the way real file managers do it: where you are and what you
+     can do share a single measured line. It wraps only when the window is
+     genuinely too narrow, never as a default posture. */
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   min-width: 0;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  padding: 7px 12px;
-}
-
-.file-nav-row {
-  min-height: 43px;
-  border-bottom: 1px solid var(--line);
-}
-
-.file-query-row {
-  min-height: 45px;
+  padding: 6px 12px;
+  min-height: 42px;
 }
 
 .file-nav-row .crumbs {
@@ -705,21 +700,45 @@ h1 {
 
 .file-nav-row > .btn,
 .file-nav-row > .icon-btn,
-.file-query-row > .icon-btn,
-.file-query-row > .sort-field,
-.file-query-row > .scope-field {
+.file-nav-row > .sort-field,
+.file-nav-row > .scope-field,
+.file-nav-row .type-filter-select-field {
+  /* The chip row is gone; the filter is a proper compact select in the bar
+     at every width, not a narrow-screen-only icon. */
+  display: block;
+  position: relative;
   flex: none;
+  width: auto;
+  height: 30px;
+}
+
+.file-nav-row .type-filter-select-field .type-filter-select {
+  width: auto;
+  height: 30px;
+  padding: 0 26px 0 10px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+
+.file-nav-row .type-filter-select-field .type-filter-compact-icon {
+  display: none;
+}
+
+.file-nav-row .type-filter-select-field > svg {
+  display: block;
+  right: 8px;
 }
 
 .files-panel .search-field {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 1 340px;
-  min-width: 140px;
+  flex: 1 1 180px;
+  min-width: 120px;
+  max-width: 260px;
   margin-left: auto;
-  max-width: 100%;
-  height: 34px;
+  height: 30px;
   padding: 0 10px;
   border: 1px solid var(--line-2);
   border-radius: 9px;
@@ -966,24 +985,34 @@ h1 {
 /* ---------- recovery ---------- */
 
 .recovery-panel {
-  margin: 0 0 14px;
-  padding: 13px 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  /* A restore offer is a quiet fact, not a banner that owns the screen:
+     one slim strip with an amber edge, expanding only when asked. */
+  margin: 0 0 8px;
+  padding: 5px 12px;
+  background: transparent;
+  border: 0;
+  border-left: 2px solid var(--warning, #b5802a);
+  border-radius: 0;
 }
 
 .recovery-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
+  min-height: 28px;
 }
 
 .recovery-head h2 {
-  margin: 2px 0 3px;
-  font-size: 16px;
-  line-height: 1.25;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text-2);
+}
+
+.recovery-head .eyebrow {
+  display: none;
 }
 
 .recovery-head p {
@@ -991,7 +1020,7 @@ h1 {
 }
 
 .recovery-list {
-  margin-top: 12px;
+  margin-top: 8px;
   border-top: 1px solid var(--line);
 }
 
@@ -2015,5 +2044,169 @@ h1 {
   .doc-row {
     padding-top: 6px;
     padding-bottom: 6px;
+  }
+}
+
+/* Sortable column headers: they are buttons because they act, styled as
+   headers because they label. The active one carries the accent quietly. */
+.doc-head .col-sort {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.doc-head .col-sort.num {
+  text-align: right;
+}
+.doc-head .col-sort:hover {
+  color: var(--text);
+}
+.doc-head .col-sort.is-active {
+  color: var(--accent);
+}
+.doc-head .col-sort:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+
+/* Narrow panels — the details inspector open, or a slim window: the bar
+   must never become a vertical stack of controls taller than the files.
+   It stays one line and scrolls sideways instead; every control remains
+   reachable, and the first document never moves. */
+@container files (max-width: 620px) {
+  .file-nav-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .file-nav-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .file-nav-row .crumbs {
+    flex: none;
+  }
+
+  .file-nav-row .spacer {
+    flex: 1 0 12px;
+  }
+
+  .files-panel .search-field {
+    flex: 0 0 140px;
+    min-width: 130px;
+    /* The frequent act outranks the occasional ones in scroll order too:
+       search sits right after the path, and the action icons are what
+       scrolls away when even they no longer fit. */
+    order: -1;
+    margin-left: 0;
+  }
+
+  .file-nav-row .spacer {
+    display: none;
+  }
+
+  /* Occasional refinements yield to the controls used every minute: at this
+     width the scope, filter and grid-sort selects step out of the bar, while
+     search — the frequent act — stays visible. They remain one tap away in
+     wider layouts; nothing is deleted, only prioritised. */
+  .file-nav-row .scope-field,
+  .file-nav-row .type-filter-select-field,
+  .file-nav-row > .sort-field {
+    display: none;
+  }
+}
+
+
+/* The selection bar floats over the foot of the list: it appears exactly
+   when a selection exists, never moves a row, and carries the three acts
+   a selection is for. Centered, one calm pill, ink-dark so it reads as an
+   action surface rather than another piece of chrome. */
+.selection-bar {
+  position: sticky;
+  bottom: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: fit-content;
+  margin: -52px auto 10px;
+  padding: 7px 9px 7px 14px;
+  border-radius: 999px;
+  background: var(--ink, #1d232e);
+  color: #f4f2ec;
+  box-shadow: 0 8px 24px rgba(29, 35, 46, 0.28);
+  animation: selection-in 180ms var(--ease) both;
+}
+
+@keyframes selection-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.selection-count {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: rgba(244, 242, 236, 0.85);
+}
+
+.selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.selection-bar .btn {
+  background: transparent;
+  color: #f4f2ec;
+  border: 0;
+  border-radius: 999px;
+}
+
+.selection-bar .btn:hover:not(:disabled) {
+  background: rgba(244, 242, 236, 0.12);
+}
+
+.selection-bar .btn:disabled {
+  opacity: 0.4;
+}
+
+.selection-bar .btn-danger-quiet:hover:not(:disabled) {
+  background: rgba(214, 96, 77, 0.28);
+}
+
+.selection-bar .icon-btn.selection-close {
+  color: rgba(244, 242, 236, 0.7);
+  border-radius: 999px;
+}
+
+.selection-bar .icon-btn.selection-close:hover {
+  background: rgba(244, 242, 236, 0.12);
+  color: #f4f2ec;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-bar {
+    animation: none;
   }
 }
