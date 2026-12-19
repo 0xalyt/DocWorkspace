@@ -409,10 +409,11 @@ private fun ArchiveBody(listing: ArchiveListingDto, onOpenEntry: (ArchiveEntryDt
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DocIcon(
-                        if (item.isDir) DocIconKind.Folder else DocIconKind.Document,
-                        DocColors.Faint,
-                        size = 17.dp,
+                    FileTypeTile(
+                        name = item.path.substringAfterLast('/'),
+                        capability = com.docworkspace.app.core.Capabilities.forName(item.path),
+                        isDir = item.isDir,
+                        size = 24.dp,
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
