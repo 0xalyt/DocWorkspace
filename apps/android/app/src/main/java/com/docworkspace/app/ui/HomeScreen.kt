@@ -130,16 +130,12 @@ fun HomeScreen(controller: AppController) {
             null
         }
 
-        // The living surface: what changed on the PC lately. Only worth the
-        // round trip when the phone's own continuation is empty — otherwise
-        // what you opened outranks what the PC merely contains.
-        if (entries.isEmpty()) {
-            val pcRecentList = repo.pcRecents(8)
-            if (generation == reloadGeneration.get() && pcRecentList != null) {
-                pcRecents = pcRecentList
-            }
-        } else if (generation == reloadGeneration.get()) {
-            pcRecents = emptyList()
+        // The living surface: what changed on the PC lately. Continue shows
+        // what you opened here; the PC strip shows what moved there. Both
+        // belong whenever both exist — the display layer deduplicates.
+        val pcRecentList = repo.pcRecents(8)
+        if (generation == reloadGeneration.get() && pcRecentList != null) {
+            pcRecents = pcRecentList
         }
     }
 
@@ -312,88 +308,91 @@ fun HomeScreen(controller: AppController) {
                 )
             }
 
+            val openPcRecent: (com.docworkspace.app.net.RecentFileDto) -> Unit = openPcRecent@{ file ->
+                val capability = Capabilities.forName(file.name)
+                val root = roots.find { it.rootId == file.rootId }
+                val editable = (root?.canEdit ?: false) &&
+                    Capabilities.canEditInApp(capability, file.size)
+                if (capability in com.docworkspace.app.net.EntryDto.TEXT_CAPABILITIES) {
+                    // Editing needs the bytes on the phone. Browse has always
+                    // downloaded before opening; a card on Home must keep the
+                    // same promise instead of dead-ending at "Not on this phone".
+                    scope.launch {
+                        val existing = withContext(Dispatchers.IO) { repo.cached(file.fileId) }
+                        val usable = existing != null && java.io.File(existing.localPath).isFile
+                        val ready = if (usable) true else {
+                            val result = withContext(Dispatchers.IO) {
+                                repo.download(
+                                    fileId = file.fileId,
+                                    rootId = file.rootId,
+                                    relPath = file.relPath,
+                                    name = file.name,
+                                    expectedSize = file.size,
+                                    pin = false,
+                                    onProgress = {},
+                                )
+                            }
+                            if (!result.success) {
+                                controller.setNotice(
+                                    "Could not open",
+                                    result.message ?: "The document could not be downloaded.",
+                                    Tone.DANGER,
+                                )
+                            }
+                            result.success
+                        }
+                        if (ready) {
+                            controller.openEditor(
+                                EditTarget(
+                                    fileId = file.fileId,
+                                    name = file.name,
+                                    rootId = file.rootId,
+                                    relPath = file.relPath,
+                                    editable = editable,
+                                    capability = capability,
+                                ),
+                            )
+                        }
+                    }
+                } else {
+                    controller.openViewer(
+                        ViewerTarget(
+                            fileId = file.fileId,
+                            name = file.name,
+                            rootId = file.rootId,
+                            relPath = file.relPath,
+                            capability = capability,
+                            size = file.size,
+                            rev = file.rev,
+                        ),
+                    )
+                }
+            }
+
+            // What changed on the PC is part of the home whenever it exists —
+            // a screen that is half void while the workspace moves behind it
+            // is not a workspace. Files already in Continue are not repeated.
+            val pcOnlyRecents = pcRecents.filter { pc -> recents.none { it.fileId == pc.fileId } }
             if (loading || recents.isNotEmpty()) {
                 SectionLabel("Continue")
-            } else if (pcRecents.isNotEmpty()) {
+            } else if (pcOnlyRecents.isNotEmpty()) {
                 SectionLabel("From your PC")
             }
             if (loading) {
                 CardSurface(padding = 0, flat = true) {
                     HomeRecentSkeleton()
                 }
-            } else if (recents.isEmpty() && pcRecents.isNotEmpty()) {
-                // Nothing opened on this phone yet — but the workspace is not
-                // empty, and the home should not pretend it is. What changed
-                // on the PC, visual because memory is visual.
+            } else if (recents.isEmpty() && pcOnlyRecents.isNotEmpty()) {
                 androidx.compose.foundation.lazy.LazyRow(
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(pcRecents.size, key = { pcRecents[it].fileId }) { index ->
-                        val file = pcRecents[index]
+                    items(pcOnlyRecents.size, key = { pcOnlyRecents[it].fileId }) { index ->
+                        val file = pcOnlyRecents[index]
                         PcRecentCard(
                             file = file,
                             repo = repo,
-                            onClick = {
-                                val capability = Capabilities.forName(file.name)
-                                val root = roots.find { it.rootId == file.rootId }
-                                val editable = (root?.canEdit ?: false) &&
-                                    Capabilities.canEditInApp(capability, file.size)
-                                if (capability in com.docworkspace.app.net.EntryDto.TEXT_CAPABILITIES) {
-                                    // Editing needs the bytes on the phone. Browse has always
-                                    // downloaded before opening; a card on Home must keep the
-                                    // same promise instead of dead-ending at "Not on this phone".
-                                    scope.launch {
-                                        val existing = withContext(Dispatchers.IO) { repo.cached(file.fileId) }
-                                        val usable = existing != null && java.io.File(existing.localPath).isFile
-                                        val ready = if (usable) true else {
-                                            val result = withContext(Dispatchers.IO) {
-                                                repo.download(
-                                                    fileId = file.fileId,
-                                                    rootId = file.rootId,
-                                                    relPath = file.relPath,
-                                                    name = file.name,
-                                                    expectedSize = file.size,
-                                                    pin = false,
-                                                    onProgress = {},
-                                                )
-                                            }
-                                            if (!result.success) {
-                                                controller.setNotice(
-                                                    "Could not open",
-                                                    result.message ?: "The document could not be downloaded.",
-                                                    Tone.DANGER,
-                                                )
-                                            }
-                                            result.success
-                                        }
-                                        if (ready) {
-                                            controller.openEditor(
-                                                EditTarget(
-                                                    fileId = file.fileId,
-                                                    name = file.name,
-                                                    rootId = file.rootId,
-                                                    relPath = file.relPath,
-                                                    editable = editable,
-                                                    capability = capability,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    controller.openViewer(
-                                        ViewerTarget(
-                                            fileId = file.fileId,
-                                            name = file.name,
-                                            rootId = file.rootId,
-                                            relPath = file.relPath,
-                                            capability = capability,
-                                            size = file.size,
-                                            rev = file.rev,
-                                        ),
-                                    )
-                                }
-                            },
+                            onClick = { openPcRecent(file) },
                         )
                     }
                 }
@@ -443,6 +442,24 @@ fun HomeScreen(controller: AppController) {
                             repo = repo,
                             state = recentStates[entry.fileId],
                             onClick = { openRecent(entry) },
+                        )
+                    }
+                }
+            }
+
+            if (!loading && recents.isNotEmpty() && pcOnlyRecents.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                SectionLabel("From your PC")
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(pcOnlyRecents.size, key = { pcOnlyRecents[it].fileId }) { index ->
+                        val file = pcOnlyRecents[index]
+                        PcRecentCard(
+                            file = file,
+                            repo = repo,
+                            onClick = { openPcRecent(file) },
                         )
                     }
                 }
@@ -595,14 +612,16 @@ private fun HomeStatusLine(
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            status.body,
-            style = MaterialTheme.typography.bodySmall,
-            color = DocColors.Muted,
-            modifier = Modifier.padding(start = 17.dp),
-            minLines = 2,
-        )
+        if (status.body.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                status.body,
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Muted,
+                modifier = Modifier.padding(start = 17.dp),
+                minLines = 2,
+            )
+        }
         if (!inlineAction && primaryLabel != null) {
             Spacer(Modifier.height(10.dp))
             Row(

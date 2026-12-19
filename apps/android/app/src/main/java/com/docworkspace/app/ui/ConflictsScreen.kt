@@ -411,7 +411,7 @@ fun ConflictsScreen(controller: AppController) {
             title = "Review",
             subtitle = when {
                 loading -> "Checking this phone and your PC…"
-                workCount == 0 -> "Nothing needs a decision or recovery"
+                workCount == 0 -> null
                 else -> listOfNotNull(
                     if (conflicts.isNotEmpty()) {
                         "${conflicts.size} conflict${if (conflicts.size == 1) "" else "s"}"
