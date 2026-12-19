@@ -1153,13 +1153,13 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .background(DocColors.Elevated)
+                        .background(DocColors.Subtle)
                         .padding(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
