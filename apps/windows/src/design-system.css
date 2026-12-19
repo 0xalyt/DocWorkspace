@@ -124,7 +124,7 @@
   --icon-lg: 18px;
   --icon-xl: 20px;
   --icon-2xl: 22px;
-  --control-sm: 30px;
+  --control-sm: 32px;
   --control-md: 36px;
   --control-lg: 42px;
   --row-min: 40px;
@@ -986,7 +986,7 @@ h3 {
    tablet gets 44px controls and 48px rows without a separate build. */
 @media (pointer: coarse) {
   :root {
-    --control-sm: 36px;
+    --control-sm: 40px;
     --control-md: 44px;
     --control-lg: 48px;
     --row-min: 48px;
@@ -1175,6 +1175,7 @@ textarea {
   .rail-foot .sync-status {
     justify-content: center;
     gap: 0;
+    min-height: 40px;
     padding: 8px 0;
   }
 
@@ -2124,6 +2125,34 @@ h1 {
   border-radius: 3px;
   margin-left: auto;
   flex: none;
+}
+
+/* A lazy route has not revealed its own skeleton yet. This shell uses the
+   same page inset, header rhythm and row geometry instead of a bare Loading
+   word stranded at the edge. */
+.route-loading {
+  animation: none;
+}
+
+.route-loading-head {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.route-loading-title {
+  width: min(220px, 48vw);
+  height: 29px;
+  border-radius: 5px;
+}
+
+.route-loading-subtitle {
+  width: min(330px, 68vw);
+  height: 12px;
+  border-radius: 3px;
 }
 
 /* ============================================================

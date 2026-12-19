@@ -1812,3 +1812,60 @@ h1 {
     display: none;
   }
 }
+
+/* Responsive/touch audit corrections: the visual control may stay compact,
+   but the interactive target obeys the same floor as every other Windows
+   control. */
+.segmented button {
+  min-height: var(--control-sm);
+  height: var(--control-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.select-dot {
+  position: relative;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-color: transparent;
+  background: transparent;
+}
+
+.select-dot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 19px;
+  height: 19px;
+  margin: auto;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: transparent;
+}
+
+.select-dot svg {
+  position: relative;
+  z-index: 1;
+}
+
+.select-dot.is-on {
+  border-color: transparent;
+  background: transparent;
+}
+
+.select-dot.is-on::before {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+@media (max-width: 640px) {
+  .approved-row .item-title {
+    white-space: normal;
+  }
+
+  .approved-badges {
+    display: flex;
+    margin: 2px 0 0;
+  }
+}
