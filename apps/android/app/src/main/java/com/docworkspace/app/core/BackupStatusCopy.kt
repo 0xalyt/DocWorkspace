@@ -18,7 +18,7 @@ data class BackupPresentation(
     val tone: Tone,
 )
 
-/** Plain-English backup assurance for the phone; the PC remains the place that changes settings. */
+/** Plain-English backup assurance for the phone; the PC remains the authority that performs and stores backups. */
 object BackupStatusCopy {
     fun past(at: Long, now: Long): String {
         val minutes = ((now - at).coerceAtLeast(0)) / 60_000
@@ -55,6 +55,19 @@ object BackupStatusCopy {
             "The PC is copying and verifying the workspace.",
             Tone.INFO,
         )
+        !facts.enabled -> {
+            val evidence = if (facts.lastSuccessAt > 0) {
+                "The latest verified backup is still kept."
+            } else {
+                "No verified backup has completed yet."
+            }
+            val failure = if (facts.lastErrorAt > facts.lastSuccessAt) " The last attempt failed." else ""
+            BackupPresentation(
+                "Backups are paused",
+                "$evidence$failure Resume them when this workspace should protect itself.",
+                Tone.WARNING,
+            )
+        }
         facts.lastErrorAt > facts.lastSuccessAt -> {
             val retry = facts.nextDueAt?.takeIf { it > now }?.let { " The PC will try again ${future(it, now)}." }.orEmpty()
             val kept = if (facts.lastSuccessAt > 0) {

@@ -717,6 +717,12 @@ async fn host_protocol_end_to_end() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = send(&router, request("POST", "/v1/backup/run", None, None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(
+        &router,
+        request("POST", "/v1/backup/enabled", None, Some(json!({ "enabled": false }))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, body) = send(&router, request("GET", "/v1/backup/state", Some(&token), None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["enabled"], true);
@@ -732,6 +738,22 @@ async fn host_protocol_end_to_end() {
     let (status, body) = send(&router, request("POST", "/v1/backup/run", Some(&token), None)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "BACKUP_NOT_READY");
+    let (status, body) = send(
+        &router,
+        request("POST", "/v1/backup/enabled", Some(&token), Some(json!({ "enabled": false }))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["configured"], true);
+    assert!(!body.to_string().contains(&backup_directory.to_string_lossy().to_string()));
+    let (status, body) = send(
+        &router,
+        request("POST", "/v1/backup/enabled", Some(&token), Some(json!({ "enabled": true }))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], true);
     let _ = std::fs::remove_file(db::data_dir().join("automatic-backup.json"));
 
     let (status, body) = send(

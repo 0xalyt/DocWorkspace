@@ -175,6 +175,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/index-state", get(index_state))
         .route("/v1/backup/state", get(backup_state))
         .route("/v1/backup/run", post(run_backup_now))
+        .route("/v1/backup/enabled", post(set_backup_enabled))
         .route("/v1/files", get(all_files))
         .route("/v1/files/meta", post(file_meta_batch))
         .route("/v1/files/content-batch", post(file_content_batch))
@@ -473,21 +474,42 @@ fn sanitized_backup_state() -> serde_json::Value {
     })
 }
 
+fn require_backup_operator(headers: &HeaderMap, action: &str) -> Result<String, Response> {
+    let device = authorize(headers).map_err(|error| error.into_response())?;
+    if !index::device_can_edit_anything(&device) {
+        return Err(ApiError::unavailable(
+            "READ_ONLY",
+            format!("this device can read files but cannot {action}"),
+        )
+        .into_response());
+    }
+    Ok(device)
+}
+
 /// Starts a configured backup in the host background. The response is the
 /// current state, not a false claim that a multi-minute copy already finished.
 async fn run_backup_now(headers: HeaderMap) -> Response {
-    let device = match authorize(&headers) {
-        Ok(id) => id,
-        Err(e) => return e.into_response(),
-    };
-    if !index::device_can_edit_anything(&device) {
-        return ApiError::unavailable(
-            "READ_ONLY",
-            "this device can read files but cannot start backup work on the PC",
-        )
-        .into_response();
+    if let Err(response) = require_backup_operator(&headers, "start backup work on the PC") {
+        return response;
     }
     match crate::auto_backup::start_configured_backup_async() {
+        Ok(_) => Json(sanitized_backup_state()).into_response(),
+        Err(error) => ApiError::bad_request("BACKUP_NOT_READY", format!("{error:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct BackupEnabledBody {
+    enabled: bool,
+}
+
+/// Pauses or resumes the configured automatic schedule. The current running
+/// backup is never killed; the flag controls future work only.
+async fn set_backup_enabled(headers: HeaderMap, Json(body): Json<BackupEnabledBody>) -> Response {
+    if let Err(response) = require_backup_operator(&headers, "change backup settings on the PC") {
+        return response;
+    }
+    match crate::auto_backup::set_enabled(body.enabled) {
         Ok(_) => Json(sanitized_backup_state()).into_response(),
         Err(error) => ApiError::bad_request("BACKUP_NOT_READY", format!("{error:#}")).into_response(),
     }
