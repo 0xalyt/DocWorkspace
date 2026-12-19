@@ -298,7 +298,7 @@ const READER_CAPABILITIES = new Set(['rtf', 'word', 'spreadsheet', 'presentation
  * the inspector does not nag about a format detail.
  */
 function DetailsTextPreview({ entry }: { entry: Entry }) {
-  const [preview, setPreview] = useState<{ text: string; truncated: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ text: string; truncated: boolean; structure: string } | null>(null);
   useEffect(() => {
     let cancelled = false;
     setPreview(null);
@@ -308,7 +308,7 @@ function DetailsTextPreview({ entry }: { entry: Entry }) {
       .then((result) => {
         if (cancelled) return;
         if (result.status === 'ready' && result.text.trim().length > 0) {
-          setPreview({ text: result.text, truncated: result.truncated });
+          setPreview({ text: result.text, truncated: result.truncated, structure: result.structure ?? '' });
         }
       })
       .catch(() => undefined);
@@ -320,7 +320,7 @@ function DetailsTextPreview({ entry }: { entry: Entry }) {
   return (
     <div className="details-text-preview">
       <span className="eyebrow">Preview</span>
-      <pre>{preview.text}</pre>
+      <StructuredDocumentText text={preview.text} structure={preview.structure} />
       {preview.truncated ? <span className="small faint">Shortened — open the document for the full text.</span> : null}
     </div>
   );
@@ -953,6 +953,7 @@ export function Browse({
   const [recoveryPreview, setRecoveryPreview] = useState<{
     id: string;
     text: string;
+    structure: string;
     matches: boolean;
   } | null>(null);
   const [recoveryPreviewError, setRecoveryPreviewError] = useState<string | null>(null);
@@ -965,6 +966,7 @@ export function Browse({
   const [historyPreview, setHistoryPreview] = useState<{
     id: string;
     text: string;
+    structure: string;
     matches: boolean;
   } | null>(null);
   const [historyPreviewError, setHistoryPreviewError] = useState<string | null>(null);
@@ -1496,6 +1498,7 @@ export function Browse({
       setHistoryPreview({
         id: item.version_id,
         text: result.text,
+        structure: result.structure ?? '',
         matches: result.matches_recorded !== false,
       });
     } catch (e) {
@@ -1557,6 +1560,7 @@ export function Browse({
       setRecoveryPreview({
         id: item.version_id,
         text: result.text,
+        structure: result.structure ?? '',
         matches: result.matches_recorded !== false,
       });
     } catch (e) {
@@ -2696,7 +2700,7 @@ export function Browse({
                                     blocked until the backup is repaired.
                                   </p>
                                 ) : null}
-                                <pre>{recoveryPreview.text}</pre>
+                                <StructuredDocumentText text={recoveryPreview.text} structure={recoveryPreview.structure ?? ''} />
                               </>
                             ) : (
                               <div className="row" style={{ gap: 10, alignItems: 'center' }}>
@@ -3267,7 +3271,7 @@ export function Browse({
                                       it.
                                     </p>
                                   ) : null}
-                                  <pre>{historyPreview.text}</pre>
+                                  <StructuredDocumentText text={historyPreview.text} structure={historyPreview.structure ?? ''} />
                                 </>
                               ) : null}
                             </div>
