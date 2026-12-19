@@ -50,6 +50,11 @@ object Capabilities {
     fun isText(capability: String): Boolean =
         capability in setOf("text", "markdown", "json", "xml")
 
+    /** Version snapshots the PC can honestly show as text: plain text directly,
+     * Office documents and PDFs through the same extractors the indexer uses. */
+    fun canPreviewVersion(capability: String, name: String): Boolean =
+        isText(capability) || extension(name) in setOf("docx", "xlsx", "pptx", "pdf")
+
     fun label(capability: String): String = when (capability) {
         "markdown" -> "Markdown"
         "json" -> "JSON"

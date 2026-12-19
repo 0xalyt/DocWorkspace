@@ -165,6 +165,14 @@ internal fun VersionHistorySection(
                 }
                 if (previewFor == version.versionId && preview != null) {
                     Spacer(Modifier.height(2.dp))
+                    if (preview.extracted) {
+                        Text(
+                            "Text read out of the document — layout is only in the original",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Faint,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
                     if (VersionPreviewPolicy.isTruncated(preview.text)) {
                         Text(
                             "First ${String.format(java.util.Locale.US, "%,d", VersionPreviewPolicy.CHARACTER_LIMIT)} characters · complete backup stays on the PC",
