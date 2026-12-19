@@ -2913,9 +2913,76 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         .fillMaxSize()
                         .nestedScroll(pullState.nestedScrollConnection),
                 ) {
+                Column(Modifier.fillMaxSize()) {
+                if (!singleFileRoot) {
+                    // Fixed chrome: the count and the view switch are properties
+                    // of the list itself, so they stay put while the list moves.
+                    // A toggle that scrolls away with the content cannot be
+                    // reached in a deep folder.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (!listingComplete) {
+                                val total = folderTotalCount
+                                if (total != null && total > entries.size) {
+                                    val shown = CountFormat.grouped(entries.size.toLong())
+                                    val totalText = CountFormat.grouped(total.toLong())
+                                    if (loadingMore || needsCompleteListing()) {
+                                        "Loading folder · $shown of $totalText"
+                                    } else {
+                                        "$shown of $totalText shown"
+                                    }
+                                } else if (loadingMore || needsCompleteListing()) {
+                                    "Loading folder…"
+                                } else {
+                                    "More of this folder is available"
+                                }
+                            } else {
+                                buildString {
+                                    val folders = presentEntries.count { it.isDir }
+                                    val files = presentEntries.size - folders
+                                    if (folders > 0) append("${CountFormat.grouped(folders.toLong())} folder${if (folders == 1) "" else "s"}")
+                                    if (folders > 0 && files > 0) append(" · ")
+                                    if (files > 0) append("${CountFormat.grouped(files.toLong())} document${if (files == 1) "" else "s"}")
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DocColors.Faint,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(DocRadii.sm))
+                                .background(if (gridMode) DocColors.AccentSoft else androidx.compose.ui.graphics.Color.Transparent)
+                                .semantics {
+                                    contentDescription = if (gridMode) "Show as a list" else "Show as a grid"
+                                }
+                                .pressable(
+                                    label = if (gridMode) "Show as a list" else "Show as a grid",
+                                    onClick = {
+                                        gridMode = !gridMode
+                                        browseViewPrefs.edit().putBoolean("browse_grid", gridMode).apply()
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DocIcon(
+                                if (gridMode) DocIconKind.ListView else DocIconKind.GridView,
+                                if (gridMode) DocColors.Accent else DocColors.Faint,
+                                size = 16.dp,
+                            )
+                        }
+                    }
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 118.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     state = folderListState,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
@@ -2976,70 +3043,6 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 rootId?.let { loadShareInventory(it, force = true) }
                             },
                         )
-                    }
-                }
-                if (!singleFileRoot) item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            if (!listingComplete) {
-                                val total = folderTotalCount
-                                if (total != null && total > entries.size) {
-                                    val shown = CountFormat.grouped(entries.size.toLong())
-                                    val totalText = CountFormat.grouped(total.toLong())
-                                    if (loadingMore || needsCompleteListing()) {
-                                        "Loading folder · $shown of $totalText"
-                                    } else {
-                                        "$shown of $totalText shown"
-                                    }
-                                } else if (loadingMore || needsCompleteListing()) {
-                                    "Loading folder…"
-                                } else {
-                                    "More of this folder is available"
-                                }
-                            } else {
-                                buildString {
-                                    val folders = presentEntries.count { it.isDir }
-                                    val files = presentEntries.size - folders
-                                    if (folders > 0) append("${CountFormat.grouped(folders.toLong())} folder${if (folders == 1) "" else "s"}")
-                                    if (folders > 0 && files > 0) append(" · ")
-                                    if (files > 0) append("${CountFormat.grouped(files.toLong())} document${if (files == 1) "" else "s"}")
-                                }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DocColors.Faint,
-                            modifier = Modifier.weight(1f),
-                        )
-                        // The view switch lives where the list begins: it is a
-                        // property of what is below it, not of the folder.
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(DocRadii.sm))
-                                .background(if (gridMode) DocColors.AccentSoft else androidx.compose.ui.graphics.Color.Transparent)
-                                .semantics {
-                                    contentDescription = if (gridMode) "Show as a list" else "Show as a grid"
-                                }
-                                .pressable(
-                                    label = if (gridMode) "Show as a list" else "Show as a grid",
-                                    onClick = {
-                                        gridMode = !gridMode
-                                        browseViewPrefs.edit().putBoolean("browse_grid", gridMode).apply()
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            DocIcon(
-                                if (gridMode) DocIconKind.ListView else DocIconKind.GridView,
-                                if (gridMode) DocColors.Accent else DocColors.Faint,
-                                size = 16.dp,
-                            )
-                        }
                     }
                 }
                 if (singleFileRoot) {
@@ -3236,6 +3239,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     }
                 }
                 item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(12.dp)) }
+                }
                 }
                 if (pullState.isRefreshing || pullState.progress > 0f) {
                     PullToRefreshContainer(
