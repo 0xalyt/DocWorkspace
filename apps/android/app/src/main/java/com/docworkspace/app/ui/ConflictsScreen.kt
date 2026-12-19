@@ -709,10 +709,10 @@ private fun FolderRecoveryCard(
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    entry.name,
+                    breakingName(entry.name),
                     style = MaterialTheme.typography.titleMedium,
                     color = DocColors.Foreground,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -852,10 +852,10 @@ private fun RecoveryCard(
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    entry.name,
+                    breakingName(entry.name),
                     style = MaterialTheme.typography.titleMedium,
                     color = DocColors.Foreground,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -1027,10 +1027,10 @@ private fun ConflictCard(
                 Spacer(Modifier.width(11.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        conflict.name,
+                        breakingName(conflict.name),
                         style = MaterialTheme.typography.titleMedium,
                         color = DocColors.Foreground,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(

@@ -79,10 +79,10 @@ fun PendingCreateRow(
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                op.fileName.ifBlank { "New item" },
+                breakingName(op.fileName.ifBlank { "New item" }),
                 style = MaterialTheme.typography.titleMedium,
                 color = DocColors.Foreground,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(

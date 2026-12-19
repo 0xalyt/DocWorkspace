@@ -177,10 +177,10 @@ fun ShareInboxSheet(controller: AppController) {
                     Spacer(Modifier.height(6.dp))
                     batch.take(4).forEach { row ->
                         Text(
-                            row.name,
+                            breakingName(row.name),
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

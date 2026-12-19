@@ -228,10 +228,10 @@ private fun PreviewFile(name: String, location: String, status: String) {
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                name,
+                breakingName(name),
                 style = MaterialTheme.typography.bodySmall,
                 color = DocColors.Foreground,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(

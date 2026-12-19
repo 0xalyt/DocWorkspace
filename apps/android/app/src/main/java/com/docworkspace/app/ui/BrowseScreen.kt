@@ -3807,10 +3807,10 @@ private fun ExternalEditSessions(
                     Spacer(Modifier.width(9.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            edit.name,
+                            breakingName(edit.name),
                             style = MaterialTheme.typography.labelLarge,
                             color = DocColors.Foreground,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(2.dp))
@@ -4491,10 +4491,10 @@ private fun DisconnectedContent(
                     Spacer(Modifier.width(11.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            entry.name,
+                            breakingName(entry.name),
                             style = MaterialTheme.typography.titleMedium,
                             color = DocColors.Foreground,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
@@ -5153,10 +5153,10 @@ private fun DestinationPickerDialog(
                                     DocIcon(DocIconKind.Folder, DocColors.Muted, size = 18.dp)
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        folder.name,
+                                        breakingName(folder.name),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = DocColors.Foreground,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
