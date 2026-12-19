@@ -20,6 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -285,6 +291,32 @@ fun ViewerLoading(label: String) {
     }
 }
 
+@Composable
+private fun KeepOfflineAction(progress: Float?, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(enabled = progress == null, onClick = onClick)
+            .semantics {
+                contentDescription = if (progress == null) "Keep offline" else "Keeping offline"
+                role = Role.Button
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (progress != null) {
+            CircularProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.dp,
+                color = DocColors.Accent,
+            )
+        } else {
+            DocIcon(DocIconKind.Download, DocColors.Accent, size = 21.dp)
+        }
+    }
+}
+
 /**
  * A real in-workspace viewer for formats DocWorkspace does not edit. Bytes
  * still come only from the verified cache/offline copy; an external app remains
@@ -319,6 +351,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var textPreview by remember(target.fileId) { mutableStateOf<TextPreviewDto?>(null) }
     var unsupportedFormat by remember(target.fileId) { mutableStateOf(false) }
     var streamTarget by remember(target.fileId) { mutableStateOf<Repository.StreamTarget?>(null) }
+    var pinProgress by remember(target.fileId) { mutableStateOf<Float?>(null) }
 
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -642,6 +675,46 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         }
     }
 
+    fun keepOffline() {
+        if (pinProgress != null) return
+        pinProgress = 0f
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repo.download(
+                    fileId = target.fileId,
+                    rootId = target.rootId,
+                    relPath = target.relPath,
+                    name = target.name,
+                    expectedSize = target.size,
+                    pin = true,
+                    onProgress = { fraction -> pinProgress = fraction },
+                )
+            }
+            pinProgress = null
+            if (result.success) {
+                // The copy now on this phone is the authoritative bytes: refresh
+                // provenance honestly. Playback or preview in progress is not
+                // interrupted; the next open uses the local copy directly.
+                val refreshed = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+                if (refreshed != null) {
+                    entryPinned = refreshed.pinned
+                    entrySize = refreshed.size
+                    entryRev = refreshed.rev
+                    if (localFile == null && java.io.File(refreshed.localPath).isFile) {
+                        localFile = java.io.File(refreshed.localPath)
+                    }
+                }
+                controller.setNotice(
+                    "Kept on this phone",
+                    "${target.name} is downloaded and verified. It stays available without the PC.",
+                    Tone.SUCCESS,
+                )
+            } else {
+                controller.setNotice("Not downloaded", result.message ?: "Try again", Tone.DANGER)
+            }
+        }
+    }
+
     fun openOutside() {
         val existing = localFile
         if (existing != null) {
@@ -757,7 +830,15 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!entryPinned) {
+                        KeepOfflineAction(pinProgress) { keepOffline() }
+                        Spacer(Modifier.width(6.dp))
+                    }
                     QuietButton(openLabel, enabled = !openingOutside, onClick = { openOutside() })
                 }
             }
@@ -784,6 +865,10 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (!entryPinned) {
+                    KeepOfflineAction(pinProgress) { keepOffline() }
+                    Spacer(Modifier.width(4.dp))
                 }
                 QuietButton(openLabel, enabled = !openingOutside, onClick = { openOutside() })
             }
