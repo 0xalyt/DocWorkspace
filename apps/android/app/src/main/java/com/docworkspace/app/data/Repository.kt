@@ -1808,6 +1808,16 @@ class Repository(
 
     data class OfflineContentHit(val fileId: String, val snippet: String)
 
+    /** Copies present but not yet reflected in the text index. Search absence is only proven when this is zero. */
+    suspend fun unindexedCopyCount(): Int = withContext(Dispatchers.IO) {
+        try {
+            val states = db.offlineTextDao().indexStates().associate { it.fileId to it.contentHash }
+            db.cacheDao().all().count { states[it.fileId] != it.contentHash }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
     /** Copies on this phone whose indexed text matches the query words. */
     suspend fun searchOfflineContent(query: String): List<OfflineContentHit> = withContext(Dispatchers.IO) {
         val match = com.docworkspace.app.core.OfflineSearch.ftsMatch(query) ?: return@withContext emptyList()
