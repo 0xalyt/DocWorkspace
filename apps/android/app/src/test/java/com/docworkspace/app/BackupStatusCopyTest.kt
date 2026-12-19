@@ -45,6 +45,18 @@ class BackupStatusCopyTest {
     }
 
     @Test
+    fun pausedStaysVisibleEvenAfterAnOlderVerifiedBackup() {
+        val presentation = BackupStatusCopy.present(
+            BackupFacts(false, configured = true, running = false, nextDueAt = null, lastSuccessAt = 1, lastErrorAt = 0, documents = 2, versions = 1),
+            now = 60_000,
+        )
+
+        assertEquals("Backups are paused", presentation.title)
+        assertEquals(true, presentation.detail.contains("latest verified backup is still kept"))
+        assertEquals(Tone.WARNING, presentation.tone)
+    }
+
+    @Test
     fun runningAndPausedStatesAreDistinct() {
         val base = BackupFacts(true, configured = true, running = true, nextDueAt = null, lastSuccessAt = 0, lastErrorAt = 0, documents = 0, versions = 0)
         assertEquals("Backup running now", BackupStatusCopy.present(base, 0).title)

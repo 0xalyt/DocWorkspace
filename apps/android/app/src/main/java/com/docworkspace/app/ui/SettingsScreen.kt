@@ -93,6 +93,7 @@ fun SettingsScreen(controller: AppController) {
     var backupLoading by remember { mutableStateOf(false) }
     var backupProblem by remember { mutableStateOf<String?>(null) }
     var backupActionBusy by remember { mutableStateOf(false) }
+    var backupToggleBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val routeScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val scanned = result.contents?.let(RouteQrParser::parse)
@@ -166,6 +167,29 @@ fun SettingsScreen(controller: AppController) {
                 val failure = error as? HostFailure
                 controller.setNotice(
                     failure?.title ?: "Backup did not start",
+                    failure?.action ?: "Check the backup settings on the PC, then try again.",
+                    Tone.WARNING,
+                )
+            }
+        }
+    }
+    fun setBackupEnabled(enabled: Boolean) {
+        if (host == null || backupToggleBusy || backupActionBusy) return
+        backupToggleBusy = true
+        scope.launch {
+            val result = controller.repo.setBackupEnabled(enabled)
+            backupToggleBusy = false
+            result.onSuccess {
+                backupState = it
+                backupProblem = null
+                controller.showTransient(
+                    if (enabled) "Automatic backups resumed" else "Future backups paused",
+                    Tone.SUCCESS,
+                )
+            }.onFailure { error ->
+                val failure = error as? HostFailure
+                controller.setNotice(
+                    failure?.title ?: "Backup setting did not change",
                     failure?.action ?: "Check the backup settings on the PC, then try again.",
                     Tone.WARNING,
                 )
@@ -711,16 +735,22 @@ fun SettingsScreen(controller: AppController) {
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
-                            Row(
+                            FlowRow(
                                 Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 if (state.configured && state.enabled) {
                                     QuietButton(
                                         if (state.running) "Running…" else if (backupActionBusy) "Starting…" else "Run now",
-                                        enabled = !state.running && !backupActionBusy,
+                                        enabled = !state.running && !backupActionBusy && !backupToggleBusy,
                                     ) { runBackupNow() }
+                                }
+                                if (state.configured) {
+                                    QuietButton(
+                                        if (backupToggleBusy) "Changing…" else if (state.enabled) "Pause" else "Resume",
+                                        enabled = !backupToggleBusy && !backupActionBusy,
+                                    ) { setBackupEnabled(!state.enabled) }
                                 }
                                 QuietButton(
                                     if (backupLoading) "Checking…" else "Refresh",

@@ -175,6 +175,14 @@ class HostApi(
         BackupStateDto::class.java,
     )
 
+    /** Pauses or resumes future automatic backups; a running copy is not killed. */
+    fun setBackupEnabled(enabled: Boolean): BackupStateDto = ApiJson.decode(
+        "/v1/backup/enabled",
+        post("/v1/backup/enabled", "{\"enabled\":" + enabled + "}"),
+        gson,
+        BackupStateDto::class.java,
+    )
+
     fun tree(rootId: String, dir: String, after: String? = null, limit: Int? = null): TreeResponse {
         var uri = "/v1/tree?root_id=${encode(rootId)}&dir=${encode(dir)}"
         if (after != null) uri += "&after=${encode(after)}"

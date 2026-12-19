@@ -815,6 +815,29 @@ class Repository(
         }
     }
 
+    /** Pause or resume future automatic backups on the PC. */
+    suspend fun setBackupEnabled(enabled: Boolean): Result<com.docworkspace.app.net.BackupStateDto> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(withRoute { client -> client.setBackupEnabled(enabled) })
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (error is ApiException && error.code == 403 && error.body.contains("READ_ONLY")) {
+                Result.failure(
+                    HostFailure(
+                        kind = FailureKind.ACCESS,
+                        title = "This phone cannot change backups",
+                        detail = "The PC allows this phone to read files, but not to change backup settings.",
+                        action = "Change backup settings on the PC, or use a device allowed to edit the workspace.",
+                        canRetry = false,
+                    ),
+                )
+            } else {
+                Result.failure(HostFailure.from(error))
+            }
+        }
+    }
+
     /** Last share metadata the PC confirmed; used only to preserve offline intent. */
     suspend fun cachedShares(): List<RootDto> = withContext(Dispatchers.IO) {
         db.shareDao().all().map {
