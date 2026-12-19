@@ -2008,6 +2008,24 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     }
 
     fun openCached(entry: CacheEntry) {
+        val capability = Capabilities.forName(entry.name)
+        // Read-only formats belong in the viewer, never in the editor: opening
+        // a pinned docx or PDF in the text editor just renders binary bytes.
+        if (Capabilities.canViewInApp(capability) || Capabilities.canTextPreview(entry.name, entry.size)) {
+            controller.openViewer(
+                ViewerTarget(
+                    fileId = entry.fileId,
+                    name = entry.name,
+                    rootId = entry.rootId,
+                    relPath = entry.relPath,
+                    capability = capability,
+                    mime = "",
+                    size = entry.size,
+                    rev = entry.rev,
+                ),
+            )
+            return
+        }
         controller.openEditor(
             EditTarget(
                 fileId = entry.fileId,
@@ -2015,7 +2033,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 rootId = entry.rootId,
                 relPath = entry.relPath,
                 editable = true,
-                capability = Capabilities.forName(entry.name),
+                capability = capability,
             ),
         )
     }

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.docworkspace.app.core.Capabilities
+import com.docworkspace.app.core.OfficeText
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.core.ViewerPolicy
@@ -346,14 +347,48 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         derivedPreview = false
         detailUnavailable = false
         if (isTextPreview) {
-            val result = withContext(Dispatchers.IO) { repo.textPreview(target.fileId) }
-            result.onSuccess { dto ->
-                textPreview = dto
-                derivedPreview = true
-                entrySize = target.size.coerceAtLeast(0)
-                entryRev = if (dto.rev > 0) dto.rev else target.rev
-            }.onFailure {
-                problem = "The PC could not provide a text preview for this file. Open the original instead."
+            // Verified local bytes come first: extracting on the phone is
+            // instant and keeps pinned copies readable with no PC at all.
+            val offlineEntry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+            val verifiedLocal = verifiedOriginalFile(offlineEntry).first
+            var rendered = false
+            if (verifiedLocal != null) {
+                val extracted = withContext(Dispatchers.IO) {
+                    OfficeText.extract(verifiedLocal, Capabilities.extension(target.name))
+                }
+                if (extracted != null) {
+                    textPreview = TextPreviewDto(
+                        ok = true,
+                        fileId = target.fileId,
+                        rev = target.rev,
+                        status = if (extracted.text.isBlank()) "empty" else "ready",
+                        truncated = extracted.truncated,
+                        text = extracted.text,
+                    )
+                    // This is the document itself, not a PC derivative: the
+                    // provenance line falls back to the offline/cached label.
+                    derivedPreview = false
+                    localFile = verifiedLocal
+                    entrySize = offlineEntry?.size ?: target.size.coerceAtLeast(0)
+                    entryRev = offlineEntry?.rev ?: target.rev
+                    entryPinned = offlineEntry?.pinned == true
+                    rendered = true
+                }
+            }
+            if (!rendered) {
+                val result = withContext(Dispatchers.IO) { repo.textPreview(target.fileId) }
+                result.onSuccess { dto ->
+                    textPreview = dto
+                    derivedPreview = true
+                    entrySize = target.size.coerceAtLeast(0)
+                    entryRev = if (dto.rev > 0) dto.rev else target.rev
+                }.onFailure {
+                    problem = if (verifiedLocal == null) {
+                        "The PC could not provide a text preview for this file. Open the original instead."
+                    } else {
+                        "This copy could not be read as a document. Open the original instead."
+                    }
+                }
             }
             loading = false
             return@LaunchedEffect
@@ -582,11 +617,12 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         entryPinned -> "protected offline"
         else -> "cached copy"
     }
+    // The revision number is sync bookkeeping, not a fact about the document —
+    // leaving it out keeps the provenance line readable next to the action.
     val mediaFacts = listOfNotNull(
         Capabilities.label(capability),
         if (entrySize > 0) StoragePolicy.formatBytes(entrySize) else null,
         stateLabel,
-        if (entryRev > 0) "rev $entryRev" else null,
     ).joinToString(" · ")
     val stackedHeader = configuration.fontScale >= 1.3f
 

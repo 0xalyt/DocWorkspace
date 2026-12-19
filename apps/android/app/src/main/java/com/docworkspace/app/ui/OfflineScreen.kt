@@ -588,15 +588,35 @@ fun OfflineScreen(controller: AppController) {
                             actualBytes = integrityBytes[entry.fileId] ?: 0,
                             busy = busy,
                             onOpen = {
-                                controller.openEditor(
-                                    EditTarget(
-                                        fileId = entry.fileId,
-                                        name = entry.name,
-                                        rootId = entry.rootId,
-                                        relPath = entry.relPath,
-                                        editable = true,
-                                    ),
-                                )
+                                val capability = Capabilities.forName(entry.name)
+                                // Read-only formats belong in the viewer: the
+                                // editor would render binary bytes as text.
+                                if (Capabilities.canViewInApp(capability) ||
+                                    Capabilities.canTextPreview(entry.name, entry.size)
+                                ) {
+                                    controller.openViewer(
+                                        ViewerTarget(
+                                            fileId = entry.fileId,
+                                            name = entry.name,
+                                            rootId = entry.rootId,
+                                            relPath = entry.relPath,
+                                            capability = capability,
+                                            mime = "",
+                                            size = entry.size,
+                                            rev = entry.rev,
+                                        ),
+                                    )
+                                } else {
+                                    controller.openEditor(
+                                        EditTarget(
+                                            fileId = entry.fileId,
+                                            name = entry.name,
+                                            rootId = entry.rootId,
+                                            relPath = entry.relPath,
+                                            editable = true,
+                                        ),
+                                    )
+                                }
                             },
                             onTogglePin = { setPinned(entry, !entry.pinned) },
                             onDownloadAgain = { downloadAgain(entry) },
