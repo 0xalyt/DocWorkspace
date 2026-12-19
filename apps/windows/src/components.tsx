@@ -40,7 +40,14 @@ export type IconName =
   | 'moon'
   | 'monitor'
   | 'filter'
-  | 'sort';
+  | 'sort'
+  | 'type-doc'
+  | 'type-sheet'
+  | 'type-slides'
+  | 'type-image'
+  | 'type-media'
+  | 'type-code'
+  | 'type-archive';
 
 const PATHS: Record<IconName, ReactNode> = {
   files: (
@@ -65,6 +72,44 @@ const PATHS: Record<IconName, ReactNode> = {
     <path d="M3 7.2A1.4 1.4 0 0 1 4.4 5.8h3.4l1.3 1.6h6.5A1.4 1.4 0 0 1 17 8.8v6.4a1.4 1.4 0 0 1-1.4 1.4H4.4A1.4 1.4 0 0 1 3 15.2V7.2Z" />
   ),
   file: <path d="M6 3.6h7l4.6 4.6v12.2H6V3.6ZM13 3.6V8h4.6" />,
+  'type-doc': (
+    <>
+      <path d="M6 3.6h7l4.6 4.6v12.2H6V3.6ZM13 3.6V8h4.6" />
+      <path d="M9 11.6h6M9 14.6h6M9 17.2h4" />
+    </>
+  ),
+  'type-sheet': (
+    <>
+      <rect x="4" y="4.6" width="16" height="14.8" rx="1.6" />
+      <path d="M4 9.4h16M4 14.2h16M12 9.4v10" />
+    </>
+  ),
+  'type-slides': (
+    <>
+      <rect x="3.4" y="5" width="17.2" height="11.4" rx="1.6" />
+      <path d="M9.5 20h5M12 16.4V20" />
+    </>
+  ),
+  'type-image': (
+    <>
+      <rect x="3.6" y="4.6" width="16.8" height="14.8" rx="1.6" />
+      <circle cx="9" cy="9.6" r="1.6" />
+      <path d="m4.6 17.4 4.4-4.4 3 3 3.4-3.4 4 4" />
+    </>
+  ),
+  'type-media': (
+    <>
+      <rect x="3.6" y="5" width="16.8" height="14" rx="2" />
+      <path d="M10.2 9.4v5.2l4.6-2.6-4.6-2.6Z" />
+    </>
+  ),
+  'type-code': <path d="m9 8-4.5 4L9 16m6-8 4.5 4L15 16" />,
+  'type-archive': (
+    <>
+      <rect x="4" y="4.6" width="16" height="14.8" rx="1.6" />
+      <path d="M4 8.6h16M10 4.6v2M10 10.4v1.8M10 14v1.8M10 17.4v.4" />
+    </>
+  ),
   plus: <path d="M12 5v14M5 12h14" />,
   search: (
     <>
