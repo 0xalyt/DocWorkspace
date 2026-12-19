@@ -359,6 +359,14 @@ class HostApi(
         DownloadInfoDto::class.java,
     )
 
+    /** Text the PC extracted during indexing; powers the in-app Office preview. */
+    fun textPreview(fileId: String): TextPreviewDto = ApiJson.decode(
+        "/v1/file/$fileId/text-preview",
+        get("/v1/file/$fileId/text-preview"),
+        gson,
+        TextPreviewDto::class.java,
+    )
+
     /**
      * Downloads one bounded host-rendered JPEG thumbnail. Expected-answer
      * failures (not an image, corrupt image, oversized image, stale revision)

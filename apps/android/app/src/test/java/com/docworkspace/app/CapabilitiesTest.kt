@@ -79,4 +79,32 @@ class CapabilitiesTest {
         assertEquals("markdown", Capabilities.forName("mémo — résumé (final) v2.md"))
         assertEquals("md", Capabilities.extension("mémo — résumé (final) v2.md"))
     }
+
+    @Test
+    fun officeXmlDocumentsAreTextPreviewableWithinTheHostCeiling() {
+        listOf("report.docx", "budget.xlsx", "deck.pptx").forEach { name ->
+            assertTrue(Capabilities.canTextPreview(name, 100_000))
+        }
+        // Legacy Office formats have no host extraction path.
+        assertFalse(Capabilities.canTextPreview("report.doc", 100_000))
+        assertFalse(Capabilities.canTextPreview("budget.xls", 100_000))
+        assertFalse(Capabilities.canTextPreview("deck.ppt", 100_000))
+        assertFalse(Capabilities.canTextPreview("notes.rtf", 100_000))
+        // Above the host's 32 MiB extraction ceiling there is no indexed text.
+        assertFalse(
+            Capabilities.canTextPreview("report.docx", Capabilities.MAX_TEXT_PREVIEW_BYTES + 1),
+        )
+        // PDFs preview through the page renderer, not the text path.
+        assertFalse(Capabilities.canTextPreview("report.pdf", 100_000))
+    }
+
+    @Test
+    fun previewableOfficeFilesAdvertiseTheInAppPreview() {
+        assertEquals(
+            "Preview text or open elsewhere",
+            Capabilities.actionLabel("word", "report.docx", 100_000),
+        )
+        // A legacy .doc still only hands off to another app.
+        assertEquals("Open in another app", Capabilities.actionLabel("word", "report.doc", 100_000))
+    }
 }

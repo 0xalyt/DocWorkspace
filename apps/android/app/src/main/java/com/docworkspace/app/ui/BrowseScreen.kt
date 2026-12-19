@@ -1926,6 +1926,26 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         )
                     }
                 }
+            } else if (Capabilities.canTextPreview(entry.name, entry.size)) {
+                // docx/xlsx/pptx: read in-app from the PC's already-extracted
+                // search text — no original download needed just to look inside.
+                val fileId = entry.fileId
+                if (fileId == null) {
+                    openExternally(entry, ownerRootId)
+                    return
+                }
+                controller.openViewer(
+                    ViewerTarget(
+                        fileId = fileId,
+                        name = entry.name,
+                        rootId = ownerRootId,
+                        relPath = entry.relPath,
+                        capability = capability,
+                        mime = entry.mime,
+                        size = entry.size,
+                        rev = entry.rev,
+                    ),
+                )
             } else {
                 val ownerCanEdit = roots.firstOrNull { it.rootId == ownerRootId }?.canEdit == true
                 scope.launch {
@@ -3441,7 +3461,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         },
                     )
                     val format = Capabilities.resolve(shown.capability, shown.name)
-                    KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
+                    KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format, shown.name, shown.size)}")
                 }
                 KeyValueRow("Access", if (currentRoot?.canEdit == true) "View and edit" else "View only")
                 if (!shown.isDir && shown.fileId != null) {
@@ -3942,7 +3962,7 @@ private fun DetailsPane(
         }
         val format = Capabilities.resolve(entry.capability, entry.name)
         if (!entry.isDir) {
-            KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format)}")
+            KeyValueRow("Format", "${Capabilities.label(format)} · ${Capabilities.actionLabel(format, entry.name, entry.size)}")
         }
         KeyValueRow("Access", if (canWrite) "View and edit" else "View only")
         if (!entry.isDir && entry.fileId != null) {

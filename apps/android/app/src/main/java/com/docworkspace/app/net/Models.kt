@@ -294,6 +294,17 @@ data class DownloadInfoDto(
     @SerializedName("detail") val detail: String? = null,
 )
 
+/** Text the PC already extracted during indexing. Presentation data only —
+ * the authoritative bytes stay the verified original download. */
+data class TextPreviewDto(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("status") val status: String = "",
+    @SerializedName("truncated") val truncated: Boolean = false,
+    @SerializedName("text") val text: String = "",
+)
+
 data class VersionDto(
     @SerializedName("version_id") val versionId: String = "",
     @SerializedName("rev") val rev: Long = 0,
