@@ -341,6 +341,38 @@ describe('Files workspace', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('reads a Word document in-app instead of handing it away', async () => {
+    const docx: Entry = {
+      ...report,
+      name: 'minutes.docx',
+      rel_path: 'minutes.docx',
+      file_id: 'file-docx',
+      editable: false,
+      capability: 'word',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    };
+    api.listDir.mockImplementation(async (_rootId: string, dir: string) =>
+      dir === '' ? [folder, report, docx] : [folder, report, docx],
+    );
+    api.fileTextPreview.mockImplementation(async (fileId: string) =>
+      fileId === 'file-docx'
+        ? { status: 'ready', text: 'The migration starts on Monday morning.', truncated: false }
+        : { status: 'empty', text: '', truncated: false },
+    );
+    renderBrowse();
+    const row = await screen.findByRole('row', { name: /minutes\.docx/ }, FIND);
+
+    fireEvent.doubleClick(row);
+
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    await within(dialog).findByText(/The migration starts on Monday morning/);
+    expect(within(dialog).getByText(/layout is only in the original/)).toBeTruthy();
+    expect(api.openExternal).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open in default app' }));
+    await waitFor(() => expect(api.openExternal).toHaveBeenCalledWith('file-docx'));
+  });
+
   it('keeps folders visible when a type filter hides every file', async () => {
     renderBrowse();
     await screen.findByRole('row', { name: /report\.txt/ }, FIND);
