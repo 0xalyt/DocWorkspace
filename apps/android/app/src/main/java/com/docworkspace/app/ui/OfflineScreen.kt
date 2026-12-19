@@ -102,13 +102,16 @@ fun OfflineScreen(controller: AppController) {
     var totalBytes by remember { mutableStateOf(0L) }
     var query by rememberSaveable { mutableStateOf("") }
     var contentHits by remember { mutableStateOf<List<Repository.OfflineContentHit>>(emptyList()) }
+    var unindexedCount by remember { mutableStateOf(0) }
     LaunchedEffect(query) {
         val text = query.trim()
         if (text.isEmpty()) {
             contentHits = emptyList()
+            unindexedCount = 0
         } else {
             kotlinx.coroutines.delay(250)
             contentHits = repo.searchOfflineContent(text)
+            unindexedCount = repo.unindexedCopyCount()
         }
     }
     var deepIntegrity by remember { mutableStateOf<Map<String, DeepIntegrity>>(emptyMap()) }
@@ -552,7 +555,11 @@ fun OfflineScreen(controller: AppController) {
                     EmptyState(
                         icon = DocIconKind.Search,
                         title = "No offline copies match",
-                        body = "Try different words. Search covers names, folders and the text inside offline copies.",
+                        body = if (unindexedCount > 0) {
+                            "Search is still reading $unindexedCount copies, so a match inside them cannot show yet."
+                        } else {
+                            "Try different words. Search covers names, folders and the text inside offline copies."
+                        },
                         actionLabel = "Clear search",
                         onAction = { query = "" },
                     )
