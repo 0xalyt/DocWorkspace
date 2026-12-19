@@ -98,7 +98,10 @@ fun OfflineScreen(controller: AppController) {
             if (absolute == entry.localPath) return null
             return stats.entryFileBytes[absolute]
         }
-        fun filePresent(entry: CacheEntry): Boolean = recordedSize(entry) != null
+        fun filePresent(entry: CacheEntry): Boolean {
+            val actualBytes = recordedSize(entry) ?: return false
+            return entry.size < 0 || actualBytes == entry.size
+        }
         val (integrityScan, map) = coroutineScope {
             val integrityDeferred = async(Dispatchers.IO) {
                 var presentBytes = 0L

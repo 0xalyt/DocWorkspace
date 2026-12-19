@@ -15,6 +15,7 @@ import com.docworkspace.app.data.SecureStore
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -120,6 +121,38 @@ class RepositoryStatesTest {
         assertEquals(DocState.CACHED, snapshot.states[ordinary.fileId])
         assertTrue(mirrored.fileId in snapshot.offlinePrepared)
         assertFalse(ordinary.fileId in snapshot.offlinePrepared)
+    }
+
+    @Test
+    fun offlineAvailabilityRequiresCompleteBytes() = runBlocking {
+        val pinned = entry("pinned-damaged", pinned = true).copy(acknowledged = true)
+        db.cacheDao().upsert(pinned)
+        val local = File(pinned.localPath)
+        local.writeText("# pinned-damaged") // one byte shorter than the recorded copy
+
+        val damaged = repo.stateSnapshotFor(listOf(pinned.fileId))
+        assertEquals(DocState.RECONCILED_WITH_HOST, damaged.states[pinned.fileId])
+        assertFalse(pinned.fileId in damaged.offlinePrepared)
+
+        db.cacheDao().upsert(pinned.copy(acknowledged = false))
+        val unacknowledged = repo.stateSnapshotFor(listOf(pinned.fileId))
+        assertEquals(DocState.REMOTE, unacknowledged.states[pinned.fileId])
+        assertFalse(pinned.fileId in unacknowledged.offlinePrepared)
+
+        local.writeText("# pinned-damaged\n")
+        val repaired = repo.stateSnapshotFor(listOf(pinned.fileId))
+        assertTrue(pinned.fileId in repaired.offlinePrepared)
+    }
+
+    @Test
+    fun offlineReadyCountExcludesIncompletePinnedCopies() = runBlocking {
+        val ready = entry("count-ready", pinned = true)
+        val incomplete = entry("count-incomplete", pinned = true)
+        db.cacheDao().upsert(ready)
+        db.cacheDao().upsert(incomplete)
+        File(incomplete.localPath).writeText("x")
+
+        assertEquals(1, repo.pinnedCountFlow().first())
     }
 
     @Test
