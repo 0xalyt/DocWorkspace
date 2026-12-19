@@ -43,4 +43,33 @@ object SpreadsheetRows {
         if (sections.isEmpty()) return null
         return sections
     }
+
+    /** Caption + body for one extraction section. Body rows are raw lines;
+     *  the caller decides whether they form a table. */
+    data class MarkedSection(val title: String?, val lines: List<String>)
+
+    /** Sections separated by the extractor's marker line (0x01 + caption):
+     *  workbook sheets, slides, speaker notes. Null when no marker exists. */
+    fun parseMarkedSections(text: String): List<MarkedSection>? {
+        if (!text.contains(SHEET_MARKER)) return null
+        val sections = mutableListOf<MarkedSection>()
+        var title: String? = null
+        val current = mutableListOf<String>()
+        fun flush() {
+            val meaningful = current.filter { it.isNotBlank() }
+            if (meaningful.isNotEmpty()) sections += MarkedSection(title, meaningful)
+            current.clear()
+        }
+        for (line in text.trimEnd('\n').split('\n')) {
+            if (line.startsWith(SHEET_MARKER)) {
+                flush()
+                title = line.substring(1)
+                continue
+            }
+            current += line
+        }
+        flush()
+        return sections.ifEmpty { null }
+    }
+
 }

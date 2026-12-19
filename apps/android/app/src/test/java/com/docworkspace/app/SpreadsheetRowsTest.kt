@@ -2,6 +2,7 @@ package com.docworkspace.app
 
 import com.docworkspace.app.core.SpreadsheetRows
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -37,5 +38,21 @@ class SpreadsheetRowsTest {
     @Test
     fun `a single column is not a spreadsheet`() {
         assertNull(SpreadsheetRows.parseSections("onlyonecolumn\nanotherrow\n"))
+    }
+
+    @Test
+    fun `marked sections split slides from their captions`() {
+        val text = "\u0001Slide 1\nMigration timeline\nPhase one finishes in March.\n\u0001Slide 2\nBudget review\nHosting costs drop.\n"
+        val sections = SpreadsheetRows.parseMarkedSections(text)
+        assertNotNull(sections)
+        assertEquals(2, sections!!.size)
+        assertEquals("Slide 1", sections[0].title)
+        assertEquals(listOf("Migration timeline", "Phase one finishes in March."), sections[0].lines)
+        assertEquals("Slide 2", sections[1].title)
+    }
+
+    @Test
+    fun `unmarked text has no marked sections`() {
+        assertNull(SpreadsheetRows.parseMarkedSections("plain document text\nwith lines\n"))
     }
 }
