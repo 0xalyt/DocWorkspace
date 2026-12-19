@@ -203,6 +203,8 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
         </div>
       </header>
 
+      <div className="home-columns">
+      <div className="home-lead">
       <div className="status-strip" data-state={serving ? 'ready' : 'starting'}>
         <span className="status-dot" aria-hidden />
         <strong className="status-word">{serving ? 'Ready' : 'Starting'}</strong>
@@ -285,6 +287,8 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
         </section>
       ) : null}
 
+      </div>
+      <div className="home-side">
       <section className="wl-section">
         <div className="section-head">
           <div>
@@ -329,6 +333,8 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
           </div>
         )}
       </section>
+      </div>
+      </div>
 
     </div>
   );
