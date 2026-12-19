@@ -581,8 +581,32 @@ class MirrorEngine(
                         }
                     }
                     try {
-                        client.downloadTo(id, staging, expectedSize = file.size) { written, _ ->
-                            writtenInFile.set(written)
+                        // A copy already held is most of the bytes: ask the PC
+                        // for only the blocks that differ, promoted only when
+                        // its SHA-256 matches exactly. Anything short of that
+                        // proof silently means the ordinary whole download.
+                        val prior = db.cacheDao().find(id)
+                        val priorFile = prior?.localPath?.let { java.io.File(it) }
+                        val deltaResult = if (prior != null && priorFile != null && priorFile.exists() &&
+                            file.size >= com.docworkspace.app.core.DeltaSync.MIN_BYTES &&
+                            file.size <= com.docworkspace.app.core.DeltaSync.MAX_BYTES &&
+                            prior.size > 0 && prior.size == priorFile.length()
+                        ) {
+                            try {
+                                client.deltaDownload(id, priorFile, prior.size, staging)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                        if (deltaResult != null) {
+                            writtenInFile.set(deltaResult.size)
+                            deltaResult
+                        } else {
+                            client.downloadTo(id, staging, expectedSize = file.size) { written, _ ->
+                                writtenInFile.set(written)
+                            }
                         }
                     } finally {
                         reporter.cancel()

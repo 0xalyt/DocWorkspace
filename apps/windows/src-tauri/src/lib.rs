@@ -1,4 +1,5 @@
 mod auto_backup;
+mod delta;
 mod backup;
 mod commands;
 mod db;

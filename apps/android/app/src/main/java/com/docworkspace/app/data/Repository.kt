@@ -1376,7 +1376,30 @@ class Repository(
             // untouched until the transfer passes every check.
             val staging = files.tempFor(target)
             temp = staging
-            val download = withRoute { client ->
+            // A copy the phone already holds is most of the bytes. When the
+            // file is large enough for the checksum exchange to be worth it,
+            // ask the PC for only the blocks that differ; the answer is
+            // promoted only after its SHA-256 matches exactly, and anything
+            // less than that proof silently means the ordinary whole download.
+            val priorFile = existing?.localPath?.let { java.io.File(it) }
+            val deltaResult = if (existing != null && priorFile != null && priorFile.exists() &&
+                size >= com.docworkspace.app.core.DeltaSync.MIN_BYTES &&
+                size <= com.docworkspace.app.core.DeltaSync.MAX_BYTES &&
+                existing.size > 0 && existing.size == priorFile.length()
+            ) {
+                val attempt = try {
+                    withRoute { client ->
+                        client.deltaDownload(fileId, priorFile, existing.size, staging)
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+                if (attempt != null) onProgress?.invoke(1f)
+                attempt
+            } else {
+                null
+            }
+            val download = deltaResult ?: withRoute { client ->
                 client.downloadTo(fileId, staging, expectedSize = size) { written, total ->
                     if (total > 0) onProgress?.invoke((written.toFloat() / total).coerceIn(0f, 1f))
                 }

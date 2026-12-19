@@ -67,6 +67,12 @@ interface MetadataRefreshClient {
         expectedSize: Long,
         onProgress: (written: Long, total: Long) -> Unit,
     ): HostApi.DownloadResult
+
+    /**
+     * Null means "no delta capability" — test fakes and narrow clients simply
+     * never save bytes. Only the real host client overrides this.
+     */
+    fun deltaDownload(fileId: String, clientFile: File, clientSize: Long, target: File): HostApi.DownloadResult? = null
 }
 
 /** Shared pinned clients so repeated API calls reuse TLS connections instead of paying a fresh handshake for every file row or sync step. */
@@ -447,6 +453,86 @@ class HostApi(
                 edge = responseEdge ?: ThumbnailCache.ROW_EDGE,
             )
         }
+    }
+
+    /**
+     * Binary delta download: the phone describes its existing copy one CRC-32
+     * per 64 KiB block, and the PC answers with only the blocks that differ.
+     * Returns null whenever the delta cannot be produced or proven — the
+     * caller then runs the ordinary whole download, so a delta can only ever
+     * save bytes, never risk them. Correctness is the SHA-256 verified here
+     * before the result exists at all.
+     */
+    override fun deltaDownload(fileId: String, clientFile: java.io.File, clientSize: Long, target: java.io.File): DownloadResult? {
+        val checksums = try {
+            com.docworkspace.app.core.DeltaSync.checksums(clientFile, clientSize)
+        } catch (_: Exception) {
+            return null
+        }
+        val payload = gson.toJson(
+            mapOf(
+                "client_size" to clientSize,
+                "blocks" to checksums,
+            ),
+        )
+        val body = try {
+            post("/v1/file/$fileId/delta", payload)
+        } catch (_: Exception) {
+            return null
+        }
+        val parsed = try {
+            gson.fromJson(body, com.google.gson.JsonObject::class.java)
+        } catch (_: Exception) {
+            return null
+        } ?: return null
+        if (!parsed.has("ok") || !parsed.get("ok").asBoolean) return null
+        if (parsed.get("status")?.asString != "delta") return null
+        if (parsed.get("block_size")?.asInt != com.docworkspace.app.core.DeltaSync.BLOCK_SIZE) return null
+        val size = parsed.get("size")?.asLong ?: return null
+        val expectedSha = parsed.get("sha256")?.asString?.lowercase() ?: return null
+        val opsArray = parsed.getAsJsonArray("ops") ?: return null
+        val ops = mutableListOf<com.docworkspace.app.core.DeltaSync.Op>()
+        for (element in opsArray) {
+            val obj = element.asJsonObject ?: return null
+            when {
+                obj.has("copy") -> ops.add(com.docworkspace.app.core.DeltaSync.Op.Copy(obj.get("copy").asInt))
+                obj.has("data") -> {
+                    val bytes = try {
+                        android.util.Base64.decode(obj.get("data").asString, android.util.Base64.DEFAULT)
+                    } catch (_: Exception) {
+                        return null
+                    }
+                    ops.add(com.docworkspace.app.core.DeltaSync.Op.Data(bytes))
+                }
+                else -> return null
+            }
+        }
+        val written = com.docworkspace.app.core.DeltaSync.reconstruct(clientFile, clientSize, ops, target) ?: return null
+        if (written != size) {
+            target.delete()
+            return null
+        }
+        // The proof. Nothing here is trusted until this matches.
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        target.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+        if (actualSha != expectedSha) {
+            target.delete()
+            return null
+        }
+        return DownloadResult(
+            size = written,
+            rev = parsed.get("rev")?.asLong ?: 0,
+            contentHash = parsed.get("content_hash")?.asString.orEmpty(),
+            sha256 = actualSha,
+        )
     }
 
     /** The original whole-response path, kept for small files where one round trip is cheaper. */

@@ -3275,7 +3275,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             title = "Keep ${keepBatch.size} documents offline?",
             body = buildString {
                 append(StoragePolicy.formatBytes(bytes))
-                append(" will download in full, be checked against the PC, and stay protected from cleanup.")
+                append(" will be downloaded, checked byte-for-byte against the PC, and stay protected from cleanup. When an earlier copy is already here, only the changed parts cross the network.")
                 if (keepBatch.size > 1) {
                     append("\n\n")
                     append(keepBatch.take(4).joinToString("\n") { it.name })
