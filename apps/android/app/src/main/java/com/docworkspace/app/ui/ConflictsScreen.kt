@@ -1060,7 +1060,7 @@ private fun ConflictCard(
                 },
                 tone = DocColors.AccentSoft,
                 dot = DocColors.Accent,
-                preview = if (!binaryLocal && phoneExpanded) conflict.localContent.take(1200) else null,
+                preview = if (!binaryLocal && phoneExpanded) com.docworkspace.app.core.ConflictPreview.aroundFirstDifference(conflict.localContent, hostPreview ?: "") else null,
                 onToggle = if (binaryLocal) null else onTogglePhonePreview,
                 expanded = phoneExpanded && !binaryLocal,
                 toggleLabel = "Preview your version",
@@ -1073,7 +1073,7 @@ private fun ConflictCard(
                 dot = DocColors.Muted,
                 preview = when {
                     binaryLocal || !hostExpanded -> null
-                    hostPreview != null -> hostPreview.take(1200)
+                    hostPreview != null -> com.docworkspace.app.core.ConflictPreview.aroundFirstDifference(hostPreview, conflict.localContent)
                     hostPreviewError != null -> hostPreviewError
                     else -> null
                 },
