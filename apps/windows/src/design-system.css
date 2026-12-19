@@ -2268,8 +2268,8 @@ h1 {
    it is context rather than repetition. */
 .recent-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: 6px;
 }
 
 .recent-card {

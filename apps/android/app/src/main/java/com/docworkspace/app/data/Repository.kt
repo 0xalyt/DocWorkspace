@@ -1035,6 +1035,18 @@ class Repository(
             }
     }
 
+    /**
+     * Recently changed documents as the PC knows them, newest first. This is
+     * what makes Home alive before anything has been opened on the phone:
+     * empty continuation is a fact about the phone, not about the workspace.
+     * Returns null when no route answers — the caller degrades quietly.
+     */
+    suspend fun pcRecents(limit: Int = 8): List<com.docworkspace.app.net.RecentFileDto>? =
+        withContext(Dispatchers.IO) {
+            runCatching { withRoute { api -> api.recentFiles(limit) }.files }
+                .getOrNull()
+        }
+
     /** Documents opened most recently, for the Home continuation list. */
     suspend fun recentDocuments(limit: Int = 6): List<CacheEntry> =
         withContext(Dispatchers.IO) {

@@ -179,6 +179,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/backup/run", post(run_backup_now))
         .route("/v1/backup/enabled", post(set_backup_enabled))
         .route("/v1/files", get(all_files))
+        .route("/v1/recent", get(recent_files_http))
         .route("/v1/files/meta", post(file_meta_batch))
         .route("/v1/files/content-batch", post(file_content_batch))
         .route("/v1/search", post(search_share))
@@ -953,6 +954,74 @@ struct FilesQuery {
 /// Flat, recursive inventory of one approved share (or one folder inside it).
 /// Same authorization, same access check and the same path resolver as a
 /// directory listing: this route grants nothing that `/v1/tree` would not.
+#[derive(serde::Deserialize)]
+struct RecentQuery {
+    limit: Option<i64>,
+}
+
+/// Recently changed documents across every root this device may access,
+/// newest first. The home screen on the phone renders a living surface from
+/// this even before anything has been opened on the phone itself.
+async fn recent_files_http(headers: HeaderMap, Query(q): Query<RecentQuery>) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let limit = q.limit.unwrap_or(8).clamp(1, 24);
+    // Rows are filtered per root in Rust: device access is a per-root rule
+    // expressed in existing index code, not something to duplicate in SQL.
+    // Over-read a modest multiple so the filter still fills the page.
+    let conn = db::db().conn();
+    let mut stmt = match conn.prepare(
+        "SELECT f.id, f.root_id, f.name, f.rel_path, f.size, f.rev, f.updated_at
+         FROM files f
+         WHERE f.deleted = 0
+         ORDER BY f.updated_at DESC, f.mtime DESC
+         LIMIT ?1",
+    ) {
+        Ok(s) => s,
+        Err(e) => return ApiError::internal(format!("recent query failed: {e}")).into_response(),
+    };
+    let cap = (limit * 4).min(96);
+    let rows = stmt.query_map([cap], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, i64>(6)?,
+        ))
+    });
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(e) => return ApiError::internal(format!("recent read failed: {e}")).into_response(),
+    };
+    let mut seen_roots = std::collections::HashMap::new();
+    let files: Vec<serde_json::Value> = rows
+        .filter_map(|row| row.ok())
+        .filter(|(_, root_id, _, _, _, _, _)| {
+            *seen_roots
+                .entry(root_id.clone())
+                .or_insert_with(|| index::device_can_access(root_id, &device))
+        })
+        .take(limit as usize)
+        .map(|(file_id, root_id, name, rel_path, size, rev, updated_at)| {
+            json!({
+                "file_id": file_id,
+                "root_id": root_id,
+                "name": name,
+                "rel_path": rel_path,
+                "size": size,
+                "rev": rev,
+                "updated_at": updated_at,
+            })
+        })
+        .collect();
+    Json(json!({ "files": files })).into_response()
+}
+
 async fn all_files(headers: HeaderMap, Query(q): Query<FilesQuery>) -> Response {
     let device = match authorize(&headers) {
         Ok(id) => id,

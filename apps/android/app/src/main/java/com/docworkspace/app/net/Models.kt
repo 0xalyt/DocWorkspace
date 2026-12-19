@@ -217,6 +217,23 @@ data class AllFilesResponse(
     val files: List<EntryDto> get() = filesRaw ?: emptyList()
 }
 
+data class RecentFilesResponse(
+    @SerializedName("files") private val filesRaw: List<RecentFileDto>? = null,
+) {
+    val files: List<RecentFileDto> get() = filesRaw ?: emptyList()
+}
+
+/** A recently changed document as the host index knows it, for the home surface. */
+data class RecentFileDto(
+    @SerializedName("file_id") val fileId: String = "",
+    @SerializedName("root_id") val rootId: String = "",
+    @SerializedName("name") val name: String = "",
+    @SerializedName("rel_path") val relPath: String = "",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("rev") val rev: Long = 0,
+    @SerializedName("updated_at") val updatedAt: Long = 0,
+)
+
 /** One member of a bounded small-file content batch. Only `OK` rows carry bytes. */
 data class BatchFileDto(
     @SerializedName("file_id") val fileId: String = "",

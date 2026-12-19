@@ -241,6 +241,14 @@ class HostApi(
     fun allFilesComplete(rootId: String, dir: String): AllFilesResponse =
         ShareInventoryPager.collect { after -> allFiles(rootId, dir, after) }
 
+    /** Recently changed documents across the shares this phone may access, newest first. */
+    fun recentFiles(limit: Int = 8): RecentFilesResponse = ApiJson.decode(
+        "/v1/recent",
+        get("/v1/recent?limit=$limit"),
+        gson,
+        RecentFilesResponse::class.java,
+    )
+
     /** Bounded small-file bundle used by whole-share mirroring; large files stay on streaming paths. */
     fun downloadBatch(fileIds: List<String>): BatchContentResponse = ApiJson.decode(
         "/v1/files/content-batch",
