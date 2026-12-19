@@ -252,6 +252,10 @@ class AppController(
         // The registration callback itself is startup noise, not a user network
         // change. Real changes after this short window still reprobe promptly.
         lastNetworkTriggeredProbeAt.set(System.currentTimeMillis())
+        // The paired-host row decides which shell can render. Do not hold it
+        // behind crash recovery or filesystem cleanup; those repairs are
+        // important, but they can continue beside the first usable frame.
+        refreshHost()
         scope.launch {
             // Rebuild drafts whose journal file survived a crash that killed the
             // process before the Room row was written.
@@ -267,7 +271,6 @@ class AppController(
             }
             refreshIncomingShares()
             refreshRemotePhoneFacts()
-            refreshHost()
         }
         scope.launch {
             while (true) {

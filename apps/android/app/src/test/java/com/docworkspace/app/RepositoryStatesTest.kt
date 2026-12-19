@@ -145,6 +145,32 @@ class RepositoryStatesTest {
     }
 
     @Test
+    fun aDirectoryCannotImpersonateACompletePinnedFile() = runBlocking {
+        val impostor = entry("pinned-directory", pinned = true)
+        val local = File(impostor.localPath)
+        local.delete()
+        local.mkdirs()
+        db.cacheDao().upsert(impostor.copy(size = local.length()))
+
+        val snapshot = repo.stateSnapshotFor(listOf(impostor.fileId))
+
+        assertFalse(impostor.fileId in snapshot.offlinePrepared)
+        assertEquals(DocState.REMOTE, snapshot.states[impostor.fileId])
+    }
+
+    @Test
+    fun aZeroBytePinnedFileCanBeCompleteWhenItsRecordedSizeIsZero() = runBlocking {
+        val empty = entry("pinned-empty", pinned = true)
+        val local = File(empty.localPath)
+        local.writeBytes(ByteArray(0))
+        db.cacheDao().upsert(empty.copy(size = 0))
+
+        val snapshot = repo.stateSnapshotFor(listOf(empty.fileId))
+
+        assertTrue(empty.fileId in snapshot.offlinePrepared)
+    }
+
+    @Test
     fun offlineReadyCountExcludesIncompletePinnedCopies() = runBlocking {
         val ready = entry("count-ready", pinned = true)
         val incomplete = entry("count-incomplete", pinned = true)
