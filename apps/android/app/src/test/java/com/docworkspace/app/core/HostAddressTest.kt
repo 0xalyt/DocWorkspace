@@ -271,7 +271,7 @@ class HostAddressTest {
             HostAddress.routeKind("https://garv-pc.local:47821"),
         )
         assertEquals(
-            HostAddress.RouteKind.LOCAL_NETWORK,
+            HostAddress.RouteKind.RELAY,
             HostAddress.routeKind("https://127.0.0.1:47821"),
         )
         assertEquals(
@@ -286,6 +286,17 @@ class HostAddressTest {
             HostAddress.RouteKind.CUSTOM_ROUTE,
             HostAddress.routeKind("https://pc.example.com:47821"),
         )
+    }
+
+    @Test
+    fun relayLoopbackRoutesNeverPersistAsObservedRoutes() {
+        val merged = HostAddress.mergeObservedRouteList(
+            "https://127.0.0.1:39779",
+            listOf("https://192.168.1.20:47821"),
+            listOf("https://192.168.1.20:47821", "https://127.0.0.1:39779"),
+        )
+        assertTrue(merged.none { HostAddress.routeKind(it) == HostAddress.RouteKind.RELAY })
+        assertTrue("https://192.168.1.20:47821" in merged)
     }
 
     @Test

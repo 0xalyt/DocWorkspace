@@ -689,6 +689,8 @@ class AppController(
                     "Your phone is using a private-network route to the same pinned PC."
                 HostAddress.RouteKind.CUSTOM_ROUTE ->
                     "Your phone is using the custom route you configured for the same pinned PC."
+                HostAddress.RouteKind.RELAY ->
+                    "Your phone is reaching the same pinned PC through the relay."
             }
         } ?: "Your PC is reachable."
         Connection.CHECKING -> "Trying the saved routes to your PC."
