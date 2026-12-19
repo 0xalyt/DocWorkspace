@@ -1842,6 +1842,57 @@ class Repository(
 
 
 
+    private fun CacheEntry.asSearchEntry(snippet: String?, matchKind: String) = com.docworkspace.app.net.EntryDto(
+        fileId = fileId,
+        name = name,
+        relPath = relPath,
+        kind = "file",
+        size = size,
+        rev = rev,
+        contentHash = contentHash,
+        mtime = cachedAt,
+        editable = true,
+        capability = com.docworkspace.app.core.Capabilities.forName(name),
+        mime = "",
+        missing = hostDeleted,
+        snippet = snippet,
+        matchKind = matchKind,
+    )
+
+    /**
+     * What the phone itself can answer for a share-wide search while the PC is
+     * away: content matches inside this share's copies plus name/path matches
+     * across them. This is partial evidence — copies only, never the share —
+     * and the interface must say so rather than present it as the PC's answer.
+     * Content matches lead because they are the evidence no other surface has.
+     */
+    suspend fun offlineCopySearch(rootId: String, query: String): List<com.docworkspace.app.net.EntryDto> = withContext(Dispatchers.IO) {
+        val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (terms.isEmpty()) return@withContext emptyList()
+        try {
+            val copies = db.cacheDao().forRoot(rootId)
+            if (copies.isEmpty()) return@withContext emptyList()
+            val contentHits = searchOfflineContent(query).associateBy { it.fileId }
+            val seen = mutableSetOf<String>()
+            val out = mutableListOf<com.docworkspace.app.net.EntryDto>()
+            copies.forEach { copy ->
+                val hit = contentHits[copy.fileId] ?: return@forEach
+                out += copy.asSearchEntry(hit.snippet, "content")
+                seen += copy.fileId
+            }
+            copies.forEach { copy ->
+                if (copy.fileId in seen) return@forEach
+                val haystack = "${copy.name} ${copy.relPath}".lowercase()
+                if (terms.all { haystack.contains(it) }) {
+                    out += copy.asSearchEntry(null, "name")
+                }
+            }
+            out.take(50)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun archiveListing(fileId: String): Result<com.docworkspace.app.net.ArchiveListingDto> =
         routed("GET /v1/file/archive") { client -> client.archiveListing(fileId) }
 

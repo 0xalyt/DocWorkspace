@@ -45,6 +45,9 @@ interface CacheDao {
     @Query("SELECT * FROM cache_entries WHERE fileId IN (:fileIds)")
     suspend fun findByIds(fileIds: Collection<String>): List<CacheEntry>
 
+    @Query("SELECT * FROM cache_entries WHERE rootId = :rootId")
+    suspend fun forRoot(rootId: String): List<CacheEntry>
+
     @Query("SELECT * FROM cache_entries ORDER BY lastAccess DESC, relPath ASC LIMIT :limit")
     suspend fun recent(limit: Int): List<CacheEntry>
 
