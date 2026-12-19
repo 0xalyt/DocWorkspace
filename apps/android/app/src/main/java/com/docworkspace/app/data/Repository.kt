@@ -737,6 +737,7 @@ class Repository(
             files.delete(File(it.localPath))
             db.cacheDao().delete(it.fileId)
             db.offlineTextDao().delete(it.fileId)
+            db.offlineTextDao().deleteIndexState(it.fileId)
         }
         db.draftDao().all().forEach {
             files.deleteJournal(it.fileId)
@@ -1790,13 +1791,18 @@ class Repository(
      * "no evidence", never as an error. Only presentation text is stored.
      */
     suspend fun indexCopyText(fileId: String): Boolean = withContext(Dispatchers.IO) {
-        if (db.cacheDao().find(fileId) == null) return@withContext false
+        val entry = db.cacheDao().find(fileId) ?: return@withContext false
         val result = try {
             withRoute { client -> client.textPreview(fileId) }
         } catch (_: Exception) {
             return@withContext false
         }
         db.offlineTextDao().replace(fileId, result.text.take(OFFLINE_TEXT_INDEX_MAX_CHARS))
+        // The hash makes the row honest: when the copy's bytes move on, this
+        // evidence is stale and the next sync pass rebuilds it.
+        db.offlineTextDao().upsertIndexState(
+            com.docworkspace.app.data.OfflineTextIndexStateEntity(fileId, entry.contentHash),
+        )
         true
     }
 
@@ -3099,6 +3105,7 @@ class Repository(
             files.delete(File(entry.localPath))
             db.cacheDao().delete(entry.fileId)
             db.offlineTextDao().delete(entry.fileId)
+            db.offlineTextDao().deleteIndexState(entry.fileId)
             freed += candidate.size
         }
         freed

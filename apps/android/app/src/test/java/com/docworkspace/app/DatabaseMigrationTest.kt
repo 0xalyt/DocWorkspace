@@ -222,4 +222,44 @@ class DatabaseMigrationTest {
     private companion object {
         const val TEST_DB = "docworkspace-migration-test.db"
     }
+
+    @Test
+    fun migration17To19AddsTheOfflineIndexAndItsHashState() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.deleteDatabase(TEST_DB)
+        val callback = object : SupportSQLiteOpenHelper.Callback(17) {
+            override fun onConfigure(db: SupportSQLiteDatabase) = Unit
+
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                // Only the version matters here: the migration chain under
+                // test creates its own tables on top of any v17 shape.
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(TEST_DB)
+                .callback(callback)
+                .build(),
+        )
+        val raw = helper.writableDatabase
+        com.docworkspace.app.data.AppDatabase.MIGRATIONS
+            .filter { it.startVersion >= 17 && it.endVersion <= 19 }
+            .sortedBy { it.startVersion }
+            .forEach { it.migrate(raw) }
+        raw.query("SELECT name FROM sqlite_master WHERE name = 'offline_text_fts'").use { cursor ->
+            assertEquals(true, cursor.moveToFirst())
+        }
+        raw.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'offline_text_index_state'").use { cursor ->
+            assertEquals(true, cursor.moveToFirst())
+        }
+        // The FTS table must actually accept and answer content, not merely exist.
+        raw.execSQL("INSERT INTO offline_text_fts(file_id, content) VALUES ('f1', 'zebra crossings')")
+        raw.query("SELECT file_id FROM offline_text_fts WHERE offline_text_fts MATCH 'zebra*'").use { cursor ->
+            assertEquals(true, cursor.moveToFirst())
+            assertEquals("f1", cursor.getString(0))
+        }
+        raw.close()
+    }
 }

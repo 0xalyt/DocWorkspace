@@ -19,8 +19,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         IncomingShareEntity::class,
         ExternalEditEntity::class,
         OfflineTextFtsEntity::class,
+        OfflineTextIndexStateEntity::class,
     ],
-    version = 18,
+    version = 19,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -248,6 +249,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Records which content hash each offline index row was built from,
+         * so a copy whose bytes moved on is re-indexed instead of answering
+         * search with the text it used to have. Rows written before this
+         * table existed simply have no state and are rebuilt once.
+         */
+        private val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS offline_text_index_state (" +
+                        "fileId TEXT NOT NULL PRIMARY KEY, contentHash TEXT NOT NULL)",
+                )
+            }
+        }
+
         private val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // A mirror request belongs to a folder scope inside a share, not
@@ -301,6 +317,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_15_16,
             MIGRATION_16_17,
             MIGRATION_17_18,
+            MIGRATION_18_19,
         )
 
         @Volatile

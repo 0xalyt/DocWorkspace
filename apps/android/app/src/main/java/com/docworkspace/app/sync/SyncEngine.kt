@@ -137,22 +137,30 @@ class SyncEngine(
             db.offlineTextDao().indexedFileIds()
                 .filter { it !in present }
                 .forEach { db.offlineTextDao().delete(it) }
-            val indexed = db.offlineTextDao().indexedFileIds().toSet()
-            db.cacheDao().all()
-                .filter { it.fileId !in indexed }
+            db.offlineTextDao().indexStateFileIds()
+                .filter { it !in present }
+                .forEach { db.offlineTextDao().deleteIndexState(it) }
+            // A row is honest only for the bytes it was built from: never
+            // indexed, or re-downloaded since, both count as due.
+            val states = db.offlineTextDao().indexStates().associate { it.fileId to it.contentHash }
+            val due = db.cacheDao().all()
+                .filter { states[it.fileId] != it.contentHash }
                 .sortedBy { it.cachedAt }
                 .take(limit)
-                .forEach { entry ->
-                    try {
-                        val preview = client.textPreview(entry.fileId)
-                        // Empty text still writes a row: a copy with nothing
-                        // extractable is "indexed, no evidence", not a debt
-                        // every later sync pass should keep paying for.
-                        db.offlineTextDao().replace(entry.fileId, preview.text.take(MAX_INDEXED_TEXT_CHARS))
-                    } catch (error: Exception) {
-                        if (error is CancellationException) throw error
-                    }
+            due.forEach { entry ->
+                try {
+                    val preview = client.textPreview(entry.fileId)
+                    // Empty text still writes a row: a copy with nothing
+                    // extractable is "indexed, no evidence", not a debt
+                    // every later sync pass should keep paying for.
+                    db.offlineTextDao().replace(entry.fileId, preview.text.take(MAX_INDEXED_TEXT_CHARS))
+                    db.offlineTextDao().upsertIndexState(
+                        com.docworkspace.app.data.OfflineTextIndexStateEntity(entry.fileId, entry.contentHash),
+                    )
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
                 }
+            }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
         }
