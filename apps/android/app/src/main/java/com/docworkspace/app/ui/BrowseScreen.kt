@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -370,16 +371,15 @@ private fun BrowseVisual(entry: EntryDto, repo: Repository) {
         }
     }
 
-    Box(
-        Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(DocColors.Subtle.copy(alpha = 0.55f))
-            .border(1.dp, DocColors.Border.copy(alpha = 0.72f), RoundedCornerShape(9.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        val loaded = bitmap
-        if (loaded != null) {
+    val loaded = bitmap
+    if (loaded != null) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .border(1.dp, DocColors.Border.copy(alpha = 0.72f), RoundedCornerShape(9.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Image(
                 bitmap = loaded.asImageBitmap(),
                 contentDescription = null,
@@ -388,7 +388,12 @@ private fun BrowseVisual(entry: EntryDto, repo: Repository) {
                     .clip(RoundedCornerShape(9.dp)),
                 contentScale = ContentScale.Crop,
             )
-        } else {
+        }
+    } else {
+        Box(
+            Modifier.size(38.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             DocIcon(
                 kind = if (entry.isDir) {
                     DocIconKind.Folder
@@ -396,7 +401,7 @@ private fun BrowseVisual(entry: EntryDto, repo: Repository) {
                     fileIcon(capability)
                 },
                 tint = if (entry.isDir) DocColors.Muted else DocColors.Faint,
-                size = 18.dp,
+                size = 20.dp,
             )
         }
     }
@@ -2244,21 +2249,15 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 5.dp)
-                        .clip(RoundedCornerShape(DocRadii.xl))
-                        .background(DocColors.Elevated)
                         .pressable(label = "Keep this share on the phone", onClick = { openShareKeeping(owner) })
-                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
-                        Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(DocRadii.md))
-                            .background(DocColors.Subtle),
+                        Modifier.size(32.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 20.dp)
+                        DocIcon(DocIconKind.Cloud, DocColors.Accent, size = 21.dp)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -2275,6 +2274,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     }
                     DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 18.dp)
                 }
+                DividerLine()
             }
         }
 
@@ -2729,7 +2729,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         onKeep = { pendingKeep = entry },
                         onDetails = { openDetails(entry) },
                     )
-                    DividerLine(insetStart = 44)
+                    DividerLine(insetStart = if (selectionMode) 98 else 66)
                 }
                 if (missingEntries.isNotEmpty()) {
                     // One compact notice instead of a paragraph. It is a fact
@@ -2787,7 +2787,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 onKeep = { pendingKeep = entry },
                                 onDetails = { openDetails(entry) },
                             )
-                            DividerLine(insetStart = 44)
+                            DividerLine(insetStart = if (selectionMode) 98 else 66)
                         }
                     }
                 }
@@ -4058,7 +4058,12 @@ private fun BrowseRow(
                 Modifier
                     .size(22.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (selected) DocColors.Accent else DocColors.Subtle),
+                    .background(if (selected) DocColors.Accent else Color.Transparent)
+                    .border(
+                        1.dp,
+                        if (selected) DocColors.Accent else DocColors.Faint.copy(alpha = 0.6f),
+                        RoundedCornerShape(999.dp),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) DocIcon(DocIconKind.Check, DocColors.Elevated, size = 13.dp)
@@ -4433,12 +4438,12 @@ private fun SelectionBar(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(DocRadii.md))
-            .background(DocColors.Subtle)
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+            .padding(vertical = 4.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
                 Text(
                     if (count == 0) {
@@ -4474,6 +4479,7 @@ private fun SelectionBar(
             }
         }
         if (count > 0) FlowRow(
+            Modifier.padding(start = 8.dp, end = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.Center,
         ) {
@@ -4488,6 +4494,7 @@ private fun SelectionBar(
                 SelectionAction("Delete", enabled = busy.isEmpty(), danger = true, accessibilityLabel = "Delete selected items", onClick = onDelete)
             }
         }
+        DividerLine()
     }
 }
 
