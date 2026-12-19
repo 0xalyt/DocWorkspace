@@ -81,6 +81,14 @@ import com.docworkspace.app.core.DocumentStateResolver
 import com.docworkspace.app.core.Tone
 
 /** Rename selection follows platform file-manager behaviour: the base name, not the extension. */
+/** Display form of a file name: identical letters, but hyphens and
+ * underscores gain an invisible break opportunity so a wrapping name breaks at
+ * word boundaries instead of mid-word. Presentation only — never stored,
+ * never sent to the PC. */
+fun breakingName(name: String): String = name
+    .replace("-", "-​")
+    .replace("_", "_​")
+
 internal fun renameSelectionEnd(name: String): Int {
     val dot = name.lastIndexOf('.')
     return if (dot > 0 && dot < name.length - 1) dot else name.length

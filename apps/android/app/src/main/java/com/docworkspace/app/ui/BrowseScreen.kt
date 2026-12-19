@@ -4165,10 +4165,13 @@ private fun BrowseRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                entry.name,
+                breakingName(entry.name),
                 style = MaterialTheme.typography.titleMedium,
                 color = if (entry.missing) DocColors.Muted else DocColors.Foreground,
-                maxLines = 1,
+                // A name the user chose wraps before it ever truncates; two
+                // lines cover realistic worst cases and the ellipsis is only
+                // the final guard beyond them.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!location.isNullOrBlank() && location != entry.name) {

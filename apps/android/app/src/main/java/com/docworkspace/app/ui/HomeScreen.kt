@@ -597,10 +597,10 @@ private fun RecentRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                entry.name,
+                breakingName(entry.name),
                 style = MaterialTheme.typography.bodyMedium,
                 color = DocColors.Foreground,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(1.dp))

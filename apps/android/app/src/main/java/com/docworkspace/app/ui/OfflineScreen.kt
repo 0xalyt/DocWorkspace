@@ -743,10 +743,10 @@ private fun OfflineRow(
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    entry.name,
+                    breakingName(entry.name),
                     style = MaterialTheme.typography.titleSmall,
                     color = DocColors.Foreground,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(1.dp))
