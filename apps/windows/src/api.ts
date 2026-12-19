@@ -75,6 +75,9 @@ export const setKeepAwake = (enabled: boolean) =>
   invoke<PowerState>('set_keep_awake', { enabled });
 export const serverStatus = () => invoke<ServerStatus>('server_status');
 export const remoteAccessStatus = () => invoke<RemoteAccessStatus>('remote_access_status');
+export const relayStatus = () => invoke<{ configured: boolean; address: string; source: string }>('relay_status');
+export const setRelay = (address: string) => invoke<null>('set_relay', { address });
+export const clearRelay = () => invoke<null>('clear_relay');
 export const openTailscaleDownload = (url: string) => openUrl(url);
 export const openTailscaleApp = () => invoke<void>('open_tailscale_app');
 

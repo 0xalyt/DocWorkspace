@@ -157,6 +157,36 @@ pub fn create_pairing_session() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+pub fn relay_status() -> serde_json::Value {
+    let env_set = std::env::var("DOCWORKSPACE_RELAY")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    let configured = crate::relay::configured();
+    json!({
+        "configured": configured.is_some(),
+        "address": configured.as_ref().map(|c| c.address.clone()).unwrap_or_default(),
+        // The environment is an operator override; the user cannot change it
+        // from this screen, and honesty about that prevents confusion.
+        "source": if env_set { "environment" } else if configured.is_some() { "settings" } else { "none" },
+    })
+}
+
+#[tauri::command]
+pub fn set_relay(address: String) -> Result<(), String> {
+    if std::env::var("DOCWORKSPACE_RELAY").map(|v| !v.trim().is_empty()).unwrap_or(false) {
+        return Err("The relay is set by the DOCWORKSPACE_RELAY environment variable, which overrides this setting.".into());
+    }
+    let validated = crate::relay::validate_address(&address)?;
+    crate::relay::save_address(&validated);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_relay() {
+    crate::relay::clear_address();
+}
+
+#[tauri::command]
 pub fn list_devices() -> Vec<serde_json::Value> {
     let conn = db::db().conn();
     let devices: Vec<(String, String, i64, Option<i64>, Option<i64>)> = {

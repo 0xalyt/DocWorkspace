@@ -9,6 +9,9 @@ const api = vi.hoisted(() => ({
   revokeDevice: vi.fn(),
   renameDevice: vi.fn(),
   remoteAccessStatus: vi.fn(),
+  relayStatus: vi.fn(),
+  setRelay: vi.fn(),
+  clearRelay: vi.fn(),
   openTailscaleDownload: vi.fn(),
   openTailscaleApp: vi.fn(),
   autostartEnabled: vi.fn(),
@@ -54,6 +57,7 @@ beforeEach(() => {
   api.listDevices.mockResolvedValue([]);
   api.listRoots.mockResolvedValue([]);
   api.remoteAccessStatus.mockResolvedValue(remoteStatus('ready'));
+  api.relayStatus.mockResolvedValue({ configured: false, address: '', source: 'none' });
   api.openTailscaleDownload.mockResolvedValue(undefined);
   api.openTailscaleApp.mockResolvedValue(undefined);
   api.autostartEnabled.mockResolvedValue(false);

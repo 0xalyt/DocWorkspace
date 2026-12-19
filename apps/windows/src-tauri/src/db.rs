@@ -192,6 +192,11 @@ CREATE TABLE IF NOT EXISTS resource_devices (
 /// Additive migrations for databases created by earlier builds. Every step is
 /// guarded, so opening an already-migrated database is a no-op.
 fn migrate(conn: &Connection) -> Result<()> {
+    // Operator-facing key/value settings, written through Tauri commands.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        [],
+    )?;
     let mut has_kind = false;
     {
         let mut stmt = conn.prepare("PRAGMA table_info(roots)")?;
