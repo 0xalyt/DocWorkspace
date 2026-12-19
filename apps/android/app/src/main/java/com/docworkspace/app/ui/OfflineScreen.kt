@@ -669,7 +669,7 @@ private fun OfflineRow(
     val detail = listOfNotNull(
         StoragePolicy.formatBytes(entry.size),
         parent.ifBlank { null },
-    ).joinToString(" · ")
+    ).joinToString("\u00a0·\u00a0")
     val integrityLabel = when (integrity) {
         OfflineIntegrity.MISSING -> "copy missing · ${StoragePolicy.formatBytes(entry.size)} expected"
         OfflineIntegrity.INCOMPLETE ->
@@ -685,7 +685,7 @@ private fun OfflineRow(
         listOfNotNull(
             integrityLabel,
             parent.ifBlank { null },
-        ).joinToString(" · ")
+        ).joinToString("\u00a0·\u00a0")
     }
     val showState = state != null &&
         state != DocState.CACHED &&
