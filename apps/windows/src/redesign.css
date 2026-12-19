@@ -2164,7 +2164,13 @@ h1 {
   justify-content: center;
   gap: 12px;
   width: fit-content;
-  margin: -52px auto 10px;
+  /* Align to the foot of the cell it shares with the files panel. The
+     negative top margin was written when the bar followed the panel in
+     flow; sharing a cell, it pulled the bar up over the header in any
+     list shorter than the viewport. */
+  align-self: end;
+  justify-self: center;
+  margin: 0 auto 10px;
   padding: 7px 9px 7px 14px;
   border-radius: 999px;
   background: var(--ink, #1d232e);
