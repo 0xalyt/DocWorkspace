@@ -232,7 +232,10 @@ private fun BrowsePathHeader(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = DocColors.Muted,
-                maxLines = 1,
+                // This sentence carries the connection truth ("PC unreachable ·
+                // showing verified copies on this phone"); one line truncates
+                // it into half a fact.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -991,6 +994,10 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
             }
             if (state == null) {
                 waitFailures += 1
+                // A long-poll failure is the earliest evidence that the PC may
+                // be gone — often tens of seconds before the periodic probe is
+                // due. Check now so the header stops claiming "live" sooner.
+                controller.checkConnection()
                 kotlinx.coroutines.delay(LivePollTiming.failureDelayMs(waitFailures))
                 continue
             }
