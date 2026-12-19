@@ -117,6 +117,9 @@ export function Devices({ host }: Props) {
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [relay, setRelay] = useState<{ configured: boolean; address: string; source: string } | null>(null);
+  const [relayDraft, setRelayDraft] = useState('');
+  const [relayBusy, setRelayBusy] = useState(false);
   const [copied, setCopied] = useState('');
   const [remoteAccess, setRemoteAccess] = useState<RemoteAccessStatus | null>(null);
   const [remoteChecking, setRemoteChecking] = useState(false);
@@ -224,9 +227,17 @@ export function Devices({ host }: Props) {
       // The remote-access card must never make paired-device management look
       // broken; an unknown setup state is more truthful than an error banner.
       setRemoteAccess(null);
-    } finally {
-      if (showChecking) setRemoteChecking(false);
     }
+    // The relay row is independent state: a failure here must not darken the
+    // remote-access card, and the reverse is just as true.
+    try {
+      const status = await api.relayStatus();
+      setRelay(status);
+      setRelayDraft(status.address);
+    } catch {
+      setRelay(null);
+    }
+    if (showChecking) setRemoteChecking(false);
   }, []);
 
   useEffect(() => {
@@ -731,6 +742,65 @@ export function Devices({ host }: Props) {
                         </button>
                       </div>
                     ))}
+                  </div>
+                ) : null}
+
+                <div className="pair-hand-row" style={{ marginTop: 12, alignItems: 'center' }}>
+                  <span className="pair-hand-label">Relay</span>
+                  <span className="mono pair-hand-value grow">
+                    {relay?.configured ? relay.address : 'Not configured'}
+                  </span>
+                  {relay?.configured ? <Badge tone="success">set up</Badge> : null}
+                </div>
+                <p className="small faint" style={{ marginTop: 5, maxWidth: '68ch' }}>
+                  A relay carries the encrypted connection when no direct route exists; it can never read your files.
+                  Pairing passes the address to the phone automatically.
+                  {relay?.source === 'environment' ? ' This PC’s relay is set by an environment variable, which overrides what is saved here.' : ''}
+                </p>
+                {relay?.source !== 'environment' ? (
+                  <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                    <input
+                      className="field"
+                      style={{ maxWidth: 320 }}
+                      placeholder="relay.example.com:7900"
+                      value={relayDraft}
+                      onChange={(event) => setRelayDraft(event.target.value)}
+                      aria-label="Relay address"
+                    />
+                    <button
+                      className="btn btn-sm"
+                      disabled={relayBusy || !relayDraft.trim()}
+                      onClick={() => {
+                        setRelayBusy(true);
+                        void api.setRelay(relayDraft.trim())
+                          .then(async () => {
+                            const status = await api.relayStatus();
+                            setRelay(status);
+                            setRelayDraft(status.address);
+                          })
+                          .catch((e) => setError(api.errorText(e)))
+                          .finally(() => setRelayBusy(false));
+                      }}
+                    >
+                      {relayBusy ? 'Saving…' : 'Save relay'}
+                    </button>
+                    {relay?.configured && relay.source === 'settings' ? (
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        disabled={relayBusy}
+                        onClick={() => {
+                          setRelayBusy(true);
+                          void api.clearRelay()
+                            .then(async () => {
+                              setRelay(await api.relayStatus());
+                              setRelayDraft('');
+                            })
+                            .finally(() => setRelayBusy(false));
+                        }}
+                      >
+                        Clear
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
 

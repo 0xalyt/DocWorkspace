@@ -9,6 +9,7 @@ data class RemotePhoneFacts(
 enum class RemoteAccessStep {
     WORKING_NOW,
     PROVEN_BEFORE,
+    RELAY_READY,
     INSTALL_TAILSCALE,
     CONNECT_VPN,
     ADD_PRIVATE_ROUTE,
@@ -27,8 +28,14 @@ object RemoteAccessGuide {
         hasPrivateRoute: Boolean,
         tailscaleInstalled: Boolean,
         vpnActive: Boolean,
+        relayAnswering: Boolean = false,
+        hasRelay: Boolean = false,
     ): RemoteAccessStep = when {
-        privateRouteAnswering -> RemoteAccessStep.WORKING_NOW
+        relayAnswering || privateRouteAnswering -> RemoteAccessStep.WORKING_NOW
+        // A configured relay is a complete remote-access setup: it answers
+        // whenever no direct route exists, so there is nothing left to
+        // install. At home it rightly stays silent behind the direct routes.
+        hasRelay -> RemoteAccessStep.RELAY_READY
         // Earlier proof is evidence, not the next action. If the VPN is off
         // now, the useful action is still to connect it before spending time
         // probing an address that cannot be carried yet.

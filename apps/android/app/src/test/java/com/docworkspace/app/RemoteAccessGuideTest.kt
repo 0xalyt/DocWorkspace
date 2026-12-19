@@ -86,6 +86,56 @@ class RemoteAccessGuideTest {
     }
 }
 
+class RemoteRelayGuideTest {
+    @Test
+    fun relayAnsweringIsTheStrongestEvidence() {
+        assertEquals(
+            RemoteAccessStep.WORKING_NOW,
+            RemoteAccessGuide.nextStep(
+                privateRouteAnswering = false,
+                privateRouteProvenBefore = false,
+                hasPrivateRoute = false,
+                tailscaleInstalled = false,
+                vpnActive = false,
+                relayAnswering = true,
+                hasRelay = true,
+            ),
+        )
+    }
+
+    @Test
+    fun configuredRelayIsACompleteSetupWithoutAnythingToInstall() {
+        assertEquals(
+            RemoteAccessStep.RELAY_READY,
+            RemoteAccessGuide.nextStep(
+                privateRouteAnswering = false,
+                privateRouteProvenBefore = false,
+                hasPrivateRoute = false,
+                tailscaleInstalled = false,
+                vpnActive = false,
+                relayAnswering = false,
+                hasRelay = true,
+            ),
+        )
+    }
+
+    @Test
+    fun noRelayFallsBackToTheTailscaleGuidedOrder() {
+        assertEquals(
+            RemoteAccessStep.INSTALL_TAILSCALE,
+            RemoteAccessGuide.nextStep(
+                privateRouteAnswering = false,
+                privateRouteProvenBefore = false,
+                hasPrivateRoute = false,
+                tailscaleInstalled = false,
+                vpnActive = false,
+                relayAnswering = false,
+                hasRelay = false,
+            ),
+        )
+    }
+}
+
 class RemoteRoutePriorityTest {
     @Test
     fun vpnEvidenceOnlyReordersNeverRemovesRoutes() {

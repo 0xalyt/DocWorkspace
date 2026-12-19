@@ -34,9 +34,9 @@ pub struct RelayConfig {
     pub address: String,
 }
 
-/// Read the configured relay, if any. An environment variable is the first
-/// surface so the route can be exercised before the settings UI lands; the
-/// database-backed setting overrides it when present.
+/// Read the configured relay, if any. The environment variable is an
+/// operator override and wins when present; otherwise the address the user
+/// saved in the Devices screen lives in the settings table.
 pub fn configured() -> Option<RelayConfig> {
     if let Ok(addr) = std::env::var("DOCWORKSPACE_RELAY") {
         let addr = addr.trim().to_string();
@@ -44,7 +44,52 @@ pub fn configured() -> Option<RelayConfig> {
             return Some(RelayConfig { address: addr });
         }
     }
-    None
+    saved_address().map(|address| RelayConfig { address })
+}
+
+/// The user-saved relay address, validated when written.
+fn saved_address() -> Option<String> {
+    let conn = crate::db::db().conn();
+    conn.query_row(
+        "SELECT value FROM settings WHERE key = 'relay_address'",
+        [],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+    .map(|v| v.trim().to_string())
+    .filter(|v| !v.is_empty())
+}
+
+/// Strict host:port validation — the same shape the phone accepts.
+pub fn validate_address(candidate: &str) -> Result<String, String> {
+    let trimmed = candidate.trim();
+    let mut parts = trimmed.split(':');
+    let host = parts.next().unwrap_or("");
+    let port_text = parts.next().unwrap_or("");
+    if parts.next().is_some() || host.is_empty() || host.chars().any(|c| c.is_whitespace()) {
+        return Err("Use the shape host:port, for example relay.example.com:7900".into());
+    }
+    let port: u16 = port_text
+        .parse()
+        .map_err(|_| "The port must be a number between 1 and 65535".to_string())?;
+    if port == 0 {
+        return Err("The port must be between 1 and 65535".into());
+    }
+    Ok(format!("{host}:{port}"))
+}
+
+pub fn save_address(address: &str) {
+    let conn = crate::db::db().conn();
+    let _ = conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('relay_address', ?1) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [address],
+    );
+}
+
+pub fn clear_address() {
+    let conn = crate::db::db().conn();
+    let _ = conn.execute("DELETE FROM settings WHERE key = 'relay_address'", []);
 }
 
 /// The relay identity is the certificate fingerprint: a 256-bit capability
@@ -53,18 +98,36 @@ fn relay_host_id() -> String {
     identity::get().fingerprint.clone()
 }
 
-/// Spawn the relay client pool. Runs for the life of the process; individual
-/// listeners come and go as they are consumed or dropped.
+/// Spawn the relay supervisor. It reconciles the listener pool against the
+/// configured address every few seconds, so saving or clearing the address
+/// in the Devices screen takes effect without a restart. Replacing the pool
+/// drops any session mid-splice; configuration changes are rare and explicit,
+/// and the phone's route fallback treats the drop like any other network
+/// interruption.
 pub fn spawn(port: u16) {
-    let Some(config) = configured() else {
-        return;
-    };
-    for lane in 0..LISTENER_POOL {
-        let address = config.address.clone();
-        tokio::spawn(async move {
-            listener_loop(address, port, lane).await;
-        });
-    }
+    tokio::spawn(async move {
+        let mut current: Option<String> = None;
+        let mut lanes: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+        loop {
+            let configured = configured().map(|c| c.address);
+            if configured != current {
+                diag_eprintln!("[relay] configuration now: {configured:?}");
+                for lane in lanes.drain(..) {
+                    lane.abort();
+                }
+                if let Some(address) = &configured {
+                    for lane in 0..LISTENER_POOL {
+                        let address = address.clone();
+                        lanes.push(tokio::spawn(async move {
+                            listener_loop(address, port, lane).await;
+                        }));
+                    }
+                }
+                current = configured;
+            }
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+    });
 }
 
 async fn listener_loop(address: String, port: u16, lane: usize) {
