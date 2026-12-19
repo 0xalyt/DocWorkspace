@@ -257,6 +257,35 @@ pub fn list_roots() -> Result<Vec<index::RootView>, String> {
     index::list_roots().map_err(|e| format!("{e:#}"))
 }
 
+/// Already-indexed text for the details-pane document preview. Capped for
+/// the inspector: the full text belongs to search, and the original bytes
+/// belong to Open. Presentation data only.
+#[tauri::command]
+pub fn file_text_preview(file_id: String) -> Result<serde_json::Value, String> {
+    let file = index::file_row(&file_id).ok_or_else(|| "Unknown file".to_string())?;
+    if file.deleted {
+        return Err("Deleted on this PC".to_string());
+    }
+    let Some((status, content)) = index::file_text_row(&file_id) else {
+        return Err("No extracted text".to_string());
+    };
+    const CAP: usize = 8 * 1024;
+    let (text, truncated) = if content.len() > CAP {
+        let mut end = CAP;
+        while !content.is_char_boundary(end) {
+            end -= 1;
+        }
+        (content[..end].to_string(), true)
+    } else {
+        (content, false)
+    };
+    Ok(serde_json::json!({
+        "status": status,
+        "text": text,
+        "truncated": truncated,
+    }))
+}
+
 #[tauri::command]
 pub fn add_root(path: String) -> Result<index::RootView, String> {
     index::add_root(&path).map_err(|e| format!("{e:#}"))

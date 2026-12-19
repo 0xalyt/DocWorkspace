@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   addFiles: vi.fn(),
   addFolder: vi.fn(),
   listVersions: vi.fn(),
+  fileTextPreview: vi.fn().mockResolvedValue({ status: 'empty', text: '', truncated: false }),
   listDeletedRecovery: vi.fn(),
   listFolderRecovery: vi.fn(),
   restoreFolderRecovery: vi.fn(),
@@ -552,6 +553,21 @@ describe('Files workspace', () => {
 
     await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith('version-1'));
     expect(notify).toHaveBeenCalledWith('deleted.txt restored to deleted.txt', 'success');
+  });
+
+  it('shows extracted document text in the details pane', async () => {
+    api.fileTextPreview.mockResolvedValue({
+      status: 'ready',
+      text: 'the quarterly plan text',
+      truncated: true,
+    });
+    renderBrowse();
+    const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+    fireEvent.click(row, { ctrlKey: true });
+    const details = await openDetails();
+    expect(await within(details).findByText('the quarterly plan text', {}, FIND)).toBeTruthy();
+    expect(api.fileTextPreview).toHaveBeenCalledWith('file-1');
+    expect(within(details).getByText(/Shortened/)).toBeTruthy();
   });
 
   it('shows live-file history with preview and confirms restore', async () => {

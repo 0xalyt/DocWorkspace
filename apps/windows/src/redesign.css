@@ -1658,6 +1658,34 @@ h1 {
   border-radius: 10px;
 }
 
+.details-text-preview {
+  margin: 2px 16px 6px;
+  padding: 10px 12px 8px;
+  border-top: 1px solid var(--line);
+}
+
+.details-text-preview .eyebrow {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.details-text-preview pre {
+  margin: 0 0 4px;
+  max-height: 180px;
+  overflow: hidden auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.details-text-preview .small.faint {
+  display: block;
+  margin-top: 2px;
+}
+
 .details .detail-rows {
   padding: 4px 16px 2px;
 }
