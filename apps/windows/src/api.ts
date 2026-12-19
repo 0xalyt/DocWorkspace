@@ -140,6 +140,16 @@ export const archiveListing = (fileId: string) =>
     size?: number;
   }>('archive_listing', { fileId });
 
+/** Read one entry's text inside a zip; presentation data, never extracted to disk. */
+export const archiveEntryText = (fileId: string, path: string) =>
+  invoke<{
+    status: string;
+    path?: string;
+    size?: number;
+    text?: string;
+    truncated?: boolean;
+  }>('archive_entry_text', { fileId, path });
+
 export const readMediaInfo = (fileId: string) =>
   invoke<{ status: string; mime?: string; size?: number }>('read_media_info', { fileId });
 export const readMediaBytes = (fileId: string) =>

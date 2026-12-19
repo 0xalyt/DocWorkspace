@@ -42,4 +42,58 @@ object ZipListing {
     } catch (_: Exception) {
         null
     }
+
+    const val MAX_ENTRY_TEXT_BYTES = 512 * 1024L
+    const val MAX_ENTRY_SIZE_BYTES = 64 * 1024 * 1024L
+    private const val BOMB_RATIO = 100L
+    private const val BOMB_FLOOR_BYTES = 1024 * 1024L
+
+    data class EntryText(
+        val text: String,
+        val size: Long,
+        val truncated: Boolean,
+    )
+
+    /**
+     * Read one entry's text from a local archive, with the same caps and bomb
+     * guards as the host. Presentation data only: bytes are decompressed into
+     * memory, never written anywhere. Null when the archive or entry cannot be
+     * read; "too_large" is reported by the caller comparing [Entry.size]
+     * against [MAX_ENTRY_SIZE_BYTES] before asking.
+     */
+    fun readEntryText(file: File, path: String): EntryText? = try {
+        ZipFile(file).use { zip ->
+            val entry = zip.getEntry(path) ?: return null
+            if (entry.isDirectory) return null
+            if (entry.size > MAX_ENTRY_SIZE_BYTES) return null
+            val compressed = entry.compressedSize
+            if (entry.size > BOMB_FLOOR_BYTES && compressed > 0 && entry.size / compressed.coerceAtLeast(1) > BOMB_RATIO) {
+                return null
+            }
+            zip.getInputStream(entry).use { stream ->
+                // Manual bounded read: readNBytes is not in the desugared
+                // library surface everywhere this runs.
+                val cap = (MAX_ENTRY_TEXT_BYTES + 1).toInt()
+                val buffer = java.io.ByteArrayOutputStream(cap.coerceAtMost(1 shl 20))
+                val chunk = ByteArray(16 * 1024)
+                var remaining = cap
+                while (remaining > 0) {
+                    val read = stream.read(chunk, 0, minOf(chunk.size, remaining))
+                    if (read < 0) break
+                    buffer.write(chunk, 0, read)
+                    remaining -= read
+                }
+                val bytes = buffer.toByteArray()
+                val truncated = bytes.size.toLong() > MAX_ENTRY_TEXT_BYTES
+                val shown = if (truncated) bytes.copyOf(MAX_ENTRY_TEXT_BYTES.toInt()) else bytes
+                EntryText(
+                    text = String(shown, Charsets.UTF_8),
+                    size = entry.size,
+                    truncated = truncated,
+                )
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
 }

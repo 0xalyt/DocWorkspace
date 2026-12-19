@@ -387,7 +387,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.applyHeading(
 /** Read-only archive contents: what the zip itself records. Rows are calm
  *  list lines; the note underneath keeps the presentation-data truth visible. */
 @Composable
-private fun ArchiveBody(listing: ArchiveListingDto) {
+private fun ArchiveBody(listing: ArchiveListingDto, onOpenEntry: (ArchiveEntryDto) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         if (listing.entries.isEmpty()) {
             PreviewNotice("This archive is empty")
@@ -396,6 +396,16 @@ private fun ArchiveBody(listing: ArchiveListingDto) {
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (item.isDir) {
+                                Modifier
+                            } else {
+                                Modifier.pressable(
+                                    label = "Read ${item.path} inside the archive",
+                                    onClick = { onOpenEntry(item) },
+                                )
+                            },
+                        )
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -406,10 +416,10 @@ private fun ArchiveBody(listing: ArchiveListingDto) {
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        item.path,
+                        breakingName(item.path),
                         style = MaterialTheme.typography.bodyMedium,
                         color = DocColors.Foreground,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -435,6 +445,67 @@ private fun ArchiveBody(listing: ArchiveListingDto) {
                 color = DocColors.Muted,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
             )
+        }
+    }
+}
+
+/** Read-only text of one entry inside the archive. The path header keeps
+ *  where-you-are honest; the note carries the presentation-data truth. */
+@Composable
+private fun ArchiveEntryBody(
+    path: String,
+    reading: com.docworkspace.app.net.ArchiveEntryTextDto?,
+    error: String?,
+    onBack: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .pressable(label = "Back to the archive contents", onClick = onBack)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DocIcon(DocIconKind.Back, DocColors.Accent, size = 15.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Archive contents",
+                style = MaterialTheme.typography.bodyMedium,
+                color = DocColors.Accent,
+            )
+        }
+        DividerLine()
+        Text(
+            breakingName(path),
+            style = MaterialTheme.typography.titleSmall,
+            color = DocColors.Foreground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+        )
+        DividerLine()
+        when {
+            error != null -> PreviewNotice(error)
+            reading == null -> PreviewNotice("Reading inside the archive…")
+            else -> {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    Text(
+                        reading.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DocColors.Foreground,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    )
+                    Text(
+                        buildString {
+                            append("Read-only inside the archive")
+                            if (reading.truncated) append(" · shortened here, the archive holds the rest")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DocColors.Muted,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -566,6 +637,52 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var pageLoading by remember(target.fileId) { mutableStateOf(false) }
     var textPreview by remember(target.fileId) { mutableStateOf<TextPreviewDto?>(null) }
     var archiveListing by remember(target.fileId) { mutableStateOf<ArchiveListingDto?>(null) }
+    var openEntryPath by remember(target.fileId) { mutableStateOf<String?>(null) }
+    var openEntryText by remember(target.fileId) { mutableStateOf<com.docworkspace.app.net.ArchiveEntryTextDto?>(null) }
+    var openEntryError by remember(target.fileId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(openEntryPath) {
+        val path = openEntryPath ?: return@LaunchedEffect
+        openEntryText = null
+        openEntryError = null
+        // The binary and size gates live here, not at the tap: this effect is
+        // the only honest decision point, so a reset can never bypass them.
+        // Binary bytes would render as noise — the same rule the viewer
+        // already holds for whole files.
+        if (!Capabilities.isText(Capabilities.forName(path))) {
+            openEntryError = "This entry is not text, so it cannot be read in place. Open the original archive instead."
+            return@LaunchedEffect
+        }
+        // Verified local bytes first, exactly like the listing itself: a
+        // pinned archive reads its entries with no PC at all.
+        val local = localFile
+        if (local != null) {
+            val read = withContext(Dispatchers.IO) { ZipListing.readEntryText(local, path) }
+            if (read != null) {
+                openEntryText = com.docworkspace.app.net.ArchiveEntryTextDto(
+                    ok = true,
+                    status = "ready",
+                    path = path,
+                    size = read.size,
+                    text = read.text,
+                    truncated = read.truncated,
+                )
+            } else {
+                openEntryError = "This entry could not be read inside the archive."
+            }
+        } else {
+            val result = withContext(Dispatchers.IO) { repo.archiveEntryText(target.fileId, path) }
+            result.onSuccess { dto ->
+                if (dto.status == "too_large") {
+                    openEntryError = "This entry is too large to read in place. Open the original archive instead."
+                } else {
+                    openEntryText = dto
+                }
+            }.onFailure { failure ->
+                openEntryError = failure.message ?: "The PC could not read this entry."
+            }
+        }
+    }
     var unsupportedFormat by remember(target.fileId) { mutableStateOf(false) }
     var streamTarget by remember(target.fileId) { mutableStateOf<Repository.StreamTarget?>(null) }
     var pinProgress by remember(target.fileId) { mutableStateOf<Float?>(null) }
@@ -1196,7 +1313,15 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         color = DocColors.Muted,
                     )
                 }
-                isArchive && archiveListing != null -> ArchiveBody(archiveListing!!)
+                isArchive && openEntryPath != null -> ArchiveEntryBody(
+                    path = openEntryPath!!,
+                    reading = openEntryText,
+                    error = openEntryError,
+                    onBack = { openEntryPath = null },
+                )
+                isArchive && archiveListing != null -> ArchiveBody(archiveListing!!) { item ->
+                    openEntryPath = item.path
+                }
                 isTextPreview && textPreview != null -> TextPreviewBody(textPreview!!, spreadsheet = capability == "spreadsheet")
                 capability == "image" && image != null -> ZoomableBitmap(
                     bitmap = image!!.bitmap,

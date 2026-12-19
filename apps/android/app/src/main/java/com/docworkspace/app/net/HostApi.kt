@@ -367,6 +367,14 @@ class HostApi(
         ArchiveListingDto::class.java,
     )
 
+    /** Read a single text entry inside a zip; presentation data, nothing extracted to disk. */
+    fun archiveEntryText(fileId: String, path: String): ArchiveEntryTextDto = ApiJson.decode(
+        "/v1/file/$fileId/archive-entry",
+        post("/v1/file/$fileId/archive-entry", gson.toJson(mapOf("path" to path))),
+        gson,
+        ArchiveEntryTextDto::class.java,
+    )
+
     /** Text the PC extracted during indexing; powers the in-app Office preview. */
     fun textPreview(fileId: String): TextPreviewDto = ApiJson.decode(
         "/v1/file/$fileId/text-preview",
