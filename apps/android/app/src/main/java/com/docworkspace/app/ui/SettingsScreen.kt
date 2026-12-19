@@ -328,15 +328,13 @@ fun SettingsScreen(controller: AppController) {
                                 style = MaterialTheme.typography.labelLarge,
                                 color = DocColors.Foreground,
                             )
-                            Text(
-                                if (controller.syncPaused) {
-                                    "Paused. Edits stay here until you resume."
-                                } else {
-                                    "Sends edits and checks the PC periodically in the background."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DocColors.Muted,
-                            )
+                            if (controller.syncPaused) {
+                                Text(
+                                    "Paused. Edits stay here until you resume.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DocColors.Muted,
+                                )
+                            }
                         }
                         Switch(
                             checked = !controller.syncPaused,
@@ -525,7 +523,7 @@ fun SettingsScreen(controller: AppController) {
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Preferred fallback order. A VPN can move private routes earlier. Every address must prove the same pinned certificate.",
+                            "A VPN can move private routes earlier. Every address must prove the same pinned certificate.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
