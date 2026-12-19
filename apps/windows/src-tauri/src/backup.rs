@@ -39,19 +39,16 @@ fn sqlite_immutable_uri(path: &Path) -> String {
 }
 
 fn open_index(path: &Path) -> Result<Connection> {
-    // Backup inspection must not create WAL/SHM sidecars inside the backup it
-    // is merely reading. Immutable URI mode is the SQLite contract for that.
+    // FTS5 integrity validation can write temporary bookkeeping even for a
+    // logical check, so validate a disposable writable copy first. Only after
+    // that proof do we open the backup itself immutably; the artifact being
+    // inspected must never gain WAL/SHM sidecars or verifier writes.
+    db::validate_index_file(path)?;
     let conn = Connection::open_with_flags(
         sqlite_immutable_uri(path),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )
     .with_context(|| format!("opening backup index {}", path.display()))?;
-    let integrity: String = conn
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .context("checking backup index integrity")?;
-    if integrity != "ok" {
-        anyhow::bail!("backup index integrity check failed: {integrity}");
-    }
     conn.query_row("SELECT COUNT(*) FROM roots", [], |_| Ok(()))
         .context("backup index does not contain the workspace schema")?;
     Ok(conn)
@@ -808,6 +805,10 @@ mod tests {
         let conn = Connection::open(&path).unwrap();
         conn.execute("CREATE TABLE roots (id TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL)", []).unwrap();
         conn.execute("INSERT INTO roots VALUES ('r', '/tmp', 'tmp', 1)", [])
+            .unwrap();
+        conn.execute("CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED)", [])
+            .unwrap();
+        conn.execute("INSERT INTO file_text VALUES ('f1', 'searchable text', 'OK')", [])
             .unwrap();
         conn.pragma_update(None, "journal_mode", "WAL").unwrap();
         drop(conn);

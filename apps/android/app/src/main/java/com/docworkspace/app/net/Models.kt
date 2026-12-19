@@ -61,6 +61,26 @@ data class RootDto(
     val canEdit: Boolean get() = accessMode == "EDIT" && !paused && !missing
 }
 
+data class BackupStateDto(
+    @SerializedName("enabled") val enabled: Boolean = false,
+    @SerializedName("configured") val configured: Boolean = false,
+    @SerializedName("directory_name") val directoryName: String? = null,
+    @SerializedName("interval_hours") val intervalHours: Long = 24,
+    @SerializedName("retention_count") val retentionCount: Long = 3,
+    @SerializedName("running") val running: Boolean = false,
+    @SerializedName("next_due_at") val nextDueAt: Long? = null,
+    @SerializedName("last_attempt_at") val lastAttemptAt: Long = 0,
+    @SerializedName("last_success_at") val lastSuccessAt: Long = 0,
+    @SerializedName("last_error_at") val lastErrorAt: Long = 0,
+    @SerializedName("last_error") val lastError: String? = null,
+    @SerializedName("last_warning") val lastWarning: String? = null,
+    @SerializedName("last_backup_name") val lastBackupName: String? = null,
+    @SerializedName("last_bytes") val lastBytes: Long = 0,
+    @SerializedName("documents") val documents: Long = 0,
+    @SerializedName("versions") val versions: Long = 0,
+    @SerializedName("settings_error") val settingsError: String? = null,
+)
+
 data class RootsResponse(
     // Raw field so a literal `"roots": null` degrades to an empty list instead
     // of a NullPointerException deep in the UI.

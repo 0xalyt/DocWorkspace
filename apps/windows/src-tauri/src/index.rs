@@ -314,6 +314,19 @@ pub fn device_can_access(root_id: &str, device_id: &str) -> bool {
     denied != 0
 }
 
+/// True when this device may change at least one active share. Host-wide
+/// maintenance actions use this as their privilege boundary; a view-only
+/// device must not consume PC resources by starting backup work.
+pub fn device_can_edit_anything(device_id: &str) -> bool {
+    list_roots()
+        .map(|roots| {
+            roots.iter().any(|root| {
+                device_can_access(&root.root_id, device_id) && root_edit_allowed(&root.root_id)
+            })
+        })
+        .unwrap_or(false)
+}
+
 /// Editing requires the resource itself to be in "View and edit" mode and
 /// active. Per-format editability is checked separately.
 pub fn root_edit_allowed(root_id: &str) -> bool {

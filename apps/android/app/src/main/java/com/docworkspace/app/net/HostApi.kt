@@ -159,6 +159,22 @@ class HostApi(
     fun roots(): List<RootDto> =
         ApiJson.decode("/v1/roots", get("/v1/roots"), gson, RootsResponse::class.java).roots
 
+    /** Host-wide automatic-backup assurance; paths are reduced to names by the PC. */
+    fun backupState(): BackupStateDto = ApiJson.decode(
+        "/v1/backup/state",
+        get("/v1/backup/state"),
+        gson,
+        BackupStateDto::class.java,
+    )
+
+    /** Starts a configured host backup; the returned state is progress, not completion. */
+    fun runBackupNow(): BackupStateDto = ApiJson.decode(
+        "/v1/backup/run",
+        post("/v1/backup/run", "{}"),
+        gson,
+        BackupStateDto::class.java,
+    )
+
     fun tree(rootId: String, dir: String, after: String? = null, limit: Int? = null): TreeResponse {
         var uri = "/v1/tree?root_id=${encode(rootId)}&dir=${encode(dir)}"
         if (after != null) uri += "&after=${encode(after)}"

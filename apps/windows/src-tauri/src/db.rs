@@ -601,7 +601,7 @@ pub fn staged_restore_path() -> PathBuf {
     data_dir().join("docworkspace.db.restore")
 }
 
-fn validate_index_file(path: &std::path::Path) -> Result<()> {
+pub(crate) fn validate_index_file(path: &std::path::Path) -> Result<()> {
     // FTS5 integrity validation needs a writable database even though it is
     // logically a check. Never give it the user's chosen backup file: validate
     // a disposable copy so the backup cannot gain journal/WAL side effects or

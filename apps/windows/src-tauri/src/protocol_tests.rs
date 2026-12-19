@@ -609,6 +609,33 @@ async fn host_protocol_end_to_end() {
         )
         .unwrap();
 
+    let backup_directory = db::data_dir().join("backup-target");
+    std::fs::create_dir_all(&backup_directory).unwrap();
+    let backup_path = backup_directory.join("DocWorkspace-backup-test");
+    std::fs::write(
+        db::data_dir().join("automatic-backup.json"),
+        serde_json::to_string_pretty(&json!({
+            "settings": {
+                "enabled": true,
+                "directory": backup_directory.to_string_lossy(),
+                "interval_hours": 24,
+                "retention_count": 3
+            },
+            "status": {
+                "last_attempt_at": 1_000,
+                "last_success_at": 2_000,
+                "last_error": format!("the backup folder {} is not writable", backup_directory.display()),
+                "last_warning": null,
+                "last_path": backup_path.to_string_lossy(),
+                "last_bytes": 128,
+                "documents": 2,
+                "versions": 3
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
     let router = server::router(server::AppState { port: 47821 });
 
     // Health is unauthenticated and advertises the protocol version.
@@ -685,6 +712,27 @@ async fn host_protocol_end_to_end() {
     assert_eq!(listed_root["paused"], false);
     assert_eq!(listed_root["missing"], false);
     assert_eq!(listed_root["recursive"], true);
+
+    let (status, _) = send(&router, request("GET", "/v1/backup/state", None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(&router, request("POST", "/v1/backup/run", None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = send(&router, request("GET", "/v1/backup/state", Some(&token), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], true);
+    assert_eq!(body["configured"], true);
+    assert_eq!(body["directory_name"], "backup-target");
+    assert_eq!(body["last_backup_name"], "DocWorkspace-backup-test");
+    assert_eq!(body["documents"], 2);
+    assert_eq!(body["versions"], 3);
+    assert!(body["last_error"].as_str().unwrap().contains("the backup folder"));
+    assert!(!body.to_string().contains(&backup_directory.to_string_lossy().to_string()));
+    // This fixture deliberately chooses a destination inside DocWorkspace's own
+    // data folder, so the run endpoint must refuse before claiming any work.
+    let (status, body) = send(&router, request("POST", "/v1/backup/run", Some(&token), None)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "BACKUP_NOT_READY");
+    let _ = std::fs::remove_file(db::data_dir().join("automatic-backup.json"));
 
     let (status, body) = send(
         &router,

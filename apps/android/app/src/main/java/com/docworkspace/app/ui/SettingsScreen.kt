@@ -52,6 +52,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.docworkspace.app.BuildConfig
+import com.docworkspace.app.core.BackupFacts
+import com.docworkspace.app.core.BackupStatusCopy
 import com.docworkspace.app.core.HostAddress
 import com.docworkspace.app.core.RemoteAccessGuide
 import com.docworkspace.app.core.RemoteAccessStep
@@ -60,9 +62,12 @@ import com.docworkspace.app.core.RouteQrParser
 import com.docworkspace.app.core.SyncIssueCopy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.Diagnostics
+import com.docworkspace.app.net.BackupStateDto
+import com.docworkspace.app.net.HostFailure
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -84,6 +89,10 @@ fun SettingsScreen(controller: AppController) {
     var addressDraft by remember { mutableStateOf("") }
     var confirmRemoveRoute by remember { mutableStateOf<String?>(null) }
     var showLicenses by remember { mutableStateOf(false) }
+    var backupState by remember { mutableStateOf<BackupStateDto?>(null) }
+    var backupLoading by remember { mutableStateOf(false) }
+    var backupProblem by remember { mutableStateOf<String?>(null) }
+    var backupActionBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val routeScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val scanned = result.contents?.let(RouteQrParser::parse)
@@ -127,6 +136,58 @@ fun SettingsScreen(controller: AppController) {
         }.getOrNull()
     }
     val host = controller.host
+    fun loadBackupState() {
+        if (host == null || backupLoading) return
+        backupLoading = true
+        scope.launch {
+            val result = controller.repo.backupState()
+            backupLoading = false
+            result.onSuccess {
+                backupState = it
+                backupProblem = null
+            }.onFailure { error ->
+                backupProblem = (error as? HostFailure)?.let { failure ->
+                    if (failure.action.isBlank()) failure.title else "${failure.title}. ${failure.action}"
+                } ?: "Backup state is unavailable while the PC cannot be reached."
+            }
+        }
+    }
+    fun runBackupNow() {
+        if (host == null || backupActionBusy) return
+        backupActionBusy = true
+        scope.launch {
+            val result = controller.repo.runBackupNow()
+            backupActionBusy = false
+            result.onSuccess {
+                backupState = it
+                backupProblem = null
+                controller.showTransient("Backup started on the PC", Tone.SUCCESS)
+            }.onFailure { error ->
+                val failure = error as? HostFailure
+                controller.setNotice(
+                    failure?.title ?: "Backup did not start",
+                    failure?.action ?: "Check the backup settings on the PC, then try again.",
+                    Tone.WARNING,
+                )
+            }
+        }
+    }
+    LaunchedEffect(host?.id, controller.connection) {
+        if (host != null && backupState == null && !backupLoading) loadBackupState()
+    }
+    LaunchedEffect(backupState?.running) {
+        if (backupState?.running == true) {
+            while (true) {
+                delay(4_000)
+                val result = controller.repo.backupState()
+                val next = result.getOrNull()
+                if (next == null) break
+                backupState = next
+                backupProblem = null
+                if (!next.running) break
+            }
+        }
+    }
     val syncDetailsRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(controller.syncDetailsFocusGeneration) {
         if (controller.syncDetailsFocusGeneration > 0) syncDetailsRequester.bringIntoView()
@@ -538,6 +599,134 @@ fun SettingsScreen(controller: AppController) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DocColors.Warning,
                             )
+                        }
+                    }
+                }
+            }
+
+            SectionLabel("PC protection", modifier = Modifier.padding(start = 0.dp, top = 10.dp, bottom = 0.dp))
+            CardSurface(padding = 0, flat = true) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Backups on the PC",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = DocColors.Foreground,
+                        )
+                        Spacer(Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    when {
+                        backupState == null && backupLoading -> Text(
+                            "Checking backup state…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
+                        )
+                        backupState == null -> Text(
+                            backupProblem ?: "Backup state has not been loaded yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (backupProblem == null) DocColors.Muted else DocColors.Warning,
+                        )
+                        else -> {
+                            val state = backupState!!
+                            val presentation = BackupStatusCopy.present(
+                                BackupFacts(
+                                    enabled = state.enabled,
+                                    configured = state.configured,
+                                    running = state.running,
+                                    nextDueAt = state.nextDueAt,
+                                    lastSuccessAt = state.lastSuccessAt,
+                                    lastErrorAt = state.lastErrorAt,
+                                    documents = state.documents,
+                                    versions = state.versions,
+                                ),
+                                now = System.currentTimeMillis(),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StatusDot(
+                                    when (presentation.tone) {
+                                        Tone.SUCCESS -> DocColors.Success
+                                        Tone.WARNING -> DocColors.Warning
+                                        Tone.DANGER -> DocColors.Danger
+                                        else -> DocColors.Muted
+                                    },
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    presentation.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = when (presentation.tone) {
+                                        Tone.SUCCESS -> DocColors.Success
+                                        Tone.WARNING -> DocColors.Warning
+                                        Tone.DANGER -> DocColors.Danger
+                                        else -> DocColors.Foreground
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                presentation.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                            val intervalText = if (state.intervalHours == 1L) "every hour" else "every ${state.intervalHours} hours"
+                            val retentionText = if (state.retentionCount == 1L) "keeps 1 copy" else "keeps ${state.retentionCount} copies"
+                            val facts = listOfNotNull(
+                                state.directoryName?.let { "Folder: $it" },
+                                if (state.configured) intervalText else null,
+                                if (state.configured) retentionText else null,
+                            ).joinToString(" · ")
+                            if (facts.isNotBlank()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    facts,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DocColors.Faint,
+                                )
+                            }
+                            state.settingsError?.let {
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    "Backup settings need attention on the PC.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DocColors.Warning,
+                                )
+                            }
+                            state.lastWarning?.let {
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DocColors.Warning,
+                                )
+                            }
+                            if (state.lastErrorAt > state.lastSuccessAt) {
+                                state.lastError?.let {
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(
+                                        it,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DocColors.Warning,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (state.configured && state.enabled) {
+                                    QuietButton(
+                                        if (state.running) "Running…" else if (backupActionBusy) "Starting…" else "Run now",
+                                        enabled = !state.running && !backupActionBusy,
+                                    ) { runBackupNow() }
+                                }
+                                QuietButton(
+                                    if (backupLoading) "Checking…" else "Refresh",
+                                    enabled = host != null && !backupLoading,
+                                ) { loadBackupState() }
+                            }
                         }
                     }
                 }

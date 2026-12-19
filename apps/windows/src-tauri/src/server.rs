@@ -173,6 +173,8 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/tree", get(tree))
         .route("/v1/folder-stats", get(folder_stats_route))
         .route("/v1/index-state", get(index_state))
+        .route("/v1/backup/state", get(backup_state))
+        .route("/v1/backup/run", post(run_backup_now))
         .route("/v1/files", get(all_files))
         .route("/v1/files/meta", post(file_meta_batch))
         .route("/v1/files/content-batch", post(file_content_batch))
@@ -405,6 +407,90 @@ async fn pair(State(state): State<AppState>, Json(body): Json<PairBody>) -> Resp
         "port": state.port,
     }))
     .into_response()
+}
+
+fn path_leaf(path: &str) -> Option<String> {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+}
+
+fn redact_backup_paths(text: &str, paths: &[String]) -> String {
+    let mut redacted = text.to_string();
+    for path in paths {
+        if !path.is_empty() {
+            redacted = redacted.replace(path, "the backup folder");
+        }
+    }
+    redacted
+}
+
+/// Host-wide backup assurance for a paired phone. Absolute host paths stay on
+/// the PC; the phone receives the folder name, schedule, counts, timing and a
+/// redacted failure reason rather than a location it cannot usefully open.
+async fn backup_state(headers: HeaderMap) -> Response {
+    if let Err(e) = authorize(&headers) {
+        return e.into_response();
+    }
+    Json(sanitized_backup_state()).into_response()
+}
+
+fn sanitized_backup_state() -> serde_json::Value {
+    let state = crate::auto_backup::state();
+    let directory = state.get("directory").and_then(|value| value.as_str()).unwrap_or("");
+    let last_path = state.get("last_path").and_then(|value| value.as_str()).unwrap_or("");
+    let raw_paths = [directory.to_string(), last_path.to_string()];
+    let configured = !directory.is_empty();
+    let error = state
+        .get("last_error")
+        .and_then(|value| value.as_str())
+        .map(|text| redact_backup_paths(text, &raw_paths));
+    let warning = state
+        .get("last_warning")
+        .and_then(|value| value.as_str())
+        .map(|text| redact_backup_paths(text, &raw_paths));
+    json!({
+        "enabled": state.get("enabled").and_then(|value| value.as_bool()).unwrap_or(false),
+        "configured": configured,
+        "directory_name": if configured { path_leaf(directory) } else { None },
+        "interval_hours": state.get("interval_hours").and_then(|value| value.as_i64()).unwrap_or(24),
+        "retention_count": state.get("retention_count").and_then(|value| value.as_i64()).unwrap_or(3),
+        "running": state.get("running").and_then(|value| value.as_bool()).unwrap_or(false),
+        "next_due_at": state.get("next_due_at").and_then(|value| value.as_i64()),
+        "last_attempt_at": state.get("last_attempt_at").and_then(|value| value.as_i64()).unwrap_or(0),
+        "last_success_at": state.get("last_success_at").and_then(|value| value.as_i64()).unwrap_or(0),
+        "last_error_at": state.get("last_error_at").and_then(|value| value.as_i64()).unwrap_or(0),
+        "last_error": error,
+        "last_warning": warning,
+        "last_backup_name": if last_path.is_empty() { None } else { path_leaf(last_path) },
+        "last_bytes": state.get("last_bytes").and_then(|value| value.as_i64()).unwrap_or(0),
+        "documents": state.get("documents").and_then(|value| value.as_i64()).unwrap_or(0),
+        "versions": state.get("versions").and_then(|value| value.as_i64()).unwrap_or(0),
+        "settings_error": state.get("settings_error").and_then(|value| value.as_str()),
+    })
+}
+
+/// Starts a configured backup in the host background. The response is the
+/// current state, not a false claim that a multi-minute copy already finished.
+async fn run_backup_now(headers: HeaderMap) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    if !index::device_can_edit_anything(&device) {
+        return ApiError::unavailable(
+            "READ_ONLY",
+            "this device can read files but cannot start backup work on the PC",
+        )
+        .into_response();
+    }
+    match crate::auto_backup::start_configured_backup_async() {
+        Ok(_) => Json(sanitized_backup_state()).into_response(),
+        Err(error) => ApiError::bad_request("BACKUP_NOT_READY", format!("{error:#}")).into_response(),
+    }
 }
 
 async fn roots(headers: HeaderMap) -> Response {

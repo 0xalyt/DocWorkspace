@@ -336,10 +336,7 @@ fn prune_retention(directory: &Path, keep: i64) -> Result<usize> {
     prune_retention_with_host(directory, keep, &identity::get().host_id)
 }
 
-pub fn run_configured_backup() -> Result<serde_json::Value> {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        anyhow::bail!("an automatic workspace backup is already running");
-    }
+fn run_configured_backup_claimed() -> Result<serde_json::Value> {
     let _running = RunningGuard;
     let store = load_store();
     if !store.settings.enabled {
@@ -412,6 +409,38 @@ pub fn run_configured_backup() -> Result<serde_json::Value> {
             Err(error)
         }
     }
+}
+
+pub fn run_configured_backup() -> Result<serde_json::Value> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        anyhow::bail!("an automatic workspace backup is already running");
+    }
+    run_configured_backup_claimed()
+}
+
+/// Start a user-requested backup without holding a network request open for a
+/// multi-minute copy. The same atomic claim governs scheduler and manual runs.
+pub fn start_configured_backup_async() -> Result<serde_json::Value> {
+    let settings = load_store().settings;
+    if !settings.enabled {
+        anyhow::bail!("automatic backups are paused");
+    }
+    let directory = settings
+        .directory
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("choose a backup folder first"))?;
+    // Reject an unusable destination before claiming the run: a network caller
+    // must not receive even a momentary "running" state for work that cannot start.
+    validate_destination(Path::new(directory))?;
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        anyhow::bail!("an automatic workspace backup is already running");
+    }
+    thread::spawn(|| {
+        if let Err(error) = run_configured_backup_claimed() {
+            crate::diag_eprintln!("[backup] requested workspace backup failed: {error:#}");
+        }
+    });
+    Ok(state())
 }
 
 fn scheduler_loop() {
