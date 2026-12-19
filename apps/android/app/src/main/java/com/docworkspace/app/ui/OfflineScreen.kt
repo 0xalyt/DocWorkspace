@@ -589,11 +589,12 @@ fun OfflineScreen(controller: AppController) {
                             busy = busy,
                             onOpen = {
                                 val capability = Capabilities.forName(entry.name)
-                                // Read-only formats belong in the viewer: the
-                                // editor would render binary bytes as text.
-                                if (Capabilities.canViewInApp(capability) ||
-                                    Capabilities.canTextPreview(entry.name, entry.size)
-                                ) {
+                                // Only editable text belongs in the editor;
+                                // everything else opens in the viewer, which
+                                // renders what it can and says honestly what
+                                // it cannot. The editor would render binary
+                                // bytes as document text.
+                                if (!Capabilities.isText(capability)) {
                                     controller.openViewer(
                                         ViewerTarget(
                                             fileId = entry.fileId,
