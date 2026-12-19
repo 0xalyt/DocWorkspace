@@ -411,6 +411,7 @@ private fun BrowseCard(
     selectionMode: Boolean,
     onClick: () -> Unit,
     onDetails: () -> Unit,
+    onToggleSelect: (() -> Unit)?,
 ) {
     val capability = Capabilities.resolve(entry.capability, entry.name)
     val thumb = rememberEntryThumb(entry, repo)
@@ -423,7 +424,7 @@ private fun BrowseCard(
             .background(if (selected) DocColors.AccentSoft else androidx.compose.ui.graphics.Color.Transparent)
             .pressable(
                 label = if (selectionMode) "Select ${entry.name}" else "Open ${entry.name}",
-                onLongClick = onDetails,
+                onLongClick = onToggleSelect,
                 onClick = onClick,
             )
             .padding(horizontal = 8.dp, vertical = 9.dp),
@@ -458,7 +459,7 @@ private fun BrowseCard(
             if (offlinePrepared) {
                 Box(
                     Modifier
-                        .align(Alignment.TopEnd)
+                        .align(Alignment.TopStart)
                         .padding(5.dp)
                         .size(16.dp)
                         .clip(RoundedCornerShape(999.dp))
@@ -467,6 +468,21 @@ private fun BrowseCard(
                 ) {
                     DocIcon(DocIconKind.Check, DocColors.Accent, size = 10.dp, strokeWidth = 2f)
                 }
+            }
+            // Rows carry their details on a trailing affordance; cards carry it
+            // here, top-end of the face, so long-press can mean select exactly
+            // as it does in the list.
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .semantics { contentDescription = "Details for ${entry.name}" }
+                    .pressable(label = "Details for ${entry.name}", onClick = onDetails),
+                contentAlignment = Alignment.Center,
+            ) {
+                DocIcon(DocIconKind.More, DocColors.Faint, size = 14.dp)
             }
         }
         Spacer(Modifier.height(7.dp))
@@ -3068,6 +3084,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             selectionMode = selectionMode,
                             onClick = openEntry,
                             onDetails = { openDetails(entry) },
+                            onToggleSelect = if (entry.missing) null else {
+                                { toggleSelection(entry) }
+                            },
                         )
                     } else {
                         BrowseRow(
