@@ -328,39 +328,6 @@ function DetailsTextPreview({ entry }: { entry: Entry }) {
 
 /** Full in-workspace image viewing. The large preview is still derived and
  * hash-checked; opening the original in another app remains an explicit action. */
-/** Rows of cells parsed from extraction's tab-separated spreadsheet shape.
- *  Ragged rows are padded so every row lines up; trailing empty rows drop.
- *  Multi-sheet workbooks separate sheets with the extractor's marker line
- *  (control byte 0x01 + the sheet name), rendered here as section captions. */
-type SheetSection = { title: string | null; rows: string[][] };
-
-function parseSpreadsheetSections(text: string): SheetSection[] | null {
-  const lines = text.replace(/\n+$/, '').split('\n');
-  if (!lines.some((line) => line.includes('\t'))) return null;
-  const sections: SheetSection[] = [];
-  let title: string | null = null;
-  let current: string[][] = [];
-  const flush = () => {
-    if (current.length === 0) return;
-    const width = Math.max(...current.map((row) => row.length));
-    sections.push({
-      title,
-      rows: current.map((row) => [...row, ...Array<string>(width - row.length).fill('')]),
-    });
-    current = [];
-  };
-  for (const line of lines) {
-    if (line.startsWith('\u0001')) {
-      flush();
-      title = line.slice(1);
-      continue;
-    }
-    current.push(line.split('\t'));
-  }
-  flush();
-  return sections.length > 0 ? sections : null;
-}
-
 function DocumentReaderDialog({
   entry,
   onClose,
@@ -434,27 +401,31 @@ function DocumentReaderDialog({
       ) : state.phase === 'ready' ? (
         <>
           <div className="document-reader-body">
-            {entry.capability === 'spreadsheet' && parseSpreadsheetSections(state.text) ? (
-              parseSpreadsheetSections(state.text)!.map((section, sectionIndex) => (
+            {parseTextSections(state.text, entry.capability === 'spreadsheet') ? (
+              parseTextSections(state.text, entry.capability === 'spreadsheet')!.map((section, sectionIndex) => (
                 <div key={sectionIndex} className="sheet-section">
                   {section.title ? <span className="eyebrow sheet-title">{section.title}</span> : null}
-                  <table className="sheet-table">
-                    <tbody>
-                      {section.rows.map((row, rowIndex) => (
-                        <tr key={rowIndex}>
-                          {row.map((cell, cellIndex) =>
-                            rowIndex === 0 ? (
-                              <th key={cellIndex} scope="col">
-                                {cell}
-                              </th>
-                            ) : (
-                              <td key={cellIndex}>{cell}</td>
-                            ),
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  {section.tabular ? (
+                    <table className="sheet-table">
+                      <tbody>
+                        {section.rows.map((row, rowIndex) => (
+                          <tr key={rowIndex}>
+                            {row.map((cell, cellIndex) =>
+                              rowIndex === 0 ? (
+                                <th key={cellIndex} scope="col">
+                                  {cell}
+                                </th>
+                              ) : (
+                                <td key={cellIndex}>{cell}</td>
+                              ),
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <pre>{section.lines.join('\n')}</pre>
+                  )}
                 </div>
               ))
             ) : (
@@ -509,6 +480,51 @@ function StructuredDocumentText({ text, structure }: { text: string; structure: 
       })}
     </div>
   );
+}
+
+/** Sections separated by the extractor's marker line (control byte 0x01 +
+ * a caption): workbook sheets, and now slides, notes and comments in decks.
+ * A section whose rows carry tab cells renders as a table; a text section
+ * reads as text. Returns null when no marker exists at all. */
+type TextSection = { title: string | null; tabular: boolean; rows: string[][]; lines: string[] };
+
+function parseTextSections(text: string, tabularFallback: boolean): TextSection[] | null {
+  // Single-sheet workbooks carry no marker at all; they still read as a
+  // table when the caller knows the format is a spreadsheet.
+  if (!text.includes('\u0001')) {
+    if (!tabularFallback || !text.includes('\t')) return null;
+  }
+  const lines = text.replace(/\n+$/, '').split('\n');
+  const sections: TextSection[] = [];
+  let title: string | null = null;
+  let current: string[] = [];
+  const flush = () => {
+    const meaningful = current.filter((line) => line.trim().length > 0);
+    if (meaningful.length === 0) {
+      current = [];
+      return;
+    }
+    const rows = meaningful.map((line) => line.split('\t'));
+    const width = Math.max(...rows.map((row) => row.length));
+    const tabular = rows.some((row) => row.length > 1);
+    sections.push({
+      title,
+      tabular,
+      rows: rows.map((row) => [...row, ...Array(width - row.length).fill('')]),
+      lines: meaningful,
+    });
+    current = [];
+  };
+  for (const line of lines) {
+    if (line.startsWith('\u0001')) {
+      flush();
+      title = line.slice(1);
+      continue;
+    }
+    current.push(line);
+  }
+  flush();
+  return sections.length > 0 ? sections : null;
 }
 
 /** Read-only browsing of a zip archive. The listing is what the archive

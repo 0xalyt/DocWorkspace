@@ -243,8 +243,37 @@ private fun TextPreviewBody(preview: TextPreviewDto, spreadsheet: Boolean = fals
     ) {
         when (preview.status) {
             "ready" -> {
+                // Marked sections (slides, sheets with captions, speaker notes)
+                // read as titled blocks; inside one, tab-carrying rows still form
+                // a table and plain lines read as text. Unmarked spreadsheets
+                // keep their original single-table path.
+                val markedSections = remember(preview.text) { com.docworkspace.app.core.SpreadsheetRows.parseMarkedSections(preview.text) }
                 val sections = if (spreadsheet) com.docworkspace.app.core.SpreadsheetRows.parseSections(preview.text) else null
-                if (sections != null) {
+                if (markedSections != null) {
+                    markedSections.forEach { section ->
+                        if (section.title != null) {
+                            Text(
+                                section.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = DocColors.Foreground,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+                        val rows = section.lines.map { it.split('\t') }
+                        if (rows.any { it.size > 1 }) {
+                            val width = rows.maxOf { it.size }
+                            SpreadsheetTable(rows.map { row -> row + List(width - row.size) { "" } })
+                        } else {
+                            section.lines.forEach { line ->
+                                Text(
+                                    line,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DocColors.Foreground,
+                                )
+                            }
+                        }
+                    }
+                } else if (sections != null) {
                     sections.forEach { section ->
                         if (section.title != null) {
                             Text(

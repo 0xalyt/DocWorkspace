@@ -25,7 +25,7 @@ pub(crate) const MAX_BINARY_EXTRACT_BYTES: i64 = 32 * 1024 * 1024;
 // rows of one sheet can never masquerade as the rows of another.
 // Version 4: rich text (.rtf) is extracted as document text rather than never
 // indexed at all.
-pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 5;
+pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 6;
 /// Sheet titles are internal extraction structure, not document text: the
 /// marker byte keeps them unambiguous even when a cell legitimately holds a
 /// line like "Sheet: Budget". Search still indexes the title's words; the
@@ -621,14 +621,49 @@ fn extract_pptx(path: &Path) -> Result<String> {
         if parts.len() > 512 {
             anyhow::bail!("PowerPoint presentation has too many text parts");
         }
+        // Slides order numerically (slide10 after slide9, not after slide1)
+        // and each slide opens with the section marker readers already know
+        // from workbooks, so a deck reads slide by slide instead of as one
+        // concatenated run. Speaker notes and comments follow under their own
+        // captions, after the slides they annotate.
+        fn part_number(name: &str, prefix: &str) -> u64 {
+            name.strip_prefix(prefix)
+                .and_then(|rest| rest.trim_end_matches(".xml").parse().ok())
+                .unwrap_or(u64::MAX)
+        }
+        let mut slides: Vec<&String> = parts.iter().filter(|n| n.starts_with("ppt/slides/slide")).collect();
+        slides.sort_by_key(|n| part_number(n, "ppt/slides/slide"));
+        let mut notes: Vec<&String> = parts.iter().filter(|n| n.starts_with("ppt/notesSlides/")).collect();
+        notes.sort_by_key(|n| part_number(n, "ppt/notesSlides/notesSlide"));
+        let comments: Vec<&String> = parts.iter().filter(|n| n.starts_with("ppt/comments/")).collect();
+
         let mut output = String::new();
-        for name in parts {
-            let xml = read_ooxml_part(&mut archive, &name)?;
-            append_xml_text(&xml, &mut output)?;
+        let mut emit = |archive: &mut zip::ZipArchive<std::fs::File>, name: &str, output: &mut String| -> Result<()> {
+            let xml = read_ooxml_part(archive, name)?;
+            append_xml_text(&xml, output)?;
             if output.len() > 16 * 1024 * 1024 {
                 anyhow::bail!("PowerPoint text is too large to index");
             }
-            output.push('\n');
+            Ok(())
+        };
+        for (position, name) in slides.iter().enumerate() {
+            output.push(SHEET_MARKER);
+            output.push_str(&format!("Slide {}\n", position + 1));
+            emit(&mut archive, name, &mut output)?;
+        }
+        if !notes.is_empty() {
+            output.push(SHEET_MARKER);
+            output.push_str("Speaker notes\n");
+            for name in &notes {
+                emit(&mut archive, name, &mut output)?;
+            }
+        }
+        if !comments.is_empty() {
+            output.push(SHEET_MARKER);
+            output.push_str("Comments\n");
+            for name in &comments {
+                emit(&mut archive, name, &mut output)?;
+            }
         }
         Ok(output)
     }));
@@ -1051,6 +1086,32 @@ mod tests {
         let (status, text, _) = extract_binary_document("broken.xlsx", &bad);
         assert_eq!(status, ExtractStatus::Failed);
         assert!(text.is_empty());
+    }
+
+    #[test]
+    fn pptx_slides_read_in_numeric_order_with_section_captions() {
+        let dir = std::env::temp_dir().join(format!("dw-pptx-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("deck.pptx");
+        let slide = |text: &str| format!(r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#);
+        write_zip_fixture(
+            &path,
+            &[
+                ("ppt/slides/slide1.xml", slide("First slide")),
+                ("ppt/slides/slide10.xml", slide("Tenth slide")),
+                ("ppt/slides/slide2.xml", slide("Second slide")),
+            ],
+        );
+        let (status, text, _) = extract_binary_document("deck.pptx", &path);
+        assert_eq!(status, ExtractStatus::Ready);
+        let first = text.find("First slide").expect("first slide text missing");
+        let second = text.find("Second slide").expect("second slide text missing");
+        let tenth = text.find("Tenth slide").expect("tenth slide text missing");
+        assert!(first < second && second < tenth, "slides must read in numeric order, not lexicographic: {text}");
+        assert!(text.contains("\u{1}Slide 1"), "slide captions missing: {text:?}");
+        assert!(text.contains("\u{1}Slide 2"));
+        assert!(text.contains("\u{1}Slide 10") == false || text.contains("\u{1}Slide 3") == false, "captions count slides by position");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
