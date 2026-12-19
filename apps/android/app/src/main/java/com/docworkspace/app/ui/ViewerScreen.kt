@@ -285,13 +285,18 @@ private fun TextPreviewBody(preview: TextPreviewDto, spreadsheet: Boolean = fals
 @Composable
 private fun SpreadsheetTable(rows: List<List<String>>) {
     val cellWidth = 132.dp
+    val columns = rows.maxOf { it.size }.coerceAtLeast(1)
+    // Inside a horizontal scroll the width constraint is unbounded, so a
+    // fillMaxWidth hairline collapses to nothing. Every row and rule gets the
+    // table's real width instead — this is why the grid lines were invisible.
+    val tableWidth = cellWidth * columns
     Column(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
     ) {
         rows.forEachIndexed { rowIndex, row ->
-            Row {
+            Row(Modifier.width(tableWidth)) {
                 row.forEach { cell ->
                     Text(
                         cell,
@@ -306,7 +311,7 @@ private fun SpreadsheetTable(rows: List<List<String>>) {
                     )
                 }
             }
-            DividerLine()
+            Box(Modifier.width(tableWidth).height(1.dp).background(DocColors.Border))
         }
     }
 }
