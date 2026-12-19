@@ -1045,6 +1045,14 @@ button.status-pill {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .selection-bar {
+    grid-column: 1;
+  }
+
+  .workspace .files-panel {
+    grid-column: 1;
+  }
 }
 
 .roots {
