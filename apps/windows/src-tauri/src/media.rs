@@ -28,6 +28,7 @@ pub fn mime_for(name: &str) -> &'static str {
         "opus" => "audio/opus",
         "wav" => "audio/wav",
         "flac" => "audio/flac",
+        "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
 }
@@ -43,8 +44,8 @@ pub fn read_indexed_media(file_id: &str) -> Result<MediaRead, String> {
         return Err("This file was deleted or moved.".to_string());
     }
     let capability = index::capability_for(&file.name);
-    if capability != "video" && capability != "audio" {
-        return Err("This file is not video or audio.".to_string());
+    if capability != "video" && capability != "audio" && capability != "pdf" {
+        return Err("This file is not video, audio or a PDF.".to_string());
     }
     if file.size as u64 > MAX_IN_APP_MEDIA_BYTES {
         return Ok(MediaRead::TooLarge { size: file.size as u64 });
