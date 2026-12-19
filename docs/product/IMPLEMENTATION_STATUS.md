@@ -51,7 +51,7 @@ Canonical architecture documents already present and still relevant:
 | Background sync | **Partial** | WorkManager plus expedited network-transition requests are implemented honestly. Android still controls background timing. |
 | Diagnostics/support | **Verified locally** | Windows and Android redacted diagnostics exports require user review/action and do not upload automatically. |
 | Accessibility/responsive UX | **Partial** | Light/dark, narrow layouts, enlarged-text fixes through 2× emulator inspection, keyboard/focus work and semantic labels exist. Full WCAG/screen-reader/localization certification is not done. |
-| Release readiness | **Partial** | Android release signing configuration fails loudly without a key, and a throwaway local key successfully built signed APK/AAB artifacts that installed, paired and connected on the emulator. Windows builds exist conceptually. No production upload key, signed store submission, updater, notarization/Authenticode, privacy policy or final store assets here. |
+| Release readiness | **Partial** | Android release signing configuration fails loudly without a key; the signed artifact is R8/resource-shrunk with runtime-proofed keep rules, and a throwaway local key successfully built signed APK/AAB artifacts that installed, paired, browsed, edited, synced and played media on the emulator. Windows builds exist conceptually. No production upload key, signed store submission, updater, notarization/Authenticode, privacy policy or final store assets here. |
 
 ## 3. Explicit state machines now in force
 
