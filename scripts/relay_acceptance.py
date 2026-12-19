@@ -10,6 +10,7 @@ evidence-graded summary: nothing here is claimed beyond what ran.
 Usage: python3 scripts/relay_acceptance.py
 Requires: cargo build --release in apps/windows/src-tauri and apps/relay first.
 """
+import base64
 import hashlib
 import json
 import os
@@ -269,6 +270,59 @@ def main():
                 check("relay tunnel: unauthenticated request is refused (401)", b"401" in data[:120], "")
             except Exception as e:
                 check("relay tunnel: unauthenticated request is refused (401)", False, e)
+
+        # 5c. A write through the tunnel: reads were never the risk — an op
+        #     must survive the splice in both directions and land on disk.
+        if token:
+            try:
+                data, _ = tls_request(relay_sock(fingerprint), "/v1/files?root_id=root-acc", token=token)
+                files = json.loads(body_of(data).decode() or "{}")
+                entries = files.get("entries") or files.get("files") or []
+                target = next((e for e in entries if e.get("rel_path", "").endswith("brief.txt")), None)
+                if target is None and entries:
+                    target = entries[0]
+                if target is None:
+                    check("relay tunnel: write op lands on disk", False, "no files listed")
+                else:
+                    op = {
+                        "op_id": "acc-op-write-1",
+                        "file_id": target.get("file_id") or target.get("id"),
+                        "base_rev": target.get("rev"),
+                        "kind": "replace_content",
+                        "content_b64": base64.b64encode(b"written through the relay tunnel\n").decode(),
+                    }
+                    payload = b"written through the relay tunnel\n"
+                    op["content_b64"] = base64.b64encode(payload).decode()
+                    body = json.dumps(op).encode()
+                    ctx = tls_context()
+                    s = ctx.wrap_socket(relay_sock(fingerprint), server_hostname="localhost")
+                    req = (
+                        "POST /v1/ops HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                        f"Authorization: Bearer {token}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                    ).encode() + body
+                    s.sendall(req)
+                    resp = b""
+                    while True:
+                        chunk = s.recv(4096)
+                        if not chunk:
+                            break
+                        resp += chunk
+                    s.close()
+                    outcome = json.loads(body_of(resp).decode() or "{}")
+                    disk = (DOCS / target.get("rel_path", "brief.txt").split("/")[-1])
+                    # rel_path may be nested; find the real file under DOCS
+                    written = None
+                    for path in DOCS.rglob("*"):
+                        if path.is_file() and path.name == target.get("rel_path", "").split("/")[-1]:
+                            written = path.read_bytes()
+                            break
+                    check(
+                        "relay tunnel: write op lands on disk",
+                        outcome.get("status") == "APPLIED" and written == payload,
+                        "op " + str(outcome.get("status")) + ", disk " + ("matches" if written == payload else "differs"),
+                    )
+            except Exception as e:
+                check("relay tunnel: write op lands on disk", False, e)
 
         # 6. Burst: six concurrent joins held simultaneously — the shape that
         #    starved the first pool design.
