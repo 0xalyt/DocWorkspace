@@ -1352,124 +1352,98 @@ export function Settings({ host, notify, onChanged }: Props) {
       </div>
 
       {folderDraft ? (
-        <div
-          className="dialog-backdrop"
-          role="presentation"
-          onClick={() => {
+        <Dialog
+          title={`Add ${folderDraft.length === 1 ? 'folder' : `${folderDraft.length} folders`}`}
+          onClose={() => {
             if (!busy) setFolderDraft(null);
           }}
-        >
-          <div
-            className="dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="folder-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 id="folder-title">
-              Add {folderDraft.length === 1 ? 'folder' : `${folderDraft.length} folders`}
-            </h2>
-            <p className="small muted">
-              {folderDraft.length === 1 ? (
-                <span className="mono">{folderDraft[0]}</span>
-              ) : (
-                <span className="mono">{folderDraft.map((p) => p.split(/[\\/]/).pop()).join(', ')}</span>
-              )}
-            </p>
-            <label className="check-row" style={{ marginTop: 14, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={recursive}
-                onChange={(event) => setRecursive(event.target.checked)}
-              />
-              <span>
-                <strong>Include nested folders</strong>
-                <span className="small faint" style={{ display: 'block' }}>
-                  {recursive
-                    ? 'Every file in every subfolder is indexed and readable by trusted devices.'
-                    : 'Only files directly inside the chosen folder are indexed.'}
-                </span>
-              </span>
-            </label>
-            <p className="small faint" style={{ marginTop: 12 }}>
-              The parent folder, other drives and everything outside this choice stay unauthorized.
-            </p>
-            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 18 }}>
+          actions={
+            <>
               <button className="btn btn-ghost" onClick={() => setFolderDraft(null)} disabled={busy}>
                 Cancel
               </button>
               <button className="btn btn-primary" onClick={() => void commitFolders()} disabled={busy}>
                 {busy ? 'Indexing…' : 'Approve'}
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="small muted">
+            {folderDraft.length === 1 ? (
+              <span className="mono">{folderDraft[0]}</span>
+            ) : (
+              <span className="mono">{folderDraft.map((p) => p.split(/[\/]/).pop()).join(', ')}</span>
+            )}
+          </p>
+          <label className="check-row" style={{ marginTop: 14, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={recursive}
+              onChange={(event) => setRecursive(event.target.checked)}
+            />
+            <span>
+              <strong>Include nested folders</strong>
+              <span className="small faint" style={{ display: 'block' }}>
+                {recursive
+                  ? 'Every file in every subfolder is indexed and readable by trusted devices.'
+                  : 'Only files directly inside the chosen folder are indexed.'}
+              </span>
+            </span>
+          </label>
+          <p className="small faint" style={{ marginTop: 12 }}>
+            The parent folder, other drives and everything outside this choice stay unauthorized.
+          </p>
+        </Dialog>
       ) : null}
 
       {confirmRemove ? (
-        <div
-          className="dialog-backdrop"
-          role="presentation"
-          onClick={() => {
+        <Dialog
+          role="alertdialog"
+          title={`Remove ${confirmRemove.length === 1 ? 'this approval' : `${confirmRemove.length} approvals`}?`}
+          onClose={() => {
             if (!busy) setConfirmRemove(null);
           }}
-        >
-          <div
-            className="dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="remove-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 id="remove-title">
-              Remove {confirmRemove.length === 1 ? 'this approval' : `${confirmRemove.length} approvals`}?
-            </h2>
-            <p className="small muted">
-              Trusted devices will no longer see this content on the phone. Files on this PC are not
-              deleted, and locally kept drafts stay on the phone until you remove them.
-            </p>
-            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 18 }}>
+          actions={
+            <>
               <button className="btn btn-ghost" onClick={() => setConfirmRemove(null)} disabled={busy}>
                 Keep access
               </button>
               <button className="btn btn-danger" onClick={() => void removeSelected(confirmRemove)} disabled={busy}>
                 {busy ? 'Removing…' : 'Remove access'}
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="small muted">
+            Trusted devices will no longer see this content on the phone. Files on this PC are not
+            deleted, and locally kept drafts stay on the phone until you remove them.
+          </p>
+        </Dialog>
       ) : null}
 
       {confirmAccess ? (
-        <div
-          className="dialog-backdrop"
-          role="presentation"
-          onClick={() => {
+        <Dialog
+          role="alertdialog"
+          title={`Switch “${confirmAccess.root.name}” to View only?`}
+          onClose={() => {
             if (!busy) setConfirmAccess(null);
           }}
-        >
-          <div
-            className="dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="access-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 id="access-title">Switch “{confirmAccess.root.name}” to View only?</h2>
-            <p className="small muted">
-              Trusted devices can still open it, but the PC will refuse new edits. A draft already on
-              the phone is preserved and marked as waiting; nothing is deleted.
-            </p>
-            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 18 }}>
+          actions={
+            <>
               <button className="btn btn-ghost" onClick={() => setConfirmAccess(null)} disabled={busy}>
                 Cancel
               </button>
               <button className="btn btn-primary" onClick={() => void applyAccess()} disabled={busy}>
                 {busy ? 'Applying…' : 'Make View only'}
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="small muted">
+            Trusted devices can still open it, but the PC will refuse new edits. A draft already on
+            the phone is preserved and marked as waiting; nothing is deleted.
+          </p>
+        </Dialog>
       ) : null}
 
       {workspaceBackup ? (
@@ -1545,62 +1519,50 @@ export function Settings({ host, notify, onChanged }: Props) {
       ) : null}
 
       {deviceRoot ? (
-        <div
-          className="dialog-backdrop"
-          role="presentation"
-          onClick={() => {
-            setDeviceRoot(null);
-          }}
+        <Dialog
+          title={`Devices that can read “${deviceRoot.name}”`}
+          onClose={() => setDeviceRoot(null)}
+          actions={
+            <button className="btn" onClick={() => setDeviceRoot(null)}>
+              Done
+            </button>
+          }
         >
-          <div
-            className="dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="devices-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 id="devices-title">Devices that can read “{deviceRoot.name}”</h2>
-            <p className="small muted">
-              Every paired device starts with access. Turn one off to block it without revoking the
-              pairing.
+          <p className="small muted">
+            Every paired device starts with access. Turn one off to block it without revoking the
+            pairing.
+          </p>
+          {devices === null ? (
+            <SkeletonRows rows={2} />
+          ) : devices.length === 0 ? (
+            <p className="small faint" style={{ marginTop: 12 }}>
+              No devices are paired yet. Pair a phone from Devices to grant access.
             </p>
-            {devices === null ? (
-              <SkeletonRows rows={2} />
-            ) : devices.length === 0 ? (
-              <p className="small faint" style={{ marginTop: 12 }}>
-                No devices are paired yet. Pair a phone from Devices to grant access.
-              </p>
-            ) : (
-              <div className="list" style={{ marginTop: 10 }}>
-                {devices.map((device) => (
-                  <div key={device.device_id} className="list-item" style={{ cursor: 'default' }}>
-                    <span className="item-main">
-                      <span className="item-title">
-                        {device.name}
-                        {device.revoked ? <Badge tone="danger">Revoked</Badge> : null}
-                      </span>
-                      <span className="item-sub">
-                        {device.allowed ? 'Can read this resource' : 'Blocked for this resource'}
-                      </span>
+          ) : (
+            <div className="list" style={{ marginTop: 10 }}>
+              {devices.map((device) => (
+                <div key={device.device_id} className="list-item" style={{ cursor: 'default' }}>
+                  <span className="item-main">
+                    <span className="item-title">
+                      {device.name}
+                      {device.revoked ? <Badge tone="danger">Revoked</Badge> : null}
                     </span>
-                    <button
-                      className="btn btn-sm"
-                      disabled={device.revoked}
-                      onClick={() => void toggleDevice(device)}
-                    >
-                      {device.allowed ? 'Block' : 'Allow'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-              <button className="btn" onClick={() => setDeviceRoot(null)}>
-                Done
-              </button>
+                    <span className="item-sub">
+                      {device.allowed ? 'Can read this resource' : 'Blocked for this resource'}
+                    </span>
+                  </span>
+                  <button
+                    className="btn btn-sm"
+                    disabled={device.revoked}
+                    onClick={() => void toggleDevice(device)}
+                  >
+                    {device.allowed ? 'Block' : 'Allow'}
+                  </button>
+                </div>
+              ))}
             </div>
-          </div>
-        </div>
+          )}
+        </Dialog>
       ) : null}
     </div>
   );
