@@ -4527,11 +4527,15 @@ private fun BrowseRow(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                // A cache hit is an implementation detail, not a state of the
+                // document: the copy can evaporate with cache pressure, so
+                // badging it blue oversells what the user actually has. States
+                // the user chose (pinned) or must act on keep their pills.
                 if (state != null &&
                     state != DocState.REMOTE &&
+                    state != DocState.CACHED &&
                     state != DocState.OFFLINE_PREPARED &&
-                    state != DocState.RECONCILED_WITH_HOST &&
-                    (!narrowWidth || state != DocState.CACHED)
+                    state != DocState.RECONCILED_WITH_HOST
                 ) {
                     Spacer(Modifier.width(8.dp))
                     StatusPill(state)
