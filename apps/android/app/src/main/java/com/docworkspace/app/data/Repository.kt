@@ -52,6 +52,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.Files as NioFiles
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
@@ -924,8 +927,13 @@ class Repository(
 
     /** Bytes that are present with the byte count recorded for that copy. */
     private fun completeLocalCopy(path: String, size: Long): Boolean {
-        val file = File(path)
-        return file.isFile && (size < 0 || file.length() == size)
+        // One metadata probe carries both type and size. Checking length alone
+        // would wrongly accept a directory whose directory-entry size happens
+        // to match the document length.
+        val attrs = runCatching {
+            NioFiles.readAttributes(File(path).toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        }.getOrNull() ?: return false
+        return attrs.isRegularFile && (size < 0 || attrs.size() == size)
     }
 
     private fun completeLocalCopy(entry: CacheEntry): Boolean = completeLocalCopy(entry.localPath, entry.size)
@@ -1093,7 +1101,12 @@ class Repository(
 
     /** Reactive offline-ready count: database changes trigger the scan, but only complete bytes count. */
     fun pinnedCountFlow(): Flow<Int> = db.cacheDao().observePinnedCount().map {
-        db.cacheDao().pinnedCopyLocations().count { copy -> completeLocalCopy(copy.localPath, copy.size) }
+        // The filesystem scan belongs off the collector thread. Home collects
+        // this flow on the main scope; checking thousands of protected copies
+        // there would freeze startup just to produce one number.
+        withContext(Dispatchers.IO) {
+            db.cacheDao().pinnedCopyLocations().count { copy -> completeLocalCopy(copy.localPath, copy.size) }
+        }
     }
 
     data class PrepareResult(val success: Boolean, val message: String?, val pinned: Boolean)

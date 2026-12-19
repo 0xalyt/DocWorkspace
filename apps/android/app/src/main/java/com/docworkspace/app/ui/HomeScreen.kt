@@ -51,6 +51,8 @@ import com.docworkspace.app.core.Tone
 import com.docworkspace.app.data.CacheEntry
 import com.docworkspace.app.net.RootDto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,11 +84,20 @@ fun HomeScreen(controller: AppController) {
         // Local continuation is useful before any network route answers. Show
         // the last confirmed shares and recent verified copies first, then
         // replace only the share evidence when the live PC answer arrives.
-        val cachedShares = withContext(Dispatchers.IO) { repo.cachedShares() }
+        val (cachedShares, entries) = coroutineScope {
+            val sharesDeferred = async(Dispatchers.IO) { repo.cachedShares() }
+            val entriesDeferred = async(Dispatchers.IO) { repo.recentDocuments(4) }
+            sharesDeferred.await() to entriesDeferred.await()
+        }
         val cachedResolution = HomeRootResolver.resolve(live = null, cached = cachedShares)
-        val entries = withContext(Dispatchers.IO) { repo.recentDocuments(4) }
-        val states = withContext(Dispatchers.IO) { repo.statesFor(entries.map { it.fileId }) }
-        if (generation != reloadGeneration.get()) return
+        val states = withContext(Dispatchers.IO) {
+            repo.statesFor(entries.map { it.fileId }, entryEvidence = entries)
+        }
+        // A newer refresh must not throw away the first useful local paint.
+        // Startup changes connection/count state in quick succession; without
+        // this, each superseded reload can leave the continuation skeleton up
+        // even though the phone already had verified local rows to show.
+        if (generation != reloadGeneration.get() && !loading) return
         roots = cachedResolution.roots
         rootsState = cachedResolution.state
         recents = entries
@@ -114,9 +125,15 @@ fun HomeScreen(controller: AppController) {
 
     LaunchedEffect(Unit) { controller.refreshSyncIssues() }
     // Connection, sync time, pending and conflict counts often change together.
-    // Waiting one frame settles the burst into one reload instead of four.
+    // The first load must start immediately; only later bursts wait one frame
+    // so several state updates settle into one reload.
+    var firstReload by remember { mutableStateOf(true) }
     LaunchedEffect(controller.lastSyncedAt, controller.connection, controller.pendingCount, controller.conflictCount) {
-        delay(120)
+        if (firstReload) {
+            firstReload = false
+        } else {
+            delay(120)
+        }
         reload()
     }
 

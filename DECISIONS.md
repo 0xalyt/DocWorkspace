@@ -1717,3 +1717,16 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Never erase or duplicate routes while applying network-context ordering.
 - Never let manual route verification overwrite the last-working/base route by itself.
 - Network-context ordering may reorder transport preference, but probes and use still accept a route only through the pinned certificate and workspace identity. Parallel read-only probes give earlier routes a short preference grace so equivalent answers do not flap the primary route; a genuinely dead or slow route must not use that grace to hide a fast fallback.
+---
+
+## A-85 — Startup recovery must not hold the first usable shell hostage
+
+**Decision.** Reading the paired-host row, rendering the correct shell and loading local continuation evidence start immediately at Android startup. Crash recovery, orphan cleanup and other filesystem repairs run beside that first usable frame, never before it.
+
+**Why.** The host row is tiny compared with recovery work, but it decides whether the phone shows onboarding, pairing or the workspace. Letting cleanup run first turns rare repair work into a cold-start tax on every launch and makes the product feel slower without protecting any additional bytes.
+
+**Rules.**
+
+- Never let opportunistic cleanup delay host/workspace restoration, local continuation rendering or the first connection probe.
+- Recovery still runs durably at startup; prioritizing the shell must not skip or weaken orphan-draft, import-payload or external-edit cleanup.
+- Filesystem scans collected on the main scope must explicitly move their work off the collector thread.

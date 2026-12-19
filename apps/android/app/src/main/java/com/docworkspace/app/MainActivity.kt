@@ -18,6 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 class MainActivity : ComponentActivity() {
+    private var skipFirstResumeRefresh = false
+
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
@@ -58,8 +60,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         appController().setForeground(true)
-        appController().checkConnection()
-        appController().refreshHost()
+        if (skipFirstResumeRefresh) {
+            // Controller startup already refreshes the host and probes the PC.
+            // Repeating both in the first onResume doubles the cold-start
+            // network work and makes Home discard its first local load.
+            skipFirstResumeRefresh = false
+        } else {
+            appController().checkConnection()
+            appController().refreshHost()
+        }
     }
 
     override fun onPause() {
@@ -80,6 +89,7 @@ class MainActivity : ComponentActivity() {
         ).also {
             it.start()
             shared = it
+            skipFirstResumeRefresh = true
         }
     }
 
