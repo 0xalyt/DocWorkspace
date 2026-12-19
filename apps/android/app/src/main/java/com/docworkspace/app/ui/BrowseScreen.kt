@@ -421,7 +421,7 @@ private fun BrowseCard(
     val dark = (0.2126f * DocColors.Background.red + 0.7152f * DocColors.Background.green + 0.0722f * DocColors.Background.blue) < 0.35f
     Column(
         Modifier
-            .padding(3.dp)
+            .padding(5.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) DocColors.AccentSoft else androidx.compose.ui.graphics.Color.Transparent)
             .pressable(
@@ -4413,7 +4413,7 @@ private fun BrowseRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = 68.dp)
             .background(if (selected) DocColors.Subtle else DocColors.Background)
             .pressable(
                 label = when {
@@ -4424,7 +4424,7 @@ private fun BrowseRow(
                 onLongClick = if (entry.missing) null else onToggleSelect,
                 onClick = onClick,
             )
-            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 16.dp, end = 4.dp, top = 11.dp, bottom = 11.dp)
             .semantics {
                 contentDescription = browseRowDescription(
                     entry = entry,
