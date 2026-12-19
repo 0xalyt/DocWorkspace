@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -586,12 +587,13 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
             }
         }
 
+        val edgeToEdgeMedia = capability == "video" || capability == "audio"
         Box(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(DocRadii.xl))
+                .padding(horizontal = if (edgeToEdgeMedia) 0.dp else 12.dp)
+                .clip(if (edgeToEdgeMedia) RectangleShape else RoundedCornerShape(DocRadii.xl))
                 .background(if (capability == "pdf") DocColors.Elevated else DocColors.Background),
         ) {
             when {

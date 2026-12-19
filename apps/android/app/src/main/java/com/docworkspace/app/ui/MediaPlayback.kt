@@ -2,6 +2,7 @@ package com.docworkspace.app.ui
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,8 +35,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -73,9 +81,8 @@ private fun PlaybackControls(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(DocRadii.lg))
-            .background(DocColors.Elevated)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .background(DocColors.Background)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
     ) {
         val fraction = if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
         Slider(
@@ -94,14 +101,37 @@ private fun PlaybackControls(
                 playbackTime(position),
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Muted,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.width(52.dp),
             )
             Spacer(Modifier.weight(1f))
-            QuietButton(if (playing) "Pause" else "Play", enabled = enabled, onClick = onPlayPause)
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(if (enabled) DocColors.Accent else DocColors.AccentSoft)
+                    .clickable(enabled = enabled, onClick = onPlayPause)
+                    .semantics {
+                        contentDescription = if (playing) "Pause" else "Play"
+                        role = Role.Button
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                DocIcon(
+                    if (playing) DocIconKind.MediaPause else DocIconKind.MediaPlay,
+                    if (enabled) Color.White else DocColors.Muted,
+                    size = 23.dp,
+                    strokeWidth = 2f,
+                )
+            }
             Spacer(Modifier.weight(1f))
             Text(
                 playbackTime(duration),
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Muted,
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(52.dp),
             )
         }
     }
@@ -215,7 +245,7 @@ private fun ExoMediaPlayback(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(if (video) androidx.compose.ui.graphics.Color.Black else DocColors.Background)
+                .background(if (video) Color.Black else DocColors.Background)
                 .semantics {
                     contentDescription = if (video) "$name video player" else "$name audio player"
                 },
@@ -266,7 +296,7 @@ private fun ExoMediaPlayback(
                     Box(
                         Modifier
                             .size(92.dp)
-                            .clip(RoundedCornerShape(28.dp))
+                            .clip(CircleShape)
                             .background(DocColors.AccentSoft),
                         contentAlignment = Alignment.Center,
                     ) {
