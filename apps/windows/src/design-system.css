@@ -1,6 +1,22 @@
 /* The same two typefaces ship in the Android app. Bundling them keeps the
    Windows host on the same document-like voice without a network font request:
    Newsreader carries screen titles, Figtree carries the working interface. */
+/* Metric-compatible stand-ins keep text almost perfectly still while the
+   bundled face arrives. Arial and Liberation Sans share metrics; the heavier
+   fallback is slightly narrower because Figtree's 600 is narrower than a
+   typical system bold. */
+@font-face {
+  font-family: 'Figtree Fallback';
+  src: local('Liberation Sans'), local('Arial');
+  font-weight: 400;
+  size-adjust: 101%;
+}
+@font-face {
+  font-family: 'Figtree Fallback';
+  src: local('Liberation Sans Bold'), local('Arial Bold');
+  font-weight: 600;
+  size-adjust: 99%;
+}
 @font-face {
   font-family: 'Figtree';
   src: url('./assets/fonts/figtree_latin_400_normal.woff2') format('woff2');
@@ -73,8 +89,8 @@
   --space-28: 56px;
 
   /* ---- type scale ---- */
-  --font-ui: 'Figtree', 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, Inter,
-    system-ui, sans-serif;
+  --font-ui: 'Figtree', 'Figtree Fallback', Arial, 'Liberation Sans', 'Segoe UI Variable Text', 'Segoe UI',
+    -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif;
   --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
   --font-mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
   --text-2xs: 11px;
@@ -416,6 +432,11 @@ h3 {
   border-radius: var(--radius-md);
 }
 
+/* Copy feedback changes a short label without moving neighbouring actions. */
+.btn-copy {
+  min-width: 64px;
+}
+
 .btn-icon {
   width: var(--control-md);
   padding: 0;
@@ -633,6 +654,7 @@ h3 {
 
 .sync-status .sync-copy {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
@@ -1412,6 +1434,12 @@ h1 {
   margin-bottom: 18px;
 }
 
+/* Header actions keep one size as webfonts settle; a button that changes
+   width under the pointer is a mis-tap waiting to happen. */
+.home-head .row .btn {
+  min-width: 104px;
+}
+
 .home-title {
   font-size: clamp(24px, 2.1vw, 30px);
   letter-spacing: -0.028em;
@@ -1480,6 +1508,8 @@ h1 {
 }
 
 .status-facts span {
+  display: inline-block;
+  min-width: 88px;
   white-space: nowrap;
 }
 

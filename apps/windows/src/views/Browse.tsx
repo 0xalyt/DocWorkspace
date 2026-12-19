@@ -276,7 +276,7 @@ function RowVisual({ entry }: { entry: Entry }) {
 
   const isImage = entry.kind === 'file' && entry.capability === 'image';
   return (
-    <span ref={element} className={`icon-box ${entry.kind === 'folder' ? 'folder' : 'file'} ${isImage && thumbnail ? 'image-thumb' : ''}`}>
+    <span ref={element} className={`icon-box ${entry.kind === 'folder' ? 'folder' : 'file'} ${isImage ? 'image-thumb' : ''}`}>
       {isImage && thumbnail ? (
         <img src={thumbnail.url} alt="" aria-hidden />
       ) : (
@@ -1896,6 +1896,32 @@ export function Browse({
                 </select>
                 <Icon name="chevron" size={13} />
               </label>
+            {/* The conditional filter stays before the auto-right-aligned search:
+                it consumes slack when it appears instead of pushing search sideways. */}
+            {entries.length > 1 ? (
+              <label
+                className={
+                  filter === 'all' ? 'type-filter-select-field' : 'type-filter-select-field is-active'
+                }
+              >
+                <span className="visually-hidden">Filter by type</span>
+                <select
+                  className="type-filter-select"
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value as FilterKey)}
+                >
+                  {FILTERS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.id === 'all' ? 'All types' : item.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="type-filter-compact-icon" aria-hidden>
+                  <Icon name="filter" size={14} />
+                </span>
+                <Icon name="chevron-down" size={13} />
+              </label>
+            ) : null}
             <SearchField
               label={searchScope === 'share' ? 'Search this share' : 'Search this folder'}
               value={query}
@@ -1921,30 +1947,6 @@ export function Browse({
               </span>
               <Icon name="chevron" size={13} />
             </label>
-            {entries.length > 1 ? (
-              <label
-                className={
-                  filter === 'all' ? 'type-filter-select-field' : 'type-filter-select-field is-active'
-                }
-              >
-                <span className="visually-hidden">Filter by type</span>
-                <select
-                  className="type-filter-select"
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value as FilterKey)}
-                >
-                  {FILTERS.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.id === 'all' ? 'All types' : item.label}
-                    </option>
-                  ))}
-                </select>
-                <span className="type-filter-compact-icon" aria-hidden>
-                  <Icon name="filter" size={14} />
-                </span>
-                <Icon name="chevron-down" size={13} />
-              </label>
-            ) : null}
             </div>
           </div>
 
