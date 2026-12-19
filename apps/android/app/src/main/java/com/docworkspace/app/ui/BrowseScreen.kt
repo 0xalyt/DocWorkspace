@@ -339,13 +339,29 @@ private fun BrowseHeaderActions(
 }
 
 @Composable
-private fun rememberEntryThumb(entry: EntryDto, repo: Repository): Bitmap? {
+internal fun rememberEntryThumb(entry: EntryDto, repo: Repository): Bitmap? {
     val capability = Capabilities.resolve(entry.capability, entry.name)
-    val fileId = entry.fileId
-    val canThumb = !entry.isDir && !entry.missing && capability == "image" && fileId != null && entry.rev > 0
-    val bitmap by produceState<Bitmap?>(initialValue = null, fileId, entry.rev, canThumb) {
+    return rememberImageThumb(
+        fileId = entry.fileId,
+        rev = entry.rev,
+        isImage = !entry.isDir && capability == "image",
+        missing = entry.missing,
+        repo = repo,
+    )
+}
+
+@Composable
+internal fun rememberImageThumb(
+    fileId: String?,
+    rev: Long,
+    isImage: Boolean,
+    missing: Boolean,
+    repo: Repository,
+): Bitmap? {
+    val canThumb = isImage && !missing && fileId != null && rev > 0
+    val bitmap by produceState<Bitmap?>(initialValue = null, fileId, rev, canThumb) {
         if (!canThumb || fileId == null) return@produceState
-        val key = ThumbnailMemory.key(fileId, entry.rev)
+        val key = ThumbnailMemory.key(fileId, rev)
         ThumbnailMemory.get(key)?.let {
             value = it
             return@produceState
@@ -353,7 +369,7 @@ private fun rememberEntryThumb(entry: EntryDto, repo: Repository): Bitmap? {
         val decoded = withContext(Dispatchers.IO) {
             val cached = repo.cached(fileId)
             val local = cached
-                ?.takeIf { it.rev == entry.rev && it.size >= 0 }
+                ?.takeIf { it.rev == rev && it.size >= 0 }
                 ?.localPath
                 ?.let { path -> java.io.File(path) }
             var decodedBitmap: Bitmap? = null
@@ -362,7 +378,7 @@ private fun rememberEntryThumb(entry: EntryDto, repo: Repository): Bitmap? {
                 if (intact) decodedBitmap = decodeSampledBitmap(local, 192)
             }
             if (decodedBitmap == null) {
-                val file = repo.thumbnailFile(fileId, entry.rev)
+                val file = repo.thumbnailFile(fileId, rev)
                 decodedBitmap = file?.let { thumbFile ->
                     val decoded = BitmapFactory.decodeFile(thumbFile.absolutePath)
                     if (decoded == null) thumbFile.delete()

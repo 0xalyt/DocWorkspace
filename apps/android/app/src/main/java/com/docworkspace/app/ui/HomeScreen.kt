@@ -1,6 +1,11 @@
 package com.docworkspace.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -320,18 +325,21 @@ fun HomeScreen(controller: AppController) {
                     }
                 }
             } else {
-                CardSurface(padding = 0, flat = true) {
-                    Column {
-                        recents.forEachIndexed { index, entry ->
-                            if (index > 0) DividerLine(insetStart = 58)
-                            RecentRow(
-                                entry = entry,
-                                rootName = roots.find { it.rootId == entry.rootId }?.name,
-                                multipleShares = roots.size > 1,
-                                state = recentStates[entry.fileId],
-                                onClick = { openRecent(entry) },
-                            )
-                        }
+                // Continue is visual because memory is visual: a face is found
+                // faster than a line of text. The strip scrolls sideways; the
+                // facts that used to crowd each row belong to Files, not here.
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(recents.size, key = { recents[it].fileId }) { index ->
+                        val entry = recents[index]
+                        RecentCard(
+                            entry = entry,
+                            repo = repo,
+                            state = recentStates[entry.fileId],
+                            onClick = { openRecent(entry) },
+                        )
                     }
                 }
             }
@@ -562,57 +570,69 @@ internal fun attentionRowDescription(title: String, body: String, action: String
     "$title, $body, action: $action"
 
 @Composable
-private fun RecentRow(
+private fun RecentCard(
     entry: CacheEntry,
-    rootName: String?,
-    multipleShares: Boolean,
+    repo: com.docworkspace.app.data.Repository,
     state: DocState?,
     onClick: () -> Unit,
 ) {
-    // A single-file share is named after its file, so the share name must not
-    // repeat the title on the line below it. And when every row would repeat
-    // the one share's name, the share is not context — the folder inside it
-    // is. With nothing distinct to say, the row says nothing.
-    val parent = when {
-        multipleShares && rootName != null && rootName != entry.name -> rootName
-        multipleShares && rootName != null -> "Shared file on its own"
-        else -> entry.relPath.substringBeforeLast('/', "").substringAfterLast('/').ifBlank { null }
-    }
-    Row(
+    val capability = Capabilities.forName(entry.name)
+    val thumb = rememberImageThumb(
+        fileId = entry.fileId,
+        rev = entry.rev,
+        isImage = capability == "image",
+        missing = entry.hostDeleted,
+        repo = repo,
+    )
+    val face = fileTypeFace(entry.name, capability, isDir = false)
+    val dark = (0.2126f * DocColors.Background.red + 0.7152f * DocColors.Background.green + 0.0722f * DocColors.Background.blue) < 0.35f
+    Column(
         Modifier
-            .fillMaxWidth()
-            .semantics { contentDescription = recentRowDescription(entry, parent, state) }
+            .width(118.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .semantics { contentDescription = recentRowDescription(entry, null, state) }
             .pressable(label = "Open ${entry.name}", onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(bottom = 4.dp),
     ) {
-        val capability = Capabilities.forName(entry.name)
-        FileTypeTile(name = entry.name, capability = capability, isDir = false, size = 36.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                breakingName(entry.name),
-                style = MaterialTheme.typography.bodyMedium,
-                color = DocColors.Foreground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (parent != null) {
-                Spacer(Modifier.height(1.dp))
-                Text(
-                    parent,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DocColors.Faint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (thumb != null) DocColors.Subtle
+                    else androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                DocIcon(
+                    kind = fileIcon(capability),
+                    tint = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg),
+                    size = 30.dp,
+                    strokeWidth = 1.5f,
                 )
             }
         }
-        Spacer(Modifier.width(8.dp))
-        // “Saved to Windows” on every recent row is reassurance repeated
-        // without changing a decision, not information. Home already says when everything is in
-        // step; a row earns a pill when its state differs from that calm case.
-        if (state != null && state != DocState.RECONCILED_WITH_HOST) StatusPill(state)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            breakingName(entry.name),
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Foreground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (state != null && state != DocState.RECONCILED_WITH_HOST) {
+            Spacer(Modifier.height(3.dp))
+            StatusPill(state)
+        }
     }
 }
 
