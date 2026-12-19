@@ -484,7 +484,19 @@ private fun BrowseCard(
                     .pressable(label = "Details for ${entry.name}", onClick = onDetails),
                 contentAlignment = Alignment.Center,
             ) {
-                DocIcon(DocIconKind.More, DocColors.Faint, size = 14.dp)
+                // On a photograph a bare glyph is chrome scattered on the
+                // content — and faint ink on a vivid face is simply invisible.
+                // The affordance wears the same paper chip the selection check
+                // does, so it reads as interface on any image.
+                Box(
+                    Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(DocColors.Background.copy(alpha = 0.88f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DocIcon(DocIconKind.More, DocColors.Muted, size = 14.dp)
+                }
             }
         }
         Spacer(Modifier.height(7.dp))
@@ -632,13 +644,17 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var loadedLocation by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingScrollRestore by remember { mutableStateOf<ScrollRestore?>(null) }
     val seenListingPaths = remember { mutableSetOf<String>() }
-    val folderListState = rememberLazyGridState()
     // List or grid: the person's spatial preference for every folder, remembered
     // on the device. Grid is how visual collections want to be seen; list is how
     // dense working sets want to be scanned.
     val browseViewContext = LocalContext.current
     val browseViewPrefs = remember { browseViewContext.getSharedPreferences("docworkspace", android.content.Context.MODE_PRIVATE) }
     var gridMode by remember { mutableStateOf(browseViewPrefs.getBoolean("browse_grid", false)) }
+    // One state per mode. A single grid state carries measurement data for
+    // the spans it was born with; mutating every item's span underneath it on
+    // a mode switch crashes placement outright or silently drops rows. Each
+    // mode gets a state that only ever knows its own geometry.
+    val folderListState = remember(gridMode) { androidx.compose.foundation.lazy.grid.LazyGridState() }
     // One generation per requested folder load. A slow answer for the folder
     // the person just left must never overwrite the folder they are looking
     // at now, which is how a deleted row used to reappear after a refresh.
@@ -3055,7 +3071,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     }
                 } else items(
                     presentEntries,
-                    key = { it.relPath + it.name },
+                    // The mode is part of the key: an item whose span mutates
+                    // in place can be misplaced or dropped by the lazy grid
+                    // (rows vanished after a grid/list round trip on device).
+                    // A tile and a row are different visual entities; keys
+                    // that say so force honest recomposition on a switch.
+                    key = { (if (gridMode) "g:" else "l:") + it.relPath + it.name },
                     span = { if (gridMode) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
                 ) { entry ->
                     val fileId = entry.fileId
