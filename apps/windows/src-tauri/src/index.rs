@@ -60,8 +60,8 @@ pub(crate) fn update_text_index(conn: &Connection, file_id: &str, rel_path: &str
         text_extract::extract_binary_document(rel_path, path)
     };
     conn.execute(
-        "INSERT INTO file_text (file_id, content, extract_status) VALUES (?1, ?2, ?3)",
-        params![file_id, text, status.as_str()],
+        "INSERT INTO file_text (file_id, content, extract_status, extractor_version) VALUES (?1, ?2, ?3, ?4)",
+        params![file_id, text, status.as_str(), text_extract::CURRENT_EXTRACTOR_VERSION],
     )?;
     Ok(())
 }
@@ -69,8 +69,8 @@ pub(crate) fn update_text_index(conn: &Connection, file_id: &str, rel_path: &str
 fn mark_text_index_pending(conn: &Connection, file_id: &str) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM file_text WHERE file_id = ?1", [file_id])?;
     conn.execute(
-        "INSERT INTO file_text (file_id, content, extract_status) VALUES (?1, '', ?2)",
-        params![file_id, text_extract::ExtractStatus::Pending.as_str()],
+        "INSERT INTO file_text (file_id, content, extract_status, extractor_version) VALUES (?1, '', ?2, ?3)",
+        params![file_id, text_extract::ExtractStatus::Pending.as_str(), text_extract::CURRENT_EXTRACTOR_VERSION],
     )?;
     Ok(())
 }
@@ -111,8 +111,8 @@ fn complete_text_extract(pending: &PendingTextExtract) -> rusqlite::Result<()> {
         [&pending.file_id],
     )?;
     tx.execute(
-        "INSERT INTO file_text (file_id, content, extract_status)
-         SELECT ?1, ?2, ?3
+        "INSERT INTO file_text (file_id, content, extract_status, extractor_version)
+         SELECT ?1, ?2, ?3, ?6
          WHERE EXISTS (
            SELECT 1 FROM files
            WHERE id = ?1 AND content_hash = ?4 AND size = ?5 AND deleted = 0
@@ -122,7 +122,8 @@ fn complete_text_extract(pending: &PendingTextExtract) -> rusqlite::Result<()> {
             text,
             status.as_str(),
             pending.hash,
-            pending.size
+            pending.size,
+            text_extract::CURRENT_EXTRACTOR_VERSION
         ],
     )?;
     tx.commit()
@@ -2181,7 +2182,10 @@ fn scan_root(root: &RootView) -> Result<(i64, i64, i64)> {
         // O(files + text rows), not O(files × text rows).
         let mut text_ready: std::collections::HashSet<String> = std::collections::HashSet::new();
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT file_id FROM file_text WHERE extract_status != 'pending'",
+            &format!(
+            "SELECT file_id FROM file_text WHERE extract_status != 'pending' AND extractor_version >= {}",
+            text_extract::CURRENT_EXTRACTOR_VERSION
+        ),
         ) {
             if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
                 text_ready.extend(rows.flatten());

@@ -16,6 +16,12 @@ use std::path::Path;
 /// turn one enormous document into a long blocking scan. Files above this cap
 /// remain name/path searchable, exactly like unsupported formats.
 pub(crate) const MAX_BINARY_EXTRACT_BYTES: i64 = 32 * 1024 * 1024;
+
+/// Bumped when extraction output shape changes in a way rows indexed by an
+/// older build cannot represent. The scan treats rows below this version as
+/// absent, so an upgrade re-extracts each stale document exactly once —
+/// never forever, and never silently keeping the old shape.
+pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 2;
 /// One OOXML XML part is bounded independently of the 32 MiB container cap.
 const MAX_OOXML_XML_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -255,12 +261,15 @@ fn append_character_reference(
     Ok(())
 }
 
-/// Shared strings are user-visible cell text. Phonetic guide runs (`rPh`) are
-/// pronunciation metadata, not spreadsheet content, so they are not indexed as
-/// though they were visible cells.
-fn append_xlsx_shared_strings_xml(xml: &str, output: &mut String) -> Result<()> {
+/// Shared strings are user-visible cell text, parsed into the table sheet
+/// cells point at. Phonetic guide runs (`rPh`) are pronunciation metadata, not
+/// spreadsheet content, so they never become visible cell text.
+fn xlsx_shared_strings(xml: &str) -> Result<Vec<String>> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
+    let mut strings = Vec::new();
+    let mut current = String::new();
+    let mut in_si = false;
     let mut in_text = false;
     let mut hidden_depth = 0usize;
     loop {
@@ -274,7 +283,10 @@ fn append_xlsx_shared_strings_xml(xml: &str, output: &mut String) -> Result<()> 
                     hidden_depth += 1;
                 } else if local.as_ref() == "rPh" {
                     hidden_depth = 1;
-                } else if local.as_ref() == "t" {
+                } else if local.as_ref() == "si" {
+                    in_si = true;
+                    current.clear();
+                } else if local.as_ref() == "t" && in_si {
                     in_text = true;
                 }
             }
@@ -285,31 +297,37 @@ fn append_xlsx_shared_strings_xml(xml: &str, output: &mut String) -> Result<()> 
                 } else if local.as_ref() == "t" {
                     in_text = false;
                 } else if local.as_ref() == "si" {
-                    output.push('\n');
+                    strings.push(std::mem::take(&mut current));
+                    in_si = false;
                 }
             }
             Event::GeneralRef(event) if in_text && hidden_depth == 0 => {
-                append_character_reference(&event, output)?;
+                append_character_reference(&event, &mut current)?;
             }
             Event::Text(event) if in_text && hidden_depth == 0 => {
-                output.push_str(&event.xml10_content());
+                current.push_str(&event.xml10_content());
             }
             Event::Eof => break,
             _ => {}
         }
     }
-    Ok(())
+    Ok(strings)
 }
 
-/// Worksheet values are indexed without treating shared-string row numbers as
-/// content. A cell whose type is `s` only points into the shared-string table;
-/// indexing its numeric index would create false matches.
-fn append_xlsx_sheet_xml(xml: &str, output: &mut String) -> Result<()> {
+/// Worksheet cells become rows of visible text: one line per row, cells
+/// separated by tabs, shared-string indices resolved to the strings they
+/// reference. Keeping the row shape is what makes the extracted text honest
+/// as a document preview rather than a bag of searchable words. A cell whose
+/// type is `s` only points into the shared-string table; indexing its numeric
+/// index would create false matches.
+fn append_xlsx_sheet_xml(xml: &str, shared: &[String], output: &mut String) -> Result<()> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
-    let mut in_text = false;
     let mut in_value = false;
+    let mut in_is = false;
+    let mut in_inline_t = false;
     let mut cell_type: Option<String> = None;
+    let mut cell = String::new();
     loop {
         match reader
             .read_event()
@@ -325,8 +343,12 @@ fn append_xlsx_sheet_xml(xml: &str, output: &mut String) -> Result<()> {
                             .flatten()
                             .find(|attribute| attribute.key.as_ref() == "t")
                             .map(|attribute| attribute.value.to_string());
+                        cell.clear();
+                        in_is = false;
+                        in_inline_t = false;
                     }
-                    "t" => in_text = true,
+                    "is" => in_is = true,
+                    "t" if in_is => in_inline_t = true,
                     "v" => in_value = true,
                     _ => {}
                 }
@@ -334,21 +356,39 @@ fn append_xlsx_sheet_xml(xml: &str, output: &mut String) -> Result<()> {
             Event::End(event) => {
                 let local = event.local_name();
                 match local.as_ref() {
-                    "t" => in_text = false,
                     "v" => in_value = false,
+                    "t" => in_inline_t = false,
                     "c" => {
-                        output.push(' ');
+                        let resolved = if cell_type.as_deref() == Some("s") {
+                            cell.trim()
+                                .parse::<usize>()
+                                .ok()
+                                .and_then(|index| shared.get(index))
+                                .map(|s| s.as_str())
+                                .unwrap_or("")
+                        } else {
+                            cell.trim()
+                        };
+                        if !resolved.is_empty() {
+                            output.push_str(resolved);
+                        }
+                        output.push('\t');
                         cell_type = None;
                     }
-                    "row" => output.push('\n'),
+                    "row" => {
+                        if output.ends_with('\t') {
+                            output.pop();
+                        }
+                        output.push('\n');
+                    }
                     _ => {}
                 }
             }
-            Event::GeneralRef(event) if in_text || (in_value && cell_type.as_deref() != Some("s")) => {
-                append_character_reference(&event, output)?;
+            Event::GeneralRef(event) if in_value || in_inline_t => {
+                append_character_reference(&event, &mut cell)?;
             }
-            Event::Text(event) if in_text || (in_value && cell_type.as_deref() != Some("s")) => {
-                output.push_str(&event.xml10_content());
+            Event::Text(event) if in_value || in_inline_t => {
+                cell.push_str(&event.xml10_content());
             }
             Event::Eof => break,
             _ => {}
@@ -372,17 +412,29 @@ fn extract_xlsx(path: &Path) -> Result<String> {
         if sheets.is_empty() {
             anyhow::bail!("Excel workbook contains no worksheets");
         }
-        let mut output = String::new();
+        // Rows read in sheet order (sheet2 before sheet10), cells resolved
+        // against the shared-string table. The result is a document-shaped
+        // preview: one line per row, one tab-separated value per cell.
+        let sheet_number = |name: &str| -> u64 {
+            name.trim_start_matches("xl/worksheets/sheet")
+                .trim_end_matches(".xml")
+                .parse()
+                .unwrap_or(0)
+        };
+        let mut sheets = sheets;
+        sheets.sort_by_key(|name| sheet_number(name));
+        let mut shared_strings = Vec::new();
         for name in shared {
             let xml = read_ooxml_part(&mut archive, &name)?;
-            append_xlsx_shared_strings_xml(&xml, &mut output)?;
-            if output.len() > 16 * 1024 * 1024 {
-                anyhow::bail!("Excel workbook text is too large to index");
+            shared_strings.extend(xlsx_shared_strings(&xml)?);
+            if shared_strings.len() > 1_000_000 {
+                anyhow::bail!("Excel workbook has too many shared strings");
             }
         }
+        let mut output = String::new();
         for name in sheets {
             let xml = read_ooxml_part(&mut archive, &name)?;
-            append_xlsx_sheet_xml(&xml, &mut output)?;
+            append_xlsx_sheet_xml(&xml, &shared_strings, &mut output)?;
             if output.len() > 16 * 1024 * 1024 {
                 anyhow::bail!("Excel workbook text is too large to index");
             }
@@ -624,6 +676,14 @@ mod tests {
         assert!(text.contains("42"), "numeric cell missing: {text:?}");
         assert!(!text.contains("hiddenphoneticnoise"), "phonetic metadata became content: {text:?}");
         assert!(!text.contains(" 0 "), "shared-string row index became cell content: {text:?}");
+        // The row shape is the point of the extraction: a preview reads as the
+        // spreadsheet reads, one tab-separated line per row, shared-string
+        // references resolved in place rather than dumped out of context.
+        let first_row = text.lines().next().unwrap_or("");
+        assert_eq!(
+            first_row, "Revenue moonlitbadger\t42\tinlinecellcomet",
+            "sheet row lost its visible structure: {text:?}"
+        );
     }
 
     #[test]
