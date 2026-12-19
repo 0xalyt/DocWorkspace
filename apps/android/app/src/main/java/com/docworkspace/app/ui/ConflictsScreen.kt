@@ -487,6 +487,12 @@ fun ConflictsScreen(controller: AppController) {
                         hostPreviewLoading = conflict.id in hostPreviewLoading,
                         onTogglePhonePreview = {
                             phoneExpanded = if (phoneExpanded == conflict.id) null else conflict.id
+                            // The phone window centres on the difference from the PC
+                            // copy; without that copy it can only parrot the shared
+                            // head. Fetch it the moment either preview opens.
+                            if (phoneExpanded != null && !hostPreviews.containsKey(conflict.id)) {
+                                loadHostPreview(conflict)
+                            }
                         },
                         onToggleHostPreview = { toggleHostPreview(conflict) },
                         onRetryHostPreview = { loadHostPreview(conflict) },
