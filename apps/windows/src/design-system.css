@@ -1599,9 +1599,9 @@ h1 {
 }
 
 .wl-row {
-  width: 100%;
+  width: calc(100% + 20px);
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 92px 104px;
+  grid-template-columns: 22px minmax(0, 1fr) 92px 104px;
   align-items: center;
   gap: 14px;
   padding: 9px 10px;
@@ -1691,6 +1691,43 @@ h1 {
   max-width: 68ch;
 }
 
+/* Keep the section action beside the title at phone width; wrapping it onto
+   its own line added empty vertical space before the document list. */
+.wl-section > .section-head {
+  flex-wrap: nowrap;
+}
+
+/* Overview loading rows use the same geometry as the loaded rows they stand
+   in for. Measured against the real document row: 21.7px name + 1px gap +
+   18.6px path inside 9px vertical padding. */
+.page-home .skeleton-row {
+  width: calc(100% + 20px);
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 92px 104px;
+  align-items: center;
+  gap: 14px;
+  min-height: 0;
+  padding: 9px 10px;
+  margin: 0 -10px;
+}
+
+.page-home .skeleton-lines {
+  gap: 1px;
+}
+
+.page-home .skeleton-line {
+  height: 21.7px;
+}
+
+.page-home .skeleton-sub {
+  height: 18.6px;
+}
+
+.page-home .skeleton-meta {
+  justify-self: end;
+  margin-left: 0;
+}
+
 @media (max-width: 880px) {
   .status-strip {
     flex-wrap: wrap;
@@ -1702,11 +1739,14 @@ h1 {
     padding-top: 6px;
   }
 
-  .wl-row {
-    grid-template-columns: 20px minmax(0, 1fr) 88px;
+  .wl-row,
+  .page-home .skeleton-row {
+    grid-template-columns: 22px minmax(0, 1fr) 92px;
   }
 
-  .wl-row .wl-meta:last-child {
+  .wl-row .wl-meta:last-child,
+  .wl-cols span:last-child,
+  .page-home .skeleton-meta:last-child {
     display: none;
   }
 }
@@ -1929,6 +1969,12 @@ h1 {
 
 .wl-cols span:nth-child(n + 3) {
   text-align: right;
+}
+
+@media (max-width: 880px) {
+  .wl-cols {
+    grid-template-columns: 22px minmax(0, 1fr) 92px;
+  }
 }
 
 /* The row glyph is the format, so a mixed list scans by shape first. */
