@@ -1719,8 +1719,14 @@ h1 {
 
 /* ---------- selection inspector ---------- */
 
-.workspace.has-details {
-  grid-template-columns: 208px minmax(0, 1fr) 292px;
+/* Three columns only when they genuinely fit. Below this the two-column
+   adaptation in index.css governs — this rule once overrode it by load
+   order, hiding the roots rail while keeping three column tracks: the
+   worst of both. */
+@media (min-width: 1361px) {
+  .workspace.has-details {
+    grid-template-columns: 208px minmax(0, 1fr) 292px;
+  }
 }
 
 .details {
@@ -2250,4 +2256,22 @@ h1 {
     max-width: 108px;
     overflow: hidden;
   }
+}
+
+/* The explicit inspector-era placements assume the three-column workspace.
+   At narrower widths the workspace drops to two columns (the roots rail
+   steps out) or one: the files panel and its floating bar must follow the
+   column that actually exists. */
+@media (max-width: 1360px) {
+  .workspace .files-panel,
+  .selection-bar {
+    grid-column: 1;
+  }
+}
+
+/* The selection bar is a dark pill in both themes — an inverted toast, not
+   a surface. --ink flips with the theme, so in dark mode the bar rendered
+   white-on-white: actions invisible. Its color is fixed by design. */
+.selection-bar {
+  background: #1d232e;
 }
