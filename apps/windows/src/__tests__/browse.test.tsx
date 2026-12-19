@@ -373,6 +373,35 @@ describe('Files workspace', () => {
     await waitFor(() => expect(api.openExternal).toHaveBeenCalledWith('file-docx'));
   });
 
+  it('reads a spreadsheet as a table with a header row', async () => {
+    const xlsx: Entry = {
+      ...report,
+      name: 'budget.xlsx',
+      rel_path: 'budget.xlsx',
+      file_id: 'file-xlsx',
+      editable: false,
+      capability: 'spreadsheet',
+    };
+    api.listDir.mockImplementation(async (_rootId: string, dir: string) =>
+      dir === '' ? [folder, report, xlsx] : [folder, report, xlsx],
+    );
+    api.fileTextPreview.mockImplementation(async (fileId: string) =>
+      fileId === 'file-xlsx'
+        ? { status: 'ready', text: 'Item\tCost\nHost migration\t1200\n', truncated: false }
+        : { status: 'empty', text: '', truncated: false },
+    );
+    renderBrowse();
+    const row = await screen.findByRole('row', { name: /budget\.xlsx/ }, FIND);
+
+    fireEvent.doubleClick(row);
+
+    const dialog = await screen.findByRole('dialog', {}, FIND);
+    expect(within(dialog).getByRole('columnheader', { name: 'Item' })).toBeTruthy();
+    expect(within(dialog).getByRole('columnheader', { name: 'Cost' })).toBeTruthy();
+    expect(within(dialog).getByRole('cell', { name: 'Host migration' })).toBeTruthy();
+    expect(within(dialog).getByRole('cell', { name: '1200' })).toBeTruthy();
+  });
+
   it('keeps folders visible when a type filter hides every file', async () => {
     renderBrowse();
     await screen.findByRole('row', { name: /report\.txt/ }, FIND);

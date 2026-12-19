@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -56,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -229,7 +231,7 @@ private fun playbackSource(local: java.io.File?, stream: Repository.StreamTarget
     }
 
 @Composable
-private fun TextPreviewBody(preview: TextPreviewDto) {
+private fun TextPreviewBody(preview: TextPreviewDto, spreadsheet: Boolean = false) {
     Column(
         Modifier
             .fillMaxSize()
@@ -238,6 +240,10 @@ private fun TextPreviewBody(preview: TextPreviewDto) {
     ) {
         when (preview.status) {
             "ready" -> {
+                val rows = if (spreadsheet) com.docworkspace.app.core.SpreadsheetRows.parse(preview.text) else null
+                if (rows != null) {
+                    SpreadsheetTable(rows)
+                } else {
                 SelectionContainer {
                     Text(
                         // Extraction of some formats (notably PDF) leaves blank
@@ -246,6 +252,7 @@ private fun TextPreviewBody(preview: TextPreviewDto) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = DocColors.Foreground,
                     )
+                }
                 }
                 if (preview.truncated) {
                     Spacer(Modifier.height(12.dp))
@@ -259,6 +266,37 @@ private fun TextPreviewBody(preview: TextPreviewDto) {
             "pending" -> PreviewNotice("The PC is still reading this file's text. Try again shortly.")
             "empty" -> PreviewNotice("No readable text was found in this file.")
             else -> PreviewNotice("The PC could not read text from this file. Open the original to view it.")
+        }
+    }
+}
+
+/** Extracted spreadsheet rows drawn as a calm grid: header weight on the
+ *  first row, hairline separators, wide sheets scroll sideways. */
+@Composable
+private fun SpreadsheetTable(rows: List<List<String>>) {
+    val cellWidth = 132.dp
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+    ) {
+        rows.forEachIndexed { rowIndex, row ->
+            Row {
+                row.forEach { cell ->
+                    Text(
+                        cell,
+                        modifier = Modifier
+                            .width(cellWidth)
+                            .padding(end = 16.dp, top = 7.dp, bottom = 7.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal,
+                        color = DocColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            DividerLine()
         }
     }
 }
@@ -933,7 +971,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         color = DocColors.Muted,
                     )
                 }
-                isTextPreview && textPreview != null -> TextPreviewBody(textPreview!!)
+                isTextPreview && textPreview != null -> TextPreviewBody(textPreview!!, spreadsheet = capability == "spreadsheet")
                 capability == "image" && image != null -> ZoomableBitmap(
                     bitmap = image!!.bitmap,
                     description = "${target.name}, image",

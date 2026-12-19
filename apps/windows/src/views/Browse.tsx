@@ -353,6 +353,17 @@ function DetailsTextPreview({ entry }: { entry: Entry }) {
 
 /** Full in-workspace image viewing. The large preview is still derived and
  * hash-checked; opening the original in another app remains an explicit action. */
+/** Rows of cells parsed from extraction's tab-separated spreadsheet shape.
+ *  Ragged rows are padded so every row lines up; trailing empty rows drop. */
+function parseSpreadsheetRows(text: string): string[][] | null {
+  const lines = text.replace(/\n+$/, '').split('\n');
+  if (!lines.some((line) => line.includes('\t'))) return null;
+  const rows = lines.map((line) => line.split('\t'));
+  const width = Math.max(...rows.map((row) => row.length));
+  if (width < 2) return null;
+  return rows.map((row) => [...row, ...Array<string>(width - row.length).fill('')]);
+}
+
 function DocumentReaderDialog({
   entry,
   onClose,
@@ -418,7 +429,27 @@ function DocumentReaderDialog({
       ) : state.phase === 'ready' ? (
         <>
           <div className="document-reader-body">
-            <pre>{state.text}</pre>
+            {entry.capability === 'spreadsheet' && parseSpreadsheetRows(state.text) ? (
+              <table className="sheet-table">
+                <tbody>
+                  {parseSpreadsheetRows(state.text)!.map((row, rowIndex) => (
+                    <tr key={rowIndex}>
+                      {row.map((cell, cellIndex) =>
+                        rowIndex === 0 ? (
+                          <th key={cellIndex} scope="col">
+                            {cell}
+                          </th>
+                        ) : (
+                          <td key={cellIndex}>{cell}</td>
+                        ),
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <pre>{state.text}</pre>
+            )}
           </div>
           <p className="small faint image-viewer-note">
             Text read out of the document — the layout is only in the original
