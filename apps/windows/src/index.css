@@ -4301,3 +4301,39 @@ main {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+.structured-document {
+  white-space: pre-wrap;
+  font-family: inherit;
+}
+
+.structured-line {
+  display: block;
+  min-height: 1.4em;
+  white-space: pre-wrap;
+}
+
+.structured-heading {
+  margin: 0.9em 0 0.25em;
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+
+.structured-heading:first-child {
+  margin-top: 0;
+}
+
+.structured-h1 {
+  font-size: 19px;
+  font-weight: 650;
+}
+
+.structured-h2 {
+  font-size: 16.5px;
+  font-weight: 620;
+}
+
+.structured-h3 {
+  font-size: 15px;
+  font-weight: 600;
+}

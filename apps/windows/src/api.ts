@@ -161,7 +161,7 @@ export const listVersions = (fileId: string) => invoke<VersionInfo[]>('list_vers
 /** Already-indexed extracted text for the details-pane preview. Capped by the
  * host; the original bytes still belong to Open. */
 export const fileTextPreview = (fileId: string) =>
-  invoke<{ status: string; text: string; truncated: boolean }>('file_text_preview', { fileId });
+  invoke<{ status: string; text: string; truncated: boolean; structure?: string }>('file_text_preview', { fileId });
 export const listDeletedRecovery = (rootId: string) =>
   invoke<DeletedRecovery[]>('deleted_recovery', { rootId });
 export const readVersion = (versionId: string) =>

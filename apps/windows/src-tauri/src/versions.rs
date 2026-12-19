@@ -169,7 +169,7 @@ pub fn read(version_id: &str) -> Result<serde_json::Value, String> {
                 )
                 .unwrap_or_default()
             };
-            let (status, extracted_text) =
+            let (status, extracted_text, _) =
                 crate::text_extract::extract_binary_document(&rel_path, std::path::Path::new(&path));
             match status {
                 crate::text_extract::ExtractStatus::Ready => (extracted_text, true),

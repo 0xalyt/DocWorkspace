@@ -258,13 +258,27 @@ private fun TextPreviewBody(preview: TextPreviewDto, spreadsheet: Boolean = fals
                     }
                 } else {
                 SelectionContainer {
-                    Text(
-                        // Extraction of some formats (notably PDF) leaves blank
-                        // lines at the edges; they are spacing artifacts, not content.
-                        preview.text.trim(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DocColors.Foreground,
-                    )
+                    // Structure marks turn the flat extraction back into a
+                    // document: heading lines get their weight and size, the
+                    // rest reads as ordinary text. Marks only exist for docx
+                    // today, and docx extraction leaves no blank edges, so the
+                    // PDF blank-edge trim stays on the unmarked path. One
+                    // AnnotatedString keeps this a single cheap composable.
+                    val marks = remember(preview.structure) { parseStructureMarks(preview.structure) }
+                    val bodyStyle = MaterialTheme.typography.bodyMedium
+                    if (marks.isEmpty()) {
+                        Text(
+                            preview.text.trim(),
+                            style = bodyStyle,
+                            color = DocColors.Foreground,
+                        )
+                    } else {
+                        Text(
+                            remember(preview.text, marks) { structuredText(preview.text, marks, bodyStyle) },
+                            style = bodyStyle,
+                            color = DocColors.Foreground,
+                        )
+                    }
                 }
                 }
                 if (preview.truncated) {
@@ -285,6 +299,58 @@ private fun TextPreviewBody(preview: TextPreviewDto, spreadsheet: Boolean = fals
 
 /** Extracted spreadsheet rows drawn as a calm grid: header weight on the
  *  first row, hairline separators, wide sheets scroll sideways. */
+/** `line:level` pairs from the extractor, decoded once. */
+private fun parseStructureMarks(structure: String): Map<Int, Int> {
+    if (structure.isBlank()) return emptyMap()
+    val out = HashMap<Int, Int>()
+    structure.split(',').forEach { pair ->
+        val parts = pair.split(':')
+        val line = parts.getOrNull(0)?.toIntOrNull()
+        val level = parts.getOrNull(1)?.toIntOrNull()
+        if (line != null && level != null && level in 1..3) out[line] = level
+    }
+    return out
+}
+
+/** Flat extraction plus its heading structure as one annotated string. */
+private fun structuredText(text: String, marks: Map<Int, Int>, bodyStyle: androidx.compose.ui.text.TextStyle): androidx.compose.ui.text.AnnotatedString {
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(text)
+        var lineStart = 0
+        var lineIndex = 0
+        for (i in text.indices) {
+            if (text[i] == '\n') {
+                applyHeading(marks[lineIndex], lineStart, i, bodyStyle)
+                lineStart = i + 1
+                lineIndex++
+            }
+        }
+        applyHeading(marks[lineIndex], lineStart, text.length, bodyStyle)
+    }
+}
+
+private fun androidx.compose.ui.text.AnnotatedString.Builder.applyHeading(
+    level: Int?,
+    start: Int,
+    end: Int,
+    bodyStyle: androidx.compose.ui.text.TextStyle,
+) {
+    if (level == null || end <= start) return
+    val scale = when (level) {
+        1 -> 1.45f
+        2 -> 1.22f
+        else -> 1.1f
+    }
+    addStyle(
+        androidx.compose.ui.text.SpanStyle(
+            fontSize = bodyStyle.fontSize * scale,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        ),
+        start,
+        end,
+    )
+}
+
 /** Read-only archive contents: what the zip itself records. Rows are calm
  *  list lines; the note underneath keeps the presentation-data truth visible. */
 @Composable

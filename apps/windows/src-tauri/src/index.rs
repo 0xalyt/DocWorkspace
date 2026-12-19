@@ -50,18 +50,18 @@ pub(crate) fn update_text_index(conn: &Connection, file_id: &str, rel_path: &str
     // Even a failed or empty extraction gets a row after being examined. That
     // row is the proof that a later unchanged scan does not have to keep
     // reparsing the same document merely because its extension is supported.
-    let (status, text) = if is_text_editable(rel_path, size) {
+    let (status, text, structure) = if is_text_editable(rel_path, size) {
         match std::fs::read(path).ok().map(String::from_utf8) {
-            Some(Ok(text)) if text.trim().is_empty() => (text_extract::ExtractStatus::Empty, String::new()),
-            Some(Ok(text)) => (text_extract::ExtractStatus::Ready, text),
-            _ => (text_extract::ExtractStatus::Failed, String::new()),
+            Some(Ok(text)) if text.trim().is_empty() => (text_extract::ExtractStatus::Empty, String::new(), String::new()),
+            Some(Ok(text)) => (text_extract::ExtractStatus::Ready, text, String::new()),
+            _ => (text_extract::ExtractStatus::Failed, String::new(), String::new()),
         }
     } else {
         text_extract::extract_binary_document(rel_path, path)
     };
     conn.execute(
-        "INSERT INTO file_text (file_id, content, extract_status, extractor_version) VALUES (?1, ?2, ?3, ?4)",
-        params![file_id, text, status.as_str(), text_extract::CURRENT_EXTRACTOR_VERSION],
+        "INSERT INTO file_text (file_id, content, extract_status, extractor_version, structure) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![file_id, text, status.as_str(), text_extract::CURRENT_EXTRACTOR_VERSION, structure],
     )?;
     Ok(())
 }
@@ -69,7 +69,7 @@ pub(crate) fn update_text_index(conn: &Connection, file_id: &str, rel_path: &str
 fn mark_text_index_pending(conn: &Connection, file_id: &str) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM file_text WHERE file_id = ?1", [file_id])?;
     conn.execute(
-        "INSERT INTO file_text (file_id, content, extract_status, extractor_version) VALUES (?1, '', ?2, ?3)",
+        "INSERT INTO file_text (file_id, content, extract_status, extractor_version, structure) VALUES (?1, '', ?2, ?3, '')",
         params![file_id, text_extract::ExtractStatus::Pending.as_str(), text_extract::CURRENT_EXTRACTOR_VERSION],
     )?;
     Ok(())
@@ -103,7 +103,7 @@ struct PendingTextExtract {
 /// SQLite. The content hash guard keeps a file changed during parsing from
 /// being labeled with text extracted from bytes it no longer has.
 fn complete_text_extract(pending: &PendingTextExtract) -> rusqlite::Result<()> {
-    let (status, text) = text_extract::extract_binary_document(&pending.rel_path, &pending.path);
+    let (status, text, structure) = text_extract::extract_binary_document(&pending.rel_path, &pending.path);
     let conn = db::db().conn();
     let tx = conn.unchecked_transaction()?;
     tx.execute(
@@ -111,8 +111,8 @@ fn complete_text_extract(pending: &PendingTextExtract) -> rusqlite::Result<()> {
         [&pending.file_id],
     )?;
     tx.execute(
-        "INSERT INTO file_text (file_id, content, extract_status, extractor_version)
-         SELECT ?1, ?2, ?3, ?6
+        "INSERT INTO file_text (file_id, content, extract_status, extractor_version, structure)
+         SELECT ?1, ?2, ?3, ?6, ?7
          WHERE EXISTS (
            SELECT 1 FROM files
            WHERE id = ?1 AND content_hash = ?4 AND size = ?5 AND deleted = 0
@@ -123,7 +123,8 @@ fn complete_text_extract(pending: &PendingTextExtract) -> rusqlite::Result<()> {
             status.as_str(),
             pending.hash,
             pending.size,
-            text_extract::CURRENT_EXTRACTOR_VERSION
+            text_extract::CURRENT_EXTRACTOR_VERSION,
+            structure
         ],
     )?;
     tx.commit()
@@ -3135,12 +3136,18 @@ pub fn file_row(file_id: &str) -> Option<FileRow> {
 /// Extracted text row for a file, if the text index holds one. Serves
 /// already-indexed text only — never triggers extraction and never reads the
 /// original bytes. Returns `(extract_status, content)`.
-pub fn file_text_row(file_id: &str) -> Option<(String, String)> {
+pub fn file_text_row(file_id: &str) -> Option<(String, String, String)> {
     let conn = db::db().read().ok()?;
     conn.query_row(
-        "SELECT extract_status, content FROM file_text WHERE file_id = ?1",
+        "SELECT extract_status, content, structure FROM file_text WHERE file_id = ?1",
         [file_id],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2).unwrap_or_default(),
+            ))
+        },
     )
     .ok()
 }
