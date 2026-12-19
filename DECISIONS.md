@@ -1730,3 +1730,16 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Never let opportunistic cleanup delay host/workspace restoration, local continuation rendering or the first connection probe.
 - Recovery still runs durably at startup; prioritizing the shell must not skip or weaken orphan-draft, import-payload or external-edit cleanup.
 - Filesystem scans collected on the main scope must explicitly move their work off the collector thread.
+---
+
+## A-86 — Android release shrinking is allowed only with artifact-level proof
+
+**Decision.** Android release builds use R8 shrinking plus resource shrinking. Wire DTOs remain explicitly kept because Gson constructs them reflectively. Every change that alters keep rules, reflective serialization or release packaging must be proven on the exact signed release artifact, not inferred from debug behavior.
+
+**Why.** A bad keep rule is a release-only data-path failure: pairing, browsing or editing can pass every debug test and still fail for a user. The exact artifact is small enough to install and exercise, so runtime proof is cheaper than a mistaken production outage.
+
+**Rules.**
+
+- Never judge a release-shrinking change by unit tests or a debug install alone.
+- At minimum the exact signed artifact must launch, connect through pinned authentication, browse host rows, edit and sync a file, and open the media paths affected by the change.
+- Keep rules must name the smallest necessary surface. Do not keep the whole application merely to make shrinking easy.

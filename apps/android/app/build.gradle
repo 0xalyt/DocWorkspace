@@ -109,11 +109,13 @@ android {
 
     buildTypes {
         release {
-            // Shrinking stays off until the release build has been exercised on a
-            // device twice: JSON wire models are parsed reflectively, and a bad
-            // keep rule would only show up at runtime, on a release build, in the
-            // field. See QUALITY_ACCEPTANCE_CRITERIA.md G7.
-            minifyEnabled false
+            // Shrinking is deliberately small and evidence-led: wire DTOs are
+            // kept for Gson, while Compose/Room/WorkManager/ExoPlayer carry
+            // their own consumer rules. Runtime smoke tests must exercise the
+            // exact signed artifact, not assume debug equivalence.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (hasSigning) {
                 signingConfig signingConfigs.release
             }
