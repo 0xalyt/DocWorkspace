@@ -4580,17 +4580,9 @@ private fun BrowseRow(
             }
 
             else -> {
-                // At very narrow widths the direct pin action would consume the
-                // whole metadata line. It remains available in Details, so the
-                // row stays readable instead of collapsing to one letter.
-                if (!entry.isDir && LocalConfiguration.current.screenWidthDp >= 320) {
-                    IconAction(
-                        icon = DocIconKind.Cloud,
-                        label = "Keep ${entry.name} for offline use",
-                        tint = DocColors.Faint,
-                        onClick = onKeep,
-                    )
-                }
+                // Pinning is a decision made once per document, not an everyday
+                // act — a cloud on every row priced it as noise. It lives in
+                // Details, one tap deeper, and the row reads as a document again.
             }
         }
         IconAction(
