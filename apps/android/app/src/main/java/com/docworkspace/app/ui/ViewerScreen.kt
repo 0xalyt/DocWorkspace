@@ -1055,11 +1055,17 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     }
     // The revision number is sync bookkeeping, not a fact about the document —
     // leaving it out keeps the provenance line readable next to the action.
+    // Provenance leads the facts line: whether this is the protected offline
+    // copy or a PC presentation is the one fact that must never ellipsize
+    // away, and leading position is the last place truncation reaches.
     val mediaFacts = listOfNotNull(
+        stateLabel,
         Capabilities.label(capability),
         if (entrySize > 0) StoragePolicy.formatBytes(entrySize) else null,
-        stateLabel,
     ).joinToString(" · ")
+        // A value never wraps away from its unit: "36.1 KB" breaks as one
+        // piece or not at all.
+        .replace(Regex("(\\d) ([KMGT]?B)"), "$1\u00A0$2")
     val stackedHeader = configuration.fontScale >= 1.3f
 
     Column(
@@ -1088,7 +1094,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                             mediaFacts,
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Faint,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -1125,7 +1131,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         mediaFacts,
                         style = MaterialTheme.typography.bodySmall,
                         color = DocColors.Faint,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
