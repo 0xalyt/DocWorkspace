@@ -13,6 +13,7 @@ mod media;
 mod ops;
 mod paths;
 mod power;
+mod relay;
 #[cfg(test)]
 mod failure_tests;
 #[cfg(test)]
