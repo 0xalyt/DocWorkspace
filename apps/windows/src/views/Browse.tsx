@@ -1824,7 +1824,7 @@ export function Browse({
             </div>
           ) : null}
           <div className="file-bar toolbar" role="toolbar" aria-label="File actions">
-            <div className="file-nav-row">
+            <div className={`file-nav-row ${dir ? '' : 'is-root'}`}>
               <div className="crumbs">
               <button onClick={() => setDir('')} title="Top of this shared location">
                 <span className="row" style={{ gap: 6 }}>
@@ -1863,6 +1863,7 @@ export function Browse({
             </button>
             {dir ? (
               <button className="btn btn-sm btn-ghost" onClick={goUp} aria-label="Go up one folder">
+                <Icon name="arrow-left" size={14} />
                 <span className="btn-label">Up</span>
               </button>
             ) : null}

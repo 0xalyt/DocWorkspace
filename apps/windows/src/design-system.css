@@ -1216,7 +1216,6 @@ textarea {
   --shadow-1: 0 1px 2px rgba(11, 18, 32, 0.05);
   --shadow-2: 0 16px 40px -14px rgba(11, 18, 32, 0.2), 0 2px 6px rgba(11, 18, 32, 0.05);
   --panel-shadow: 0 20px 52px -18px rgba(11, 18, 32, 0.26), 0 2px 8px rgba(11, 18, 32, 0.06);
-  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0));
 }
 
 :root[data-theme='dark'] {
@@ -1233,26 +1232,12 @@ textarea {
   --accent-soft: #1c2540;
   --shadow-2: 0 18px 44px -14px rgba(0, 0, 0, 0.62), 0 2px 8px rgba(0, 0, 0, 0.35);
   --panel-shadow: 0 26px 64px -20px rgba(0, 0, 0, 0.74), 0 2px 10px rgba(0, 0, 0, 0.4);
-  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0));
 }
 
-/* Two off-canvas tints instead of a flat grey field. Both are far below text
-   contrast, so they read as light on the room, not as colour. */
+/* The page is plain paper. Decorative colour washes belong to neither a
+   document tool nor the five-colour product palette. */
 body {
   background-color: var(--canvas);
-  background-image:
-    radial-gradient(
-      900px 520px at 92% -8%,
-      color-mix(in srgb, var(--accent) 9%, transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      760px 420px at 4% 34%,
-      color-mix(in srgb, var(--amber) 6%, transparent),
-      transparent 72%
-    );
-  background-attachment: fixed;
-  background-repeat: no-repeat;
 }
 
 /* ---- type: hold big headings together, keep body copy readable ---- */
@@ -1307,14 +1292,12 @@ h1 {
 }
 
 .btn-primary {
-  background-image: var(--sheen);
   box-shadow:
     0 6px 16px -8px color-mix(in srgb, var(--ink) 65%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background-image: var(--sheen);
   box-shadow:
     0 10px 22px -8px color-mix(in srgb, var(--ink) 70%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
@@ -1375,7 +1358,7 @@ h1 {
 /* ---- progress reads as one continuous fill ---- */
 
 .progress > span {
-  background: linear-gradient(90deg, var(--ink), color-mix(in srgb, var(--ink) 62%, var(--accent)));
+  background: var(--ink);
 }
 
 /* ---- scrollbars: thin, quiet, and only visible when needed ---- */
