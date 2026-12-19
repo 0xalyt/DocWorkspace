@@ -241,16 +241,39 @@ object HostAddress {
         lastWorkingRoute: String?,
     ): List<String> {
         val contextOrdered = prioritizeRoutes(routes, routeMeta, vpnActive)
-        if (lastWorkingRoute == null || lastWorkingRoute !in contextOrdered) return contextOrdered
+        val networkOrdered = if (!vpnActive) {
+            // Android VPN detection is only a hint, but when no VPN is visible
+            // an overlay-looking address must not keep leading merely because
+            // it answered earlier. Other routes stay in their saved order and
+            // overlay routes remain as fallbacks.
+            val nonPrivate = contextOrdered.filter { routeKind(it, routeMeta[it]) != RouteKind.PRIVATE_OVERLAY }
+            if (nonPrivate.isEmpty()) contextOrdered else nonPrivate + contextOrdered.filter { it !in nonPrivate }
+        } else {
+            contextOrdered
+        }
+        if (lastWorkingRoute == null || lastWorkingRoute !in networkOrdered) return networkOrdered
         val leadPrivate = routeKind(lastWorkingRoute, routeMeta[lastWorkingRoute]) == RouteKind.PRIVATE_OVERLAY
-        val privateExists = contextOrdered.any { routeKind(it, routeMeta[it]) == RouteKind.PRIVATE_OVERLAY }
+        val privateExists = networkOrdered.any { routeKind(it, routeMeta[it]) == RouteKind.PRIVATE_OVERLAY }
         val mismatchedToNetwork = if (vpnActive) {
             privateExists && !leadPrivate
         } else {
-            leadPrivate && contextOrdered.size > 1
+            leadPrivate && networkOrdered.size > 1
         }
-        if (mismatchedToNetwork) return contextOrdered
-        return listOf(lastWorkingRoute) + contextOrdered.filter { it != lastWorkingRoute }
+        if (mismatchedToNetwork) return networkOrdered
+        return listOf(lastWorkingRoute) + networkOrdered.filter { it != lastWorkingRoute }
+    }
+
+    /**
+     * Where a manually entered route belongs in the saved fallback order. A
+     * verified route earns the first fallback slot, but proof alone never
+     * displaces the route that already serves the current network; network-aware
+     * ordering can still choose a private route first when VPN transport appears.
+     */
+    fun insertionOrder(existing: List<String>, route: String, verified: Boolean): List<String> {
+        if (existing.firstOrNull() == route) return existing
+        val withoutDuplicate = existing.filter { it != route }
+        if (!verified || withoutDuplicate.isEmpty()) return withoutDuplicate + route
+        return listOf(withoutDuplicate.first(), route) + withoutDuplicate.drop(1)
     }
 
     /**
@@ -280,6 +303,9 @@ object HostAddress {
         val error: Throwable?,
     )
 
+    /** Ordered routes get a short chance to answer before a faster fallback wins. */
+    private const val ROUTE_PREFERENCE_GRACE_MS = 100L
+
     private val probeExecutor: ThreadPoolExecutor = ThreadPoolExecutor(
         4,
         4,
@@ -298,7 +324,8 @@ object HostAddress {
      * flight when a winner answers. The ordered route list remains a preference,
      * not a correctness rule — every accepted probe is still pinned to the same
      * certificate — so a fast private-network answer need not wait behind a
-     * dead LAN address.
+     * dead LAN address. A short preference grace only prevents equivalent
+     * simultaneous answers from flapping the primary route.
      *
      * If no route succeeds, the earliest non-route-miss in the caller's order
      * wins because it is the most informative truth; otherwise the last ordered
@@ -320,15 +347,46 @@ object HostAddress {
         }
         try {
             val failures = arrayOfNulls<Throwable>(routes.size)
-            repeat(routes.size) {
-                val outcome = completions.take()
-                if (outcome.error == null) {
-                    futures.forEach { it.cancel(false) }
-                    @Suppress("UNCHECKED_CAST")
-                    return outcome.route to outcome.value as T
-                }
-                failures[outcome.index] = outcome.error
+            val completed = BooleanArray(routes.size)
+            var completedCount = 0
+            var bestSuccess: ProbeOutcome<T>? = null
+            var preferenceDeadlineNanos = 0L
+
+            fun success(outcome: ProbeOutcome<T>): Pair<String, T> {
+                @Suppress("UNCHECKED_CAST")
+                return outcome.route to outcome.value as T
             }
+
+            while (completedCount < routes.size) {
+                val outcome = if (bestSuccess == null) {
+                    completions.take()
+                } else {
+                    val remainingMs = ((preferenceDeadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L)
+                    completions.poll(remainingMs, TimeUnit.MILLISECONDS)
+                }
+                if (outcome == null) break
+                if (completed[outcome.index]) continue
+                completed[outcome.index] = true
+                completedCount++
+                if (outcome.error == null) {
+                    val best = bestSuccess
+                    if (best == null || outcome.index < best.index) {
+                        bestSuccess = outcome
+                        preferenceDeadlineNanos = System.nanoTime() + ROUTE_PREFERENCE_GRACE_MS * 1_000_000L
+                    }
+                    val chosen = bestSuccess
+                    if (chosen != null && (chosen.index == 0 || (0 until chosen.index).all { completed[it] })) {
+                        return success(chosen)
+                    }
+                } else {
+                    failures[outcome.index] = outcome.error
+                    val chosen = bestSuccess
+                    if (chosen != null && (0 until chosen.index).all { completed[it] }) {
+                        return success(chosen)
+                    }
+                }
+            }
+            bestSuccess?.let { return success(it) }
             val failuresInOrder = failures.filterNotNull()
             failuresInOrder.firstOrNull { !isRouteMiss(it) }?.let { throw it }
             throw failuresInOrder.lastOrNull() ?: IOException("No address is saved for this PC.")

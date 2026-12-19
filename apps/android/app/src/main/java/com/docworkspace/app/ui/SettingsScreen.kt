@@ -440,7 +440,7 @@ fun SettingsScreen(controller: AppController) {
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Tried in order. Every address must prove the same pinned certificate.",
+                            "Preferred fallback order. A VPN can move private routes earlier. Every address must prove the same pinned certificate.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
@@ -454,7 +454,7 @@ fun SettingsScreen(controller: AppController) {
                             }
                             val labels = mutableListOf(kindLabel)
                             if (route in manualRoutes) labels += "added on this phone"
-                            if (index == 0) labels += "tried first"
+                            if (index == 0) labels += "preferred first"
                             if (active) labels += "answering now"
                             Spacer(Modifier.height(11.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -141,6 +141,23 @@ class HostRouteStoreTest {
     }
 
     @Test
+    fun anAnsweringFallbackBecomesThePrimaryRoute() = runBlocking {
+        val stale = "https://stale.example:47821"
+        val answering = "https://answering.example:47821"
+        saveHost(listOf(stale, answering), base = stale)
+
+        HostRouteStore.persistObservedRoutes(
+            db,
+            answering,
+            HealthDto(urlsRaw = listOf(stale, answering)),
+        )
+
+        val host = db.hostDao().first()!!
+        assertEquals(answering, host.baseUrl)
+        assertEquals(listOf(answering, stale), HostAddress.routes(host.baseUrl, host.routes))
+    }
+
+    @Test
     fun theLastRouteCannotBeRemoved() = runBlocking {
         val lan = "https://lan.example:47821"
         saveHost(listOf(lan))
