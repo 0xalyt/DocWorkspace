@@ -1689,3 +1689,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Never let a pause, cancellation or process interruption resurrect an older running row over the user's decision.
 - “Remaining” file and byte copy must be derived from the current plan-backed progress row, not from the total scope alone; files already verified on the phone are not “being brought” again.
 - The progress bar may measure the complete target scope, but copy beside it must make clear whether bytes/files are remaining or already present.
+
+---
+
+## A-83 — Sync state and offline availability are separate facts
+
+**Decision.** `DocState` remains the edit/sync outcome machine. Offline availability is queried alongside it as separate pinned-copy evidence (`StateSnapshot.offlinePrepared`) rather than inferred from `DocState.OFFLINE_PREPARED` alone. A file can be reconciled with the PC and protected offline at the same time; neither fact erases the other.
+
+**Why.** Mirror downloads are verified host bytes and therefore can carry acknowledged sync evidence. If availability is inferred only from the single state enum, acknowledgement masks `OFFLINE_PREPARED` and a file that is actually protected on the phone still shows “keep offline”. Treating the facts independently avoids that false action without weakening the rule that only reconciled edits may claim the PC has local bytes.
+
+**Rules.**
+
+- Never reorder the state machine so offline protection hides an unsent edit, conflict, unknown outcome or failure.
+- Never use `RECONCILED_WITH_HOST` as evidence that a file is not available offline; reconciliation is about edit provenance, not protected storage.
+- Browse availability actions, offline filters and spoken row descriptions must use pinned-plus-present-file evidence. Sync pills and editor state continue using `DocState`.
+- Presence evidence may be supplied by an integrity scan so batch screens do not stat the same files twice, but missing or damaged bytes must not be presented as protected offline copies.

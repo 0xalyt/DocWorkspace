@@ -935,19 +935,25 @@ class Repository(
         return resolveState(entry, draft, outbox, conflict != null, externallyChanged, hostDeleted, syncPaused())
     }
 
+    data class StateSnapshot(
+        val states: Map<String, DocState>,
+        /** Protected copies whose bytes are still present; independent of sync state. */
+        val offlinePrepared: Set<String>,
+    )
+
     /**
      * State for a whole folder in four queries, not four per file. Browse used
      * to call [stateFor] for every row: a 1,000-file folder meant 4,000 Room
      * round trips before the list could settle. The four tables are small, and
      * one pass over each is cheaper than thousands of indexed lookups.
      */
-    suspend fun statesFor(
+    suspend fun stateSnapshotFor(
         fileIds: Collection<String>,
         localFilePresence: ((CacheEntry) -> Boolean?)? = null,
         entryEvidence: List<CacheEntry>? = null,
-    ): Map<String, DocState> = withContext(Dispatchers.IO) {
+    ): StateSnapshot = withContext(Dispatchers.IO) {
         val wanted = fileIds.toSet()
-        if (wanted.isEmpty()) return@withContext emptyMap()
+        if (wanted.isEmpty()) return@withContext StateSnapshot(emptyMap(), emptySet())
         val sourceEntries = entryEvidence ?: db.cacheDao().findByIds(wanted)
         val entries = sourceEntries.filter { it.fileId in wanted }.associateBy { it.fileId }
         val active = setOf("QUEUED", "SYNCING", "UNKNOWN", "ACKNOWLEDGED")
@@ -968,7 +974,10 @@ class Repository(
                 .map { it.fileId }
                 .toSet()
             val paused = pausedDeferred.await()
-            wanted.associateWith { id ->
+            val presentById = entries.mapValues { (_, entry) ->
+                localFilePresence?.invoke(entry) ?: File(entry.localPath).isFile
+            }
+            val states = wanted.associateWith { id ->
                 resolveState(
                     entries[id],
                     drafts[id],
@@ -977,11 +986,22 @@ class Repository(
                     id in externallyChanged,
                     false,
                     paused,
-                    entries[id]?.let { localFilePresence?.invoke(it) },
+                    entries[id]?.let { presentById[id] },
                 )
             }
+            val offlinePrepared = entries.values
+                .filter { it.pinned && !it.hostDeleted && presentById[it.fileId] == true }
+                .map { it.fileId }
+                .toSet()
+            StateSnapshot(states, offlinePrepared)
         }
     }
+
+    suspend fun statesFor(
+        fileIds: Collection<String>,
+        localFilePresence: ((CacheEntry) -> Boolean?)? = null,
+        entryEvidence: List<CacheEntry>? = null,
+    ): Map<String, DocState> = stateSnapshotFor(fileIds, localFilePresence, entryEvidence).states
 
     private fun resolveState(
         entry: CacheEntry?,
