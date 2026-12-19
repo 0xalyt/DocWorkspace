@@ -56,6 +56,16 @@ class OfflineSummaryTest {
         assertEquals(2, summary.attention)
         assertEquals("1 change waiting · 2 changes need attention", OfflineSummary.pendingTitle(summary))
         assertEquals(
+            "1 change needs attention",
+            OfflineSummary.pendingTitle(
+                OfflineSummary.pendingSummary(
+                    listOf(
+                        OfflineSummary.PendingOperation("FAILED", "permission denied"),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(
             "2 changes need attention",
             OfflineSummary.pendingTitle(
                 OfflineSummary.pendingSummary(
