@@ -2354,36 +2354,7 @@ export function Browse({
             {roots.length === 1 ? 'one shared location' : `${roots.length} shared locations`}
           </p>
         </div>
-        <div className="row">
-          {scanning ? <Spinner label="Indexing…" /> : null}
-          <button
-            className="btn btn-ghost compact-action"
-            onClick={() => void scan()}
-            disabled={scanning}
-            title="Force a fresh scan; automatic watching already checks files changed outside DocWorkspace"
-            aria-label="Rescan shared folders"
-          >
-            <Icon name="refresh" size={15} />
-            <span className="btn-label">Rescan</span>
-          </button>
-          <button
-            className="btn compact-action"
-            onClick={() => void addFilesNow()}
-            disabled={adding}
-            aria-label="Add files"
-          >
-            <Icon name="file" size={16} />
-            <span className="btn-label">Add files</span>
-          </button>
-          <button
-            className="btn btn-primary"
-            onClick={() => void addFolderNow()}
-            disabled={adding}
-          >
-            <Icon name="folder" size={16} />
-            <span className="btn-label">Add folder</span>
-          </button>
-        </div>
+        {scanning ? <Spinner label="Indexing…" /> : null}
       </div>
 
       {deviceCount === 0 ? (
@@ -2451,6 +2422,33 @@ export function Browse({
                 </span>
               </button>
             ))}
+          </div>
+          <div className="roots-actions">
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={() => void addFolderNow()}
+              disabled={adding}
+            >
+              <Icon name="folder" size={15} />
+              <span className="btn-label">Add folder</span>
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => void addFilesNow()}
+              disabled={adding}
+              aria-label="Add files"
+            >
+              <Icon name="file" size={15} />
+              <span className="btn-label">Add files</span>
+            </button>
+            <IconButton
+              icon="refresh"
+              label="Rescan shared folders"
+              title="Force a fresh scan; automatic watching already checks files changed outside DocWorkspace"
+              small
+              onClick={() => void scan()}
+              disabled={scanning}
+            />
           </div>
         </aside>
 
