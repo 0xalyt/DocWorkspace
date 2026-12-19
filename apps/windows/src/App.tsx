@@ -4,7 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import * as api from './api';
 import brandMark from './assets/brand-256.png';
 import { Home } from './views/Home';
-import { Icon, SyncStatus } from './components';
+import { Icon, SkeletonRows, SyncStatus } from './components';
 import { TABS } from './navigation';
 import type { EditorHandle } from './views/Editor';
 import type { DocumentView, HostInfo, Tab, WorkspaceStats } from './types';
@@ -29,6 +29,20 @@ function prefetchTab(tab: Tab) {
   else if (tab === 'devices') void loadDevices();
   else if (tab === 'activity') void loadActivity();
   else if (tab === 'settings') void loadSettings();
+}
+
+/** Route code is still arriving: show the shape of a page, not a bare word. */
+function RouteLoading() {
+  return (
+    <div className="page route-loading" role="status">
+      <span className="sr-only">Loading section</span>
+      <div className="route-loading-head" aria-hidden>
+        <span className="skeleton route-loading-title" />
+        <span className="skeleton route-loading-subtitle" />
+      </div>
+      <SkeletonRows rows={6} />
+    </div>
+  );
 }
 
 type ToastTone = 'success' | 'warning' | 'danger' | 'neutral';
@@ -90,6 +104,28 @@ export default function App() {
 
   const tabRef = useRef(tab);
   tabRef.current = tab;
+
+  /* Touch has no hover, so hover prefetch alone leaves phone-sized windows
+     staring at a route loader. Once the first shell is up, warm the small tab
+     chunks in idle time; opening a file still loads its editor on demand. */
+  useEffect(() => {
+    const warm = () => {
+      prefetchTab('browse');
+      prefetchTab('activity');
+      prefetchTab('devices');
+      prefetchTab('settings');
+    };
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (idleWindow.requestIdleCallback && idleWindow.cancelIdleCallback) {
+      const id = idleWindow.requestIdleCallback(warm, { timeout: 2200 });
+      return () => idleWindow.cancelIdleCallback?.(id);
+    }
+    const id = globalThis.setTimeout(warm, 1200);
+    return () => globalThis.clearTimeout(id);
+  }, []);
 
   /** Section changes animate from the side the rail implies. */
   const go = useCallback((next: Tab) => {
@@ -429,7 +465,7 @@ export default function App() {
       </nav>
 
       <main ref={mainRef} data-dir={navDir}>
-        <Suspense fallback={<div className="view-loading" role="status">Loading…</div>}>
+        <Suspense fallback={<RouteLoading />}>
         {showDoc ? (
           <Editor
             ref={editorRef}
