@@ -152,11 +152,11 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
         <div>
           <p className="wl-eyebrow">Workspace</p>
           <h1 className="home-title">{hostName}</h1>
-          <p className="subtitle">
-            {serving
-              ? 'Phones you approve open these documents over your local network.'
-              : 'Opening the secure local server. Pairing and file access start as soon as it listens.'}
-          </p>
+          {serving ? null : (
+            <p className="subtitle">
+              Opening the secure local server. Pairing and file access start as soon as it listens.
+            </p>
+          )}
         </div>
         <div className="row">
           <button className="btn" onClick={() => onNavigate('devices')}>
@@ -320,9 +320,6 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
         )}
       </section>
 
-      <p className="page-footnote">
-        This PC holds the originals. Phones keep verified copies and confirmed edits.
-      </p>
     </div>
   );
 }

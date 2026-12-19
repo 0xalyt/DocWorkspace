@@ -327,6 +327,7 @@ fun HomeScreen(controller: AppController) {
                             RecentRow(
                                 entry = entry,
                                 rootName = roots.find { it.rootId == entry.rootId }?.name,
+                                multipleShares = roots.size > 1,
                                 state = recentStates[entry.fileId],
                                 onClick = { openRecent(entry) },
                             )
@@ -546,8 +547,9 @@ private fun SetupFolderCard(onRefresh: () -> Unit, onOpenFiles: () -> Unit) {
     }
 }
 
-internal fun recentRowDescription(entry: CacheEntry, parent: String, state: DocState?): String {
-    val parts = mutableListOf(entry.name, parent)
+internal fun recentRowDescription(entry: CacheEntry, parent: String?, state: DocState?): String {
+    val parts = mutableListOf(entry.name)
+    if (parent != null) parts += parent
     if (state != null && state != DocState.RECONCILED_WITH_HOST) {
         parts += DocumentStateResolver.label(state)
     }
@@ -563,15 +565,18 @@ internal fun attentionRowDescription(title: String, body: String, action: String
 private fun RecentRow(
     entry: CacheEntry,
     rootName: String?,
+    multipleShares: Boolean,
     state: DocState?,
     onClick: () -> Unit,
 ) {
     // A single-file share is named after its file, so the share name must not
-    // repeat the title on the line below it.
+    // repeat the title on the line below it. And when every row would repeat
+    // the one share's name, the share is not context — the folder inside it
+    // is. With nothing distinct to say, the row says nothing.
     val parent = when {
-        rootName != null && rootName != entry.name -> rootName
-        rootName != null -> "Shared file on its own"
-        else -> entry.relPath.substringBeforeLast('/', "").ifBlank { "Shared folder" }
+        multipleShares && rootName != null && rootName != entry.name -> rootName
+        multipleShares && rootName != null -> "Shared file on its own"
+        else -> entry.relPath.substringBeforeLast('/', "").substringAfterLast('/').ifBlank { null }
     }
     Row(
         Modifier
@@ -592,14 +597,16 @@ private fun RecentRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(1.dp))
-            Text(
-                parent,
-                style = MaterialTheme.typography.labelSmall,
-                color = DocColors.Faint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (parent != null) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    parent,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
         // “Saved to Windows” on every recent row is reassurance repeated

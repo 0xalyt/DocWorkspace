@@ -93,7 +93,6 @@ export function Activity({ onOpenFile, onChanged }: Props) {
         <div className="page-head">
           <div>
             <h1>Activity</h1>
-            <p className="subtitle">What is waiting, and what was kept aside.</p>
           </div>
         </div>
         <div className="card">
@@ -122,9 +121,6 @@ export function Activity({ onOpenFile, onChanged }: Props) {
       <div className="page-head">
         <div>
           <h1>Activity</h1>
-          <p className="subtitle">
-            Every change from a phone, with the document, the device and the result.
-          </p>
         </div>
         <div className="row">
           <Badge tone={attention > 0 ? 'warning' : 'success'}>
