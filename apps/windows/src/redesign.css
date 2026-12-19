@@ -730,6 +730,12 @@ h1 {
   right: 8px;
 }
 
+.workspace .files-panel {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
 .files-panel .search-field {
   position: relative;
   display: flex;
@@ -2138,6 +2144,14 @@ h1 {
 .selection-bar {
   position: sticky;
   bottom: 14px;
+  /* The bar floats over the files column. Without an explicit placement it
+     takes the next free grid cell — which, with the inspector open, is the
+     inspector's own column, wrapping the inspector onto a lower row. */
+  grid-column: 2;
+  /* Same cell as the files panel: the bar is sticky-bottom chrome floating
+     over the list, never a row of its own. Sharing the cell leaves the
+     inspector free to take the third column beside everything else. */
+  grid-row: 1;
   z-index: 5;
   display: flex;
   align-items: center;
