@@ -2782,6 +2782,16 @@ pub fn list_dir(root_id: &str, dir: &str) -> Result<Vec<Entry>> {
             Err(_) => continue,
         };
         if file_type.is_dir() {
+            // A folder's modified time is real information — it is how a
+            // recently-touched project reads differently from an archive —
+            // and the filesystem already knows it. Zero was never a fact.
+            let folder_mtime = item
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
             entries.push(Entry {
                 kind: "folder".into(),
                 name,
@@ -2790,7 +2800,7 @@ pub fn list_dir(root_id: &str, dir: &str) -> Result<Vec<Entry>> {
                 size: 0,
                 rev: 0,
                 content_hash: None,
-                mtime: 0,
+                mtime: folder_mtime,
                 editable: false,
                 capability: "folder".into(),
                 mime: String::new(),

@@ -2210,3 +2210,19 @@ h1 {
     animation: none;
   }
 }
+
+/* Overview composes itself at width: the state of the workspace on one side,
+   the living documents on the other, instead of one long scroll ending in
+   empty paper. Below the wide breakpoint the columns stack in document order. */
+@media (min-width: 1080px) {
+  .home-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 28px;
+    align-items: start;
+  }
+
+  .home-columns .wl-section {
+    margin-top: 0;
+  }
+}

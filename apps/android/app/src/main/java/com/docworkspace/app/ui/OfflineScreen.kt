@@ -396,7 +396,7 @@ fun OfflineScreen(controller: AppController) {
             title = "Offline",
             subtitle = when {
                 loading -> "Reading this phone…"
-                entries.isEmpty() -> "Nothing kept on this phone yet"
+                entries.isEmpty() -> "Verified copies, readable without the network"
                 else -> OfflineSummary.subtitle(pinnedCount, entries.size, totalBytes)
             },
             trailing = {
