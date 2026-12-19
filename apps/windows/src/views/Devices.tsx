@@ -456,7 +456,7 @@ export function Devices({ host }: Props) {
                         {session.url.replace('https://', '')}
                       </span>
                       <button
-                        className="btn btn-sm btn-ghost"
+                        className="btn btn-sm btn-ghost btn-copy"
                         onClick={() => void copy(session.url)}
                       >
                         {copied === session.url ? 'Copied' : 'Copy'}
@@ -471,7 +471,7 @@ export function Devices({ host }: Props) {
                               <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
                               <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
                               <button
-                                className="btn btn-sm btn-ghost"
+                                className="btn btn-sm btn-ghost btn-copy"
                                 onClick={() => void copy(url)}
                               >
                                 {copied === url ? 'Copied' : 'Copy'}
@@ -488,7 +488,7 @@ export function Devices({ host }: Props) {
                       <span className="pair-hand-label">Code</span>
                       <span className="mono pair-hand-value">{session.code}</span>
                       <button
-                        className="btn btn-sm btn-ghost"
+                        className="btn btn-sm btn-ghost btn-copy"
                         onClick={() => void copy(session.code)}
                       >
                         {copied === session.code ? 'Copied' : 'Copy'}
@@ -498,7 +498,7 @@ export function Devices({ host }: Props) {
                       <span className="pair-hand-label">Fingerprint</span>
                       <span className="mono pair-hand-value">{session.fingerprint}</span>
                       <button
-                        className="btn btn-sm btn-ghost"
+                        className="btn btn-sm btn-ghost btn-copy"
                         onClick={() => void copy(session.fingerprint)}
                       >
                         {copied === session.fingerprint ? 'Copied' : 'Copy'}
@@ -615,7 +615,7 @@ export function Devices({ host }: Props) {
                         </button>
                       )}
                       <button
-                        className="btn btn-sm btn-ghost"
+                        className="btn btn-sm btn-ghost btn-copy"
                         onClick={() => void copy(device.device_id)}
                         title="Copy the full device identity"
                       >
@@ -701,7 +701,7 @@ export function Devices({ host }: Props) {
                   <div className="pair-hand-row" style={{ marginTop: 10 }}>
                     <span className="pair-hand-label">Private route</span>
                     <span className="mono pair-hand-value">{recommendedRemoteRoute.replace('https://', '')}</span>
-                    <button className="btn btn-sm btn-ghost" onClick={() => void copy(recommendedRemoteRoute)}>
+                    <button className="btn btn-sm btn-ghost btn-copy" onClick={() => void copy(recommendedRemoteRoute)}>
                       {copied === recommendedRemoteRoute ? 'Copied' : 'Copy'}
                     </button>
                   </div>
@@ -729,7 +729,7 @@ export function Devices({ host }: Props) {
                       <div className="pair-hand-row" key={url}>
                         <span className="pair-hand-label">{routeKindLabel(kindOf(url))}</span>
                         <span className="mono pair-hand-value">{url.replace('https://', '')}</span>
-                        <button className="btn btn-sm btn-ghost" onClick={() => void copy(url)}>
+                        <button className="btn btn-sm btn-ghost btn-copy" onClick={() => void copy(url)}>
                           {copied === url ? 'Copied' : 'Copy'}
                         </button>
                       </div>
@@ -815,7 +815,7 @@ export function Devices({ host }: Props) {
                               >
                                 <span className="mono small">{url.replace('https://', '')}</span>
                                 <button
-                                  className="btn btn-ghost btn-sm"
+                                  className="btn btn-ghost btn-sm btn-copy"
                                   onClick={() => void copy(url)}
                                 >
                                   {copied === url ? 'Copied' : 'Copy'}
