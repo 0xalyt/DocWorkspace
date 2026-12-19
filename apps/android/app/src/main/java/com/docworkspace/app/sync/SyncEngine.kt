@@ -44,6 +44,8 @@ import androidx.room.withTransaction
  *  - an unknown transport outcome is recorded as UNKNOWN, not guessed;
  *  - a conflict preserves local bytes and never overwrites either side.
  */
+private const val MAX_INDEXED_TEXT_CHARS = 200_000
+
 class SyncEngine(
     private val db: AppDatabase,
     private val files: FileStore,
@@ -114,11 +116,46 @@ class SyncEngine(
             pullFailed = pulled.failed,
             pushAttention = pushed.conflicts > 0 || pushed.unknown > 0 || pushed.failed > 0 || pushed.waiting > 0,
         )
+        // Offline content search is only useful if copies are actually indexed.
+        // Interactive downloads index themselves; mirror batches do not, and
+        // copies pinned before the index existed never saw either path. A small
+        // bounded pass after each sync closes the gap without turning the sync
+        // into an indexing storm.
+        backfillOfflineTextIndex(client)
         return pushed.copy(
             failed = pushed.failed + pulled.failed,
             message = message,
             pulled = pulled.updated,
         )
+    }
+
+    /** Indexes extracted text for a few unindexed copies per pass. Best effort:
+     * failures leave copies unindexed, which search reads as "no evidence". */
+    private suspend fun backfillOfflineTextIndex(client: HostApi, limit: Int = 25) {
+        try {
+            val present = db.cacheDao().all().map { it.fileId }.toSet()
+            db.offlineTextDao().indexedFileIds()
+                .filter { it !in present }
+                .forEach { db.offlineTextDao().delete(it) }
+            val indexed = db.offlineTextDao().indexedFileIds().toSet()
+            db.cacheDao().all()
+                .filter { it.fileId !in indexed }
+                .sortedBy { it.cachedAt }
+                .take(limit)
+                .forEach { entry ->
+                    try {
+                        val preview = client.textPreview(entry.fileId)
+                        // Empty text still writes a row: a copy with nothing
+                        // extractable is "indexed, no evidence", not a debt
+                        // every later sync pass should keep paying for.
+                        db.offlineTextDao().replace(entry.fileId, preview.text.take(MAX_INDEXED_TEXT_CHARS))
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                    }
+                }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+        }
     }
 
     suspend fun syncPending(force: Boolean = false): Report = gate.withLock { syncPendingLocked(force, api()) }

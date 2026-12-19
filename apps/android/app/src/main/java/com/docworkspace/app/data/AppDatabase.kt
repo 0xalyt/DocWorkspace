@@ -18,8 +18,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MirrorEntity::class,
         IncomingShareEntity::class,
         ExternalEditEntity::class,
+        OfflineTextFtsEntity::class,
     ],
-    version = 17,
+    version = 18,
     // Exported so a migration can be tested against a real previous version.
     // Without it, no migration test is even possible, and an update that fails
     // to migrate is a crash loop on first launch.
@@ -35,6 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun mirrorDao(): MirrorDao
     abstract fun incomingShareDao(): IncomingShareDao
     abstract fun externalEditDao(): ExternalEditDao
+    abstract fun offlineTextDao(): OfflineTextDao
 
     companion object {
         /**
@@ -232,6 +234,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds the offline content-search index as a virtual FTS table. It is
+         * derived presentation data only: nothing user-owned lives here, so a
+         * fresh empty index on upgrade is correct, and copies index as they
+         * are downloaded, read or backfilled.
+         */
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS offline_text_fts USING fts4(file_id, content)",
+                )
+            }
+        }
+
         private val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // A mirror request belongs to a folder scope inside a share, not
@@ -284,6 +300,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_14_15,
             MIGRATION_15_16,
             MIGRATION_16_17,
+            MIGRATION_17_18,
         )
 
         @Volatile
