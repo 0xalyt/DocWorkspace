@@ -1788,3 +1788,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Office formats render in-app as extracted text — layout is faithfully neither promised nor implied; the original application remains the layout-true surface.
 - Streaming never populates the verified cache. A file that only ever streamed has no offline availability, and the interface must not imply otherwise.
 - Unsupported formats render nothing at all: no binary noise, no blank space — an explicit surface names the situation and offers the external handoff with the verified copy.
+
+## A-90 — Extraction structure is a line-based contract; the text never changes shape for presentation
+
+**Decision.** Extraction may record document structure alongside the plain text, but only as parallel metadata keyed by line position. Word headings travel as `line:level` marks in the unindexed `structure` column of the FTS table; slides, sheets, speaker notes and comments open with the section marker line (control byte 0x01 + caption) inside the text itself. The extracted text — the search corpus — never embeds styling, and no renderer may mutate it for presentation beyond inserting empty spacing lines.
+
+**Why.** Both platforms render extraction independently, the phone extracts pinned copies offline with no host involved, and search indexes the same text. A single line-based contract keeps the three implementations honest without a schema per format: any line-oriented reader can apply it, degrade to flat reading when marks are absent, and never disagree with the index about what the text says.
+
+**Rules.**
+
+- Structure marks are presentation metadata: `line:level` pairs, levels 1–3, lines counted in the untrimmed extraction including soft line breaks.
+- The section marker is control byte 0x01 followed by the caption; renderers must treat everything up to the next marker or end of text as one section, and must not require tabular content to honor sections.
+- Renderers degrade gracefully: no marks or no markers means the flat reading, never an error, never hidden text.
+- The offline phone extractor and the host extractor must produce interchangeable output for the same bytes; a divergence is a bug in whichever side disagrees with the document.
+- Extractor-version bumps re-extract exactly once; the structure column is rebuilt with the FTS table because FTS5 cannot be altered.
+---
