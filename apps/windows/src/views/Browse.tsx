@@ -311,6 +311,11 @@ const TEXT_PREVIEW_CAPABILITIES = new Set([
   'pdf',
 ]);
 
+// Formats the reading surface can honestly present as extracted text. The
+// reader is presentation data only (DECISIONS A-89): the original bytes stay
+// the document, and the layoutful original is one explicit action away.
+const READER_CAPABILITIES = new Set(['rtf', 'word', 'spreadsheet', 'presentation', 'pdf']);
+
 /**
  * Read-only document text in the inspector. Like the image preview, it is
  * presentation data only: the host caps it, and the original bytes still
@@ -348,6 +353,95 @@ function DetailsTextPreview({ entry }: { entry: Entry }) {
 
 /** Full in-workspace image viewing. The large preview is still derived and
  * hash-checked; opening the original in another app remains an explicit action. */
+function DocumentReaderDialog({
+  entry,
+  onClose,
+  onOpenExternal,
+}: {
+  entry: Entry;
+  onClose: () => void;
+  onOpenExternal: () => void;
+}) {
+  const [state, setState] = useState<
+    | { phase: 'loading' }
+    | { phase: 'ready'; text: string; truncated: boolean }
+    | { phase: 'empty' }
+    | { phase: 'failed'; message: string }
+  >({ phase: 'loading' });
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ phase: 'loading' });
+    if (!entry.file_id) return;
+    api
+      .fileTextPreview(entry.file_id)
+      .then((result) => {
+        if (cancelled) return;
+        if (result.status === 'ready' && result.text.trim().length > 0) {
+          setState({ phase: 'ready', text: result.text, truncated: result.truncated });
+        } else if (result.status === 'ready' || result.status === 'empty') {
+          setState({ phase: 'empty' });
+        } else {
+          setState({ phase: 'failed', message: 'The PC could not read text out of this document.' });
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) setState({ phase: 'failed', message: api.errorText(error) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.file_id, entry.rev]);
+
+  return (
+    <Dialog
+      title={entry.name}
+      onClose={onClose}
+      wide
+      className="document-reader-dialog"
+      actions={
+        <>
+          <button className="btn" onClick={onOpenExternal}>
+            Open in default app
+          </button>
+          <button className="btn btn-primary" data-autofocus="true" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      {state.phase === 'loading' ? (
+        <div className="image-viewer-message">
+          <Spinner />
+          <span>Reading the document…</span>
+        </div>
+      ) : state.phase === 'ready' ? (
+        <>
+          <div className="document-reader-body">
+            <pre>{state.text}</pre>
+          </div>
+          <p className="small faint image-viewer-note">
+            Text read out of the document — the layout is only in the original
+            {state.truncated ? ' · shortened; open in the default app for the complete document' : ''}.
+          </p>
+        </>
+      ) : state.phase === 'empty' ? (
+        <div className="image-viewer-message">
+          <Icon name="file" size={28} />
+          <strong>No readable text in this document</strong>
+          <span>The original may still hold images or layout. Open it in the default app to see it.</span>
+        </div>
+      ) : (
+        <div className="image-viewer-message">
+          <Icon name="file" size={28} />
+          <strong>Could not read this document</strong>
+          <span>{state.message}</span>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
 function ImageViewerDialog({
   entry,
   position,
@@ -607,6 +701,7 @@ export function Browse({
   const [reloadKey, setReloadKey] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry } | null>(null);
   const [viewingImage, setViewingImage] = useState<Entry | null>(null);
+  const [readingEntry, setReadingEntry] = useState<Entry | null>(null);
   const [renaming, setRenaming] = useState<Entry | null>(null);
   const [moving, setMoving] = useState<Entry[] | null>(null);
   const [copying, setCopying] = useState<Entry[] | null>(null);
@@ -1203,6 +1298,12 @@ export function Browse({
         return;
       }
       if (!entry.editable && !TEXT_CAPABILITIES.has(entry.capability)) {
+        if (READER_CAPABILITIES.has(entry.capability)) {
+          // Read in-app first: the extracted text is presentation data, and the
+          // layoutful original stays one explicit action away inside the reader.
+          setReadingEntry(entry);
+          return;
+        }
         // Formats this window cannot display are handed to the app Windows has
         // for them; the indexed path is re-checked for containment inside.
         try {
@@ -2918,6 +3019,19 @@ export function Browse({
           onOpenExternal={() => {
             if (!viewingImage.file_id) return;
             void api.openExternal(viewingImage.file_id).catch((error) => {
+              notify(api.errorText(error), 'danger');
+            });
+          }}
+        />
+      ) : null}
+
+      {readingEntry ? (
+        <DocumentReaderDialog
+          entry={readingEntry}
+          onClose={() => setReadingEntry(null)}
+          onOpenExternal={() => {
+            if (!readingEntry.file_id) return;
+            void api.openExternal(readingEntry.file_id).catch((error) => {
               notify(api.errorText(error), 'danger');
             });
           }}
