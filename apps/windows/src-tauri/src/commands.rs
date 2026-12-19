@@ -81,6 +81,11 @@ fn pairing_qr_payload(
         "fp": fingerprint,
         "host": host_name,
         "host_id": host_id,
+        // When the PC keeps relay listeners, the phone should never have to
+        // type the relay address by hand: pairing carries it like the routes.
+        // It is a hint about transport, not identity — the pinned certificate
+        // still decides which PC is real.
+        "relay": crate::relay::configured().map(|c| c.address),
     })
     .to_string()
 }
@@ -1168,5 +1173,36 @@ mod tests {
         assert_eq!(json["urls"][1], urls[1]);
         assert_eq!(json["route_info"][1]["interface"], "Tailscale");
         assert_eq!(json["fp"], "a".repeat(64));
+    }
+
+    #[test]
+    fn pairing_qr_carries_the_configured_relay_as_transport_not_identity() {
+        // Both cases live in one test so the environment mutation cannot race
+        // itself; nothing else in this binary reads the variable.
+        std::env::set_var("DOCWORKSPACE_RELAY", "relay.example.com:7900");
+        let payload = super::pairing_qr_payload(
+            "https://192.168.1.20:47821",
+            &["https://192.168.1.20:47821".to_string()],
+            &[],
+            "123456",
+            &"a".repeat(64),
+            "PC",
+            "host-id",
+        );
+        let json: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(json["relay"], "relay.example.com:7900");
+
+        std::env::remove_var("DOCWORKSPACE_RELAY");
+        let payload = super::pairing_qr_payload(
+            "https://192.168.1.20:47821",
+            &["https://192.168.1.20:47821".to_string()],
+            &[],
+            "123456",
+            &"a".repeat(64),
+            "PC",
+            "host-id",
+        );
+        let json: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert!(json["relay"].is_null());
     }
 }

@@ -77,6 +77,24 @@ class PairingPayloadTest {
     }
 
     @Test
+    fun carriesAValidRelayHintAndDropsMalformedOnes() {
+        val parsed = PairingPayloadParser.parse(
+            """{"url":"https://192.168.1.20:47821","code":"123456","fp":"$fingerprint","relay":"relay.example.com:7900"}""",
+        )
+        assertEquals("relay.example.com:7900", parsed?.relayAddress)
+
+        val malformed = PairingPayloadParser.parse(
+            """{"url":"https://192.168.1.20:47821","code":"123456","fp":"$fingerprint","relay":"not a valid address"}""",
+        )
+        assertNull(malformed?.relayAddress)
+
+        val missing = PairingPayloadParser.parse(
+            """{"url":"https://192.168.1.20:47821","code":"123456","fp":"$fingerprint"}""",
+        )
+        assertNull(missing?.relayAddress)
+    }
+
+    @Test
     fun rejectsJsonThatIsNotAPairingCode() {
         assertNull(PairingPayloadParser.parse("not json"))
         assertNull(PairingPayloadParser.parse("""{"hello":"world"}"""))
