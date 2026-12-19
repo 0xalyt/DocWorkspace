@@ -517,7 +517,23 @@ class SyncEngine(
             val target = files.fileFor(entry)
             val staging = files.tempFor(target)
             val download = try {
-                client.downloadTo(entry.fileId, staging, expectedSize = meta.size, onProgress = { _, _ -> })
+                // Bytes already verified on this phone are most of the file:
+                // ask for only the blocks that differ, promoted solely on an
+                // exact SHA-256 match — anything less silently means the whole
+                // download below.
+                val deltaResult = if (meta.size >= com.docworkspace.app.core.DeltaSync.MIN_BYTES &&
+                    meta.size <= com.docworkspace.app.core.DeltaSync.MAX_BYTES &&
+                    entry.size > 0 && target.exists() && entry.size == target.length()
+                ) {
+                    try {
+                        client.deltaDownload(entry.fileId, target, entry.size, staging)
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                deltaResult ?: client.downloadTo(entry.fileId, staging, expectedSize = meta.size, onProgress = { _, _ -> })
             } catch (error: Exception) {
                 val goneOnHost = error is ApiException && (error.code == 404 || error.code == 410)
                 if (goneOnHost || meta.size <= HostApi.WHOLE_RESPONSE_MAX_BYTES) files.deleteTempAndProgress(staging)

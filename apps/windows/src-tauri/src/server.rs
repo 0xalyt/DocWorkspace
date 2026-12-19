@@ -197,6 +197,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/file/:file_id/text-preview", get(file_text_preview))
         .route("/v1/file/:file_id/archive", get(file_archive_listing))
         .route("/v1/file/:file_id/archive-entry", post(file_archive_entry))
+        .route("/v1/file/:file_id/delta", post(file_delta_download))
         .route("/v1/file/:file_id/thumbnail", get(file_thumbnail))
         .route("/v1/file/:file_id/versions", get(file_versions))
         .route("/v1/version/:version_id", get(version_content))
@@ -1743,6 +1744,110 @@ async fn file_archive_listing(headers: HeaderMap, AxumPath(file_id): AxumPath<St
 /// carry slashes and unicode exactly as the archive records them; the body is
 /// small and the read is presentation data only — extraction never touches
 /// disk, and the verified original remains the whole archive.
+#[derive(serde::Deserialize)]
+struct DeltaDownloadRequest {
+    /// Size of the copy the phone holds, in bytes.
+    client_size: u64,
+    /// One lower-case hex CRC-32 per 64 KiB block of that copy.
+    blocks: Vec<String>,
+}
+
+/// Binary delta download: the phone describes its existing copy block by
+/// block, and the host answers with only the blocks that differ. This is a
+/// transport optimization, never a correctness mechanism — correctness is the
+/// SHA-256 the phone verifies before promoting anything, with a silent fall
+/// back to a whole download on any mismatch.
+async fn file_delta_download(
+    headers: HeaderMap,
+    AxumPath(file_id): AxumPath<String>,
+    Json(body): Json<DeltaDownloadRequest>,
+) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if file.deleted {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "ok": false, "error": "DELETED_ON_HOST" })),
+        )
+            .into_response();
+    }
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "Windows paused sharing, or this phone no longer has access",
+        )
+        .into_response();
+    }
+    let Ok(path) = index::resolve_read_target(&file.root_id, &file.rel_path) else {
+        return ApiError::not_allowed("file is outside the approved share").into_response();
+    };
+    let max_bytes = (crate::delta::DELTA_MAX_BLOCKS * crate::delta::DELTA_BLOCK_SIZE) as u64;
+    let disk_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(file.size as u64);
+    if disk_size > max_bytes || body.blocks.len() > crate::delta::DELTA_MAX_BLOCKS {
+        // Too large for the checksum exchange to stay cheap; the honest
+        // answer is the ordinary download the client will fall back to.
+        return Json(json!({ "ok": true, "status": "full" })).into_response();
+    }
+    let mut checksums = Vec::with_capacity(body.blocks.len());
+    for hex in &body.blocks {
+        let Ok(crc) = u32::from_str_radix(hex, 16) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "BAD_CHECKSUM" })),
+            )
+                .into_response();
+        };
+        checksums.push(crc);
+    }
+    // The checksum count must agree with the claimed client size, or the
+    // positional comparison is meaningless.
+    let expected_blocks = body.client_size.div_ceil(crate::delta::DELTA_BLOCK_SIZE as u64) as usize;
+    if expected_blocks != checksums.len() && !(body.client_size == 0 && checksums.is_empty()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "CHECKSUM_COUNT_MISMATCH" })),
+        )
+            .into_response();
+    }
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(_) => return Json(json!({ "ok": true, "status": "full" })).into_response(),
+    };
+    let sha256 = util::sha256_hex(&bytes);
+    let plan = crate::delta::plan_delta(&bytes, &checksums);
+    if crate::delta::delta_not_worth_it(&plan) {
+        crate::diag_eprintln!("[delta] {}: degraded to full", file.rel_path);
+        return Json(json!({ "ok": true, "status": "full" })).into_response();
+    }
+    crate::diag_eprintln!(
+        "[delta] {}: {} of {} bytes literal",
+        file.rel_path,
+        plan.literal_bytes,
+        bytes.len(),
+    );
+    Json(json!({
+        "ok": true,
+        "status": "delta",
+        "size": bytes.len() as u64,
+        "sha256": sha256,
+        "content_hash": file.content_hash,
+        "rev": file.rev,
+        "block_size": crate::delta::DELTA_BLOCK_SIZE,
+        "ops": plan.ops_json,
+        "literal_bytes": plan.literal_bytes,
+    }))
+    .into_response()
+}
+
 async fn file_archive_entry(
     headers: HeaderMap,
     AxumPath(file_id): AxumPath<String>,

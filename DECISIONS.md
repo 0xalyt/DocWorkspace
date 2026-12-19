@@ -1817,3 +1817,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Indexed content is bounded (200k characters); search cannot see beyond the bound and the interface must not imply it can.
 - Snippets shown in results are presentation of the evidence, collapsed to one flowing line; they are never a reading surface.
 - Query terms are stripped to letters and digits and lowercased before reaching FTS: nothing the user types can become a query operator.
+---
+
+## A-92 — Binary deltas are a transport optimization, never correctness
+
+**Decision.** When the phone already holds a verified copy, re-downloads may use a fixed-block delta exchange (`POST /v1/file/:id/delta`): the phone sends one CRC-32 per 64 KiB block of its copy, and the host answers with only the positionally-differing blocks. Correctness is never the checksums — it is the SHA-256 of the reconstruction, verified byte-for-byte before anything is promoted, with a silent fall back to the whole download on any mismatch.
+
+**Why.** Pinned copies follow upstream revisions, and large binaries mostly change in small ways; sending whole files again wastes the metered or distant link this product exists for. Rolling-checksum rsync was rejected deliberately: positional fixed blocks are simple enough to implement identically in Rust and Kotlin with no shared library, and the cost of the simplification is bounded and honest — an insertion near the start shifts later blocks into mismatch, the host measures that the delta is not cheaper, answers "full", and the transfer costs exactly what it did before.
+
+**Rules.**
+
+- The CRC-32 is the IEEE polynomial exactly as Java's `java.util.zip.CRC32` computes it; both sides pin reference vectors in tests because a divergence means no block ever matches.
+- Deltas apply only to files between 256 KiB and 512 MiB; outside that range the ordinary path is cheaper or the checksum list too large.
+- A copy op is positional only — the output block at index N may only copy the client block at index N; anything else is refused.
+- Every delta path must keep the whole-download path as the silent fallback; a delta failure must never surface to the user as an error.
+- Verified bytes remain the only document truth: the reconstruction is proven before promotion exactly like a full download (A-89).
