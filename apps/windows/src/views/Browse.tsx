@@ -15,6 +15,7 @@ import {
   Spinner,
 } from '../components';
 import { FILTERS, matchesFilter } from '../fileFilters';
+import { PdfPages, usePdfDocument } from '../PdfReader';
 import type { FilterKey } from '../fileFilters';
 import { formatBytes, plural, timeAgo } from '../format';
 import { indexStateFingerprint } from '../freshness';
@@ -375,6 +376,10 @@ function DocumentReaderDialog({
     | { phase: 'empty' }
     | { phase: 'failed'; message: string }
   >({ phase: 'loading' });
+  // A PDF is more than its text: the pages render from the original bytes and
+  // replace the reading once they exist. If rendering fails, the text below
+  // remains the honest fallback rather than an empty stage.
+  const pdf = usePdfDocument(entry.capability === 'pdf' ? entry.file_id : null);
 
   useEffect(() => {
     let cancelled = false;
@@ -421,6 +426,10 @@ function DocumentReaderDialog({
         <div className="image-viewer-message">
           <Spinner />
           <span>Reading the document…</span>
+        </div>
+      ) : state.phase === 'ready' && pdf.phase === 'ready' ? (
+        <div className="document-reader-body pdf-reader-body">
+          <PdfPages doc={pdf.doc} />
         </div>
       ) : state.phase === 'ready' ? (
         <>

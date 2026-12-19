@@ -4248,3 +4248,29 @@ main {
 .media-audio-face audio {
   width: 100%;
 }
+
+.pdf-reader-body {
+  background: var(--canvas);
+  padding: 18px 10px;
+}
+
+.pdf-pages {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+
+.pdf-page-slot {
+  width: min(860px, 100%);
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  box-shadow: 0 1px 3px rgba(23, 21, 18, 0.08);
+  overflow: hidden;
+}
+
+.pdf-page-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
