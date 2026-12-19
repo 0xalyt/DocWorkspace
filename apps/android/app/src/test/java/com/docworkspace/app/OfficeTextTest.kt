@@ -134,4 +134,36 @@ class OfficeTextTest {
         assertNull(OfficeText.extract(file, "doc"))
         assertNull(OfficeText.extract(file, "zip"))
     }
+
+    @Test
+    fun docxHeadingsCarryStructureMarks() {
+        val file = zip(
+            "h.docx",
+            mapOf(
+                "word/document.xml" to
+                    """<w:document xmlns:w="x"><w:body>""" +
+                    """<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Quarterly plan</w:t></w:r></w:p>""" +
+                    """<w:p><w:r><w:t>Body text here.</w:t></w:r></w:p>""" +
+                    """<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Open items</w:t></w:r></w:p>""" +
+                    """</w:body></w:document>""",
+            ),
+        )
+        val result = OfficeText.extract(file, "docx") ?: error("docx extraction failed")
+        assertTrue(result.structure.contains("0:1"))
+        assertTrue(result.structure.contains("2:2"))
+        assertTrue(!result.structure.contains("1:"))
+    }
+
+    @Test
+    fun pptxSlidesOpenWithSectionCaptions() {
+        val file = zip(
+            "cap.pptx",
+            mapOf(
+                "ppt/slides/slide1.xml" to
+                    """<p:sld xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>First slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>""",
+            ),
+        )
+        val text = OfficeText.extract(file, "pptx")?.text ?: error("pptx extraction failed")
+        assertTrue(text.startsWith("\u0001Slide 1"))
+    }
 }

@@ -675,6 +675,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         status = if (extracted.text.isBlank()) "empty" else "ready",
                         truncated = extracted.truncated,
                         text = extracted.text,
+                        structure = extracted.structure,
                     )
                     // This is the document itself, not a PC derivative: the
                     // provenance line falls back to the offline/cached label.
