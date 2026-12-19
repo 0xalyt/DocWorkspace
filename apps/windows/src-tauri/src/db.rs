@@ -74,7 +74,7 @@ END;
 -- keys rather than indexed content; `content` is the only full-text column.
 -- Rows are deleted with the file's live state so a deleted document's text is
 -- not searchable.
-CREATE VIRTUAL TABLE IF NOT EXISTS file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED);
+CREATE VIRTUAL TABLE IF NOT EXISTS file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED, extractor_version UNINDEXED);
 
 CREATE TABLE IF NOT EXISTS versions (
     id            TEXT PRIMARY KEY,
@@ -367,7 +367,17 @@ fn migrate(conn: &Connection) -> Result<()> {
     if !text_cols.iter().any(|c| c == "extract_status") {
         conn.execute_batch(
             "DROP TABLE IF EXISTS file_text;
-             CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED);",
+             CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED, extractor_version UNINDEXED);",
+        )?;
+    } else if !text_cols.iter().any(|c| c == "extractor_version") {
+        // Extractor output shapes evolve (xlsx learned row structure after
+        // databases had indexed workbooks as loose shared-string noise). FTS
+        // tables cannot be altered, so the derived index is rebuilt with a
+        // version column; the next scan re-extracts everything exactly once
+        // and stamps it, after which only genuinely stale versions re-parse.
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS file_text;
+             CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED, extractor_version UNINDEXED);",
         )?;
     }
     Ok(())
