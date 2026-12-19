@@ -2244,6 +2244,30 @@ h1 {
   object-fit: cover;
 }
 
+/* Type identity: the glyph carries the family, quiet tints from the paper
+   palette. Color is never the only signal — every family has its own shape. */
+.doc-row .icon-box.tint-folder { color: #8a6d3b; }
+.doc-row .icon-box.tint-pdf { color: #9c4038; }
+.doc-row .icon-box.tint-doc { color: #2f5d8a; }
+.doc-row .icon-box.tint-sheet { color: #3d7050; }
+.doc-row .icon-box.tint-slides { color: #96620a; }
+.doc-row .icon-box.tint-image { color: #6b5580; }
+.doc-row .icon-box.tint-media { color: #3a6b75; }
+.doc-row .icon-box.tint-code { color: #5c6470; }
+.doc-row .icon-box.tint-archive { color: #77593f; }
+.doc-row .icon-box.tint-other { color: var(--text-3); }
+
+:root[data-theme='dark'] .doc-row .icon-box.tint-folder { color: #d9bc7a; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-pdf { color: #e89a90; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-doc { color: #9dc0e8; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-sheet { color: #93d3ae; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-slides { color: #e6c078; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-image { color: #c4aee0; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-media { color: #8fc7cf; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-code { color: #aeb6c2; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-archive { color: #c9a87f; }
+:root[data-theme='dark'] .doc-row .icon-box.tint-other { color: var(--text-3); }
+
 .doc-row:hover .icon-box {
   color: var(--text-2);
 }
