@@ -3065,7 +3065,7 @@ export function Browse({
                       {entry.kind === 'file' ? formatBytes(entry.size) : '—'}
                     </span>
                     <span className="cell num" role="cell">
-                      {entry.kind === 'file' ? timeAgo(entry.mtime) : '—'}
+                      {entry.mtime > 0 ? timeAgo(entry.mtime) : '—'}
                     </span>
                     <span className="cell cell-end" role="cell">
                       {entry.missing ? (

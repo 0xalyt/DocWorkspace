@@ -4518,7 +4518,7 @@ private fun BrowseRow(
                     Text(
                         when {
                             entry.missing -> if (restoring) "Restoring the last saved version…" else "Missing · tap to restore"
-                            entry.isDir -> "Folder · $dateText"
+                            entry.isDir -> if (entry.mtime > 0) "Folder · $dateText" else "Folder"
                             else ->
                                 "${Capabilities.label(format)} · ${StoragePolicy.formatBytes(entry.size)} · $dateText"
                         },
