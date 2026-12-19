@@ -50,7 +50,11 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import java.io.File
@@ -138,13 +142,32 @@ private fun PlaybackControls(
 }
 
 /**
+ * What a playback surface plays. A verified local copy is authoritative bytes;
+ * a host stream is presentation playback over the pinned, authenticated
+ * connection — it is never stored and never masquerades as the original,
+ * exactly like a PC preview. Nothing about the distinction is hidden: the
+ * viewer's provenance line says which one is playing.
+ */
+sealed interface PlaybackSource {
+    val key: String
+
+    class VerifiedFile(val file: File) : PlaybackSource {
+        override val key: String get() = file.absolutePath
+    }
+
+    class HostStream(val url: String, val client: okhttp3.OkHttpClient, val token: String?) : PlaybackSource {
+        override val key: String get() = url
+    }
+}
+
+/**
  * One ExoPlayer-backed implementation for audio and video. ExoPlayer owns the
  * codec, surface and seek state machine; seeking to a restored position is a
  * real playback position, not a label painted over a zero-offset player.
  */
 @Composable
 private fun ExoMediaPlayback(
-    file: File,
+    source: PlaybackSource,
     name: String,
     video: Boolean,
     startPosition: Int,
@@ -152,25 +175,38 @@ private fun ExoMediaPlayback(
     onError: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    var prepared by remember(file.absolutePath) { mutableStateOf(false) }
-    var position by remember(file.absolutePath) { mutableLongStateOf(startPosition.toLong()) }
-    var duration by remember(file.absolutePath) { mutableLongStateOf(0L) }
-    var playing by remember(file.absolutePath) { mutableStateOf(false) }
-    var firstFrameRendered by remember(file.absolutePath) { mutableStateOf(false) }
+    var prepared by remember(source.key) { mutableStateOf(false) }
+    var position by remember(source.key) { mutableLongStateOf(startPosition.toLong()) }
+    var duration by remember(source.key) { mutableLongStateOf(0L) }
+    var playing by remember(source.key) { mutableStateOf(false) }
+    var firstFrameRendered by remember(source.key) { mutableStateOf(false) }
     val latestPosition by rememberUpdatedState(position)
     val latestError by rememberUpdatedState(onError)
 
-    val player = remember(file.absolutePath) {
+    val player = remember(source.key) {
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(if (video) C.AUDIO_CONTENT_TYPE_MOVIE else C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        ExoPlayer.Builder(context.applicationContext)
+        val builder = ExoPlayer.Builder(context.applicationContext)
             .setAudioAttributes(audioAttributes, true)
-            .build()
+        when (source) {
+            is PlaybackSource.HostStream -> {
+                // Streaming rides the same pinned TLS client as every host
+                // call, with the bearer token as a default header; identity is
+                // the pinned certificate, exactly as elsewhere.
+                val factory = OkHttpDataSource.Factory(source.client)
+                if (source.token != null) {
+                    factory.setDefaultRequestProperties(mapOf("Authorization" to "Bearer ${source.token}"))
+                }
+                builder.setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(factory))
+            }
+            is PlaybackSource.VerifiedFile -> builder
+        }
+        builder.build()
     }
 
-    DisposableEffect(player, file.absolutePath) {
+    DisposableEffect(player, source.key) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
@@ -199,8 +235,12 @@ private fun ExoMediaPlayback(
             }
         }
         player.addListener(listener)
+        val itemUri = when (source) {
+            is PlaybackSource.VerifiedFile -> Uri.fromFile(source.file)
+            is PlaybackSource.HostStream -> Uri.parse(source.url)
+        }
         player.setMediaItem(
-            MediaItem.fromUri(Uri.fromFile(file)),
+            MediaItem.fromUri(itemUri),
             startPosition.toLong().coerceAtLeast(0L),
         )
         player.playWhenReady = false
@@ -352,22 +392,22 @@ private fun ExoMediaPlayback(
 
 @Composable
 fun VideoPlayback(
-    file: File,
+    source: PlaybackSource,
     name: String,
     startPosition: Int,
     onPosition: (Int) -> Unit,
     onError: (String) -> Unit,
 ) {
-    ExoMediaPlayback(file, name, true, startPosition, onPosition, onError)
+    ExoMediaPlayback(source, name, true, startPosition, onPosition, onError)
 }
 
 @Composable
 fun AudioPlayback(
-    file: File,
+    source: PlaybackSource,
     name: String,
     startPosition: Int,
     onPosition: (Int) -> Unit,
     onError: (String) -> Unit,
 ) {
-    ExoMediaPlayback(file, name, false, startPosition, onPosition, onError)
+    ExoMediaPlayback(source, name, false, startPosition, onPosition, onError)
 }

@@ -1909,11 +1909,11 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             imageSequenceIndex = sequence.indexOfFirst { it.fileId == entry.fileId },
                         ),
                     )
-                } else if (capability == "pdf") {
-                    // PDFs open immediately: the viewer reads the PC's extracted
-                    // text while the verified original downloads, then swaps to
-                    // rendered pages. Waiting for the whole download first made
-                    // a large document unreadable for its entire transfer.
+                } else if (capability == "pdf" || capability == "video" || capability == "audio") {
+                    // PDFs and media open immediately: the viewer reads the PC's
+                    // extracted text or streams playback while any needed bytes
+                    // arrive. Waiting for a whole download first made a large
+                    // document or video unusable for its entire transfer.
                     controller.openViewer(
                         ViewerTarget(
                             fileId = entry.fileId ?: return,

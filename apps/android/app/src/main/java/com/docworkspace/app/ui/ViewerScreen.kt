@@ -60,6 +60,7 @@ import com.docworkspace.app.core.Tone
 import com.docworkspace.app.core.ViewerPolicy
 import com.docworkspace.app.core.ThumbnailCache
 import com.docworkspace.app.data.CacheEntry
+import com.docworkspace.app.data.Repository
 import com.docworkspace.app.net.TextPreviewDto
 import java.io.File
 import java.security.MessageDigest
@@ -211,6 +212,16 @@ private fun ViewerDetailRetry(onClick: () -> Unit) {
 }
 
 /** Read-only scrollable page of the PC-extracted document text. */
+
+/** A local verified copy always wins over a stream: it plays with no PC at all. */
+private fun playbackSource(local: java.io.File?, stream: Repository.StreamTarget?): PlaybackSource =
+    if (local != null) {
+        PlaybackSource.VerifiedFile(local)
+    } else {
+        val target = stream!!
+        PlaybackSource.HostStream(target.url, target.client, target.token)
+    }
+
 @Composable
 private fun TextPreviewBody(preview: TextPreviewDto) {
     Column(
@@ -307,6 +318,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var pageLoading by remember(target.fileId) { mutableStateOf(false) }
     var textPreview by remember(target.fileId) { mutableStateOf<TextPreviewDto?>(null) }
     var unsupportedFormat by remember(target.fileId) { mutableStateOf(false) }
+    var streamTarget by remember(target.fileId) { mutableStateOf<Repository.StreamTarget?>(null) }
 
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -531,6 +543,29 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
             entrySize = currentEntry?.size ?: target.size.coerceAtLeast(0)
             entryRev = currentEntry?.rev ?: target.rev
             entryPinned = currentEntry?.pinned == true
+        } else if (capability == "video" || capability == "audio") {
+            val original = verified.first
+            if (original != null) {
+                localFile = original
+                entrySize = currentEntry?.size ?: target.size.coerceAtLeast(0)
+                entryRev = currentEntry?.rev ?: target.rev
+                entryPinned = currentEntry?.pinned == true
+            } else {
+                // No local copy: play straight from the PC over the pinned,
+                // authenticated connection instead of waiting out a full
+                // download. Streaming is presentation playback — nothing is
+                // stored, nothing masquerades as the verified original, and
+                // the provenance line says so.
+                val stream = withContext(Dispatchers.IO) { repo.streamTarget(target.fileId) }
+                if (stream == null || stream.token == null) {
+                    problem = verified.second ?: "The verified copy is unavailable and the PC cannot be reached for playback."
+                    loading = false
+                    return@LaunchedEffect
+                }
+                streamTarget = stream
+                entrySize = target.size.coerceAtLeast(0)
+                entryRev = target.rev
+            }
         } else {
             val original = verified.first
             if (original == null) {
@@ -679,6 +714,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     val stateLabel = when {
         derivedPreview -> "PC preview"
         entryPinned -> "protected offline"
+        streamTarget != null && localFile == null -> "streaming from PC"
         else -> "cached copy"
     }
     // The revision number is sync bookkeeping, not a fact about the document —
@@ -830,15 +866,15 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         ViewerLoading("Downloading the document…")
                     }
                 }
-                capability == "video" && localFile != null -> VideoPlayback(
-                    file = localFile!!,
+                capability == "video" && (localFile != null || streamTarget != null) -> VideoPlayback(
+                    source = playbackSource(localFile, streamTarget),
                     name = target.name,
                     startPosition = mediaPosition,
                     onPosition = { mediaPosition = it },
                     onError = { problem = it },
                 )
-                capability == "audio" && localFile != null -> AudioPlayback(
-                    file = localFile!!,
+                capability == "audio" && (localFile != null || streamTarget != null) -> AudioPlayback(
+                    source = playbackSource(localFile, streamTarget),
                     name = target.name,
                     startPosition = mediaPosition,
                     onPosition = { mediaPosition = it },
