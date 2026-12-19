@@ -173,6 +173,24 @@ class Repository(
     fun currentRoute(): String? = workingRoute
 
     /**
+     * An authenticated media streaming target on the current route: the pinned
+     * TLS client plus the content URL. Playback is presentation only — nothing
+     * streamed is stored or presented as the verified original, exactly like a
+     * PC preview. Null when no PC is paired.
+     */
+    class StreamTarget(val url: String, val client: okhttp3.OkHttpClient, val token: String?)
+
+    suspend fun streamTarget(fileId: String): StreamTarget? = withContext(Dispatchers.IO) {
+        val host = db.hostDao().first() ?: return@withContext null
+        val route = (workingRoute ?: host.baseUrl).trimEnd('/')
+        StreamTarget(
+            url = "$route/v1/file/$fileId/content",
+            client = com.docworkspace.app.net.HostApiClientFactory.client(host.fingerprint, 8_000, 30_000),
+            token = secrets.token(host.id),
+        )
+    }
+
+    /**
      * Builds a client for one route to the paired PC. Identity is the pinned
      * certificate, never the address, so every route reaches the same PC.
      */
