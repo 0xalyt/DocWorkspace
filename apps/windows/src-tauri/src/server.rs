@@ -196,6 +196,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/v1/file/:file_id/content", get(file_content))
         .route("/v1/file/:file_id/text-preview", get(file_text_preview))
         .route("/v1/file/:file_id/archive", get(file_archive_listing))
+        .route("/v1/file/:file_id/archive-entry", post(file_archive_entry))
         .route("/v1/file/:file_id/thumbnail", get(file_thumbnail))
         .route("/v1/file/:file_id/versions", get(file_versions))
         .route("/v1/version/:version_id", get(version_content))
@@ -1736,6 +1737,60 @@ async fn file_archive_listing(headers: HeaderMap, AxumPath(file_id): AxumPath<St
         )
             .into_response(),
     }
+}
+
+/// Read a single text entry inside a zip archive. POST because entry paths
+/// carry slashes and unicode exactly as the archive records them; the body is
+/// small and the read is presentation data only — extraction never touches
+/// disk, and the verified original remains the whole archive.
+async fn file_archive_entry(
+    headers: HeaderMap,
+    AxumPath(file_id): AxumPath<String>,
+    Json(body): Json<ArchiveEntryRequest>,
+) -> Response {
+    let device = match authorize(&headers) {
+        Ok(id) => id,
+        Err(e) => return e.into_response(),
+    };
+    let Some(file) = index::file_row(&file_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "UNKNOWN_FILE" })),
+        )
+            .into_response();
+    };
+    if file.deleted {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "ok": false, "error": "DELETED_ON_HOST" })),
+        )
+            .into_response();
+    }
+    if !index::device_can_access(&file.root_id, &device) {
+        return ApiError::unavailable(
+            "RESOURCE_UNAVAILABLE",
+            "Windows paused sharing, or this phone no longer has access",
+        )
+        .into_response();
+    }
+    match crate::archive::read_indexed_archive_entry(&file_id, &body.path) {
+        Ok(mut reading) => {
+            reading
+                .as_object_mut()
+                .map(|object| object.insert("ok".to_string(), json!(true)));
+            Json(reading).into_response()
+        }
+        Err(message) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "ok": false, "error": message })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ArchiveEntryRequest {
+    path: String,
 }
 
 /// Read-only text preview served from the already-indexed search text. Used by

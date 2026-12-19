@@ -4302,6 +4302,64 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
+.archive-row-open {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.archive-row-open:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.archive-row-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.archive-reading {
+  display: grid;
+  gap: 8px;
+}
+
+.archive-back {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  justify-self: start;
+}
+
+.archive-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.archive-reading-path {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.archive-reading-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: 13px;
+  max-height: min(50vh, 440px);
+  overflow-y: auto;
+}
+
 .structured-document {
   white-space: pre-wrap;
   font-family: inherit;

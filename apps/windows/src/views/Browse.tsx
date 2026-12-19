@@ -527,6 +527,22 @@ function parseTextSections(text: string, tabularFallback: boolean): TextSection[
   return sections.length > 0 ? sections : null;
 }
 
+/** Text-ish archive entries can be read in place; the list mirrors the
+ * shared capability families. Everything else gets the honest notice rather
+ * than binary noise. */
+const ARCHIVE_TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'mdx', 'json', 'jsonc', 'xml', 'html', 'htm', 'xhtml',
+  'csv', 'tsv', 'log', 'yaml', 'yml', 'toml', 'ini', 'css', 'js', 'ts', 'jsx', 'tsx',
+  'rs', 'py', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'go', 'sh', 'sql', 'cfg', 'conf',
+  'tex', 'rst',
+]);
+
+function archiveEntryIsText(path: string): boolean {
+  const dot = path.lastIndexOf('.');
+  if (dot <= 0 || dot === path.length - 1) return true;
+  return ARCHIVE_TEXT_EXTENSIONS.has(path.slice(dot + 1).toLowerCase());
+}
+
 /** Read-only browsing of a zip archive. The listing is what the archive
  * itself records — never extraction, never a writable view — so the rule
  * about verified bytes stays intact: contents are presentation data. */
@@ -551,6 +567,12 @@ function ArchiveDialog({
     | { phase: 'too_large'; size: number }
     | { phase: 'failed'; message: string }
   >({ phase: 'loading' });
+  const [reading, setReading] = useState<
+    | { phase: 'loading'; path: string }
+    | { phase: 'ready'; path: string; text: string; truncated: boolean; size: number }
+    | { phase: 'failed'; path: string; message: string }
+    | null
+  >(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -583,6 +605,45 @@ function ArchiveDialog({
       cancelled = true;
     };
   }, [entry.file_id, entry.rev, entry.size]);
+
+  const openEntry = (item: { path: string; size: number }) => {
+    if (!entry.file_id) return;
+    if (!archiveEntryIsText(item.path)) {
+      setReading({
+        phase: 'failed',
+        path: item.path,
+        message: 'This entry is not text, so it cannot be read in place. Open the original archive instead.',
+      });
+      return;
+    }
+    setReading({ phase: 'loading', path: item.path });
+    api
+      .archiveEntryText(entry.file_id, item.path)
+      .then((result) => {
+        if (result.status === 'too_large') {
+          setReading({
+            phase: 'failed',
+            path: item.path,
+            message: 'This entry is too large to read in place. Open the original archive instead.',
+          });
+          return;
+        }
+        if (result.status !== 'ready' || result.text == null) {
+          setReading({ phase: 'failed', path: item.path, message: 'This entry could not be read.' });
+          return;
+        }
+        setReading({
+          phase: 'ready',
+          path: item.path,
+          text: result.text,
+          truncated: result.truncated ?? false,
+          size: result.size ?? item.size,
+        });
+      })
+      .catch((error) => {
+        setReading({ phase: 'failed', path: item.path, message: api.errorText(error) });
+      });
+  };
 
   return (
     <Dialog
@@ -625,15 +686,54 @@ function ArchiveDialog({
           <strong>This archive is empty</strong>
           <span>Nothing is packed inside it.</span>
         </div>
+      ) : state.phase === 'ready' && reading != null ? (
+        <div className="archive-reading">
+          <button type="button" className="archive-back" onClick={() => setReading(null)}>
+            ← Archive contents
+          </button>
+          <div className="archive-reading-path" title={reading.path}>
+            {reading.path}
+          </div>
+          {reading.phase === 'loading' ? (
+            <div className="image-viewer-message">
+              <span className="spinner" aria-hidden />
+              <span>Reading inside the archive…</span>
+            </div>
+          ) : reading.phase === 'failed' ? (
+            <div className="image-viewer-message">
+              <Icon name="file" size={28} />
+              <span>{reading.message}</span>
+            </div>
+          ) : (
+            <>
+              <pre className="archive-reading-text">{reading.text}</pre>
+              <p className="small faint image-viewer-note">
+                Read-only inside the archive
+                {reading.truncated ? ' · shortened here, the archive holds the rest' : ''}
+              </p>
+            </>
+          )}
+        </div>
       ) : state.phase === 'ready' ? (
         <>
           <div className="archive-list" role="list" aria-label="Archive contents">
             {state.entries.map((item) => (
               <div className="archive-row" role="listitem" key={item.path}>
                 <Icon name={item.is_dir ? 'folder' : 'file'} size={15} />
-                <span className="archive-row-path" title={item.path}>
-                  {item.path}
-                </span>
+                {item.is_dir ? (
+                  <span className="archive-row-path" title={item.path}>
+                    {item.path}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="archive-row-path archive-row-open"
+                    title={`Read ${item.path} inside the archive`}
+                    onClick={() => openEntry(item)}
+                  >
+                    {item.path}
+                  </button>
+                )}
                 <span className="archive-row-size">{item.is_dir ? '' : formatBytes(item.size)}</span>
               </div>
             ))}

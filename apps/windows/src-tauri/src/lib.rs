@@ -221,6 +221,7 @@ pub fn run() {
             commands::share_files,
             commands::image_thumbnail,
             commands::archive_listing,
+            commands::archive_entry_text,
             commands::read_media_info,
             commands::read_media_bytes,
             commands::read_document,

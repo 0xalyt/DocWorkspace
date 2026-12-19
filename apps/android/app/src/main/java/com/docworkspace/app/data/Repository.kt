@@ -1845,6 +1845,9 @@ class Repository(
     suspend fun archiveListing(fileId: String): Result<com.docworkspace.app.net.ArchiveListingDto> =
         routed("GET /v1/file/archive") { client -> client.archiveListing(fileId) }
 
+    suspend fun archiveEntryText(fileId: String, path: String): Result<com.docworkspace.app.net.ArchiveEntryTextDto> =
+        routed("POST /v1/file/archive-entry") { client -> client.archiveEntryText(fileId, path) }
+
     suspend fun versionContent(versionId: String): Result<VersionContentDto> =
         routed("GET /v1/version") { client -> client.versionContent(versionId) }
 

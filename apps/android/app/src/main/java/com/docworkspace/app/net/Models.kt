@@ -321,6 +321,15 @@ data class ArchiveListingDto(
     @SerializedName("total_size") val totalSize: Long = 0,
 )
 
+data class ArchiveEntryTextDto(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("status") val status: String = "",
+    @SerializedName("path") val path: String = "",
+    @SerializedName("size") val size: Long = 0,
+    @SerializedName("text") val text: String = "",
+    @SerializedName("truncated") val truncated: Boolean = false,
+)
+
 data class VersionDto(
     @SerializedName("version_id") val versionId: String = "",
     @SerializedName("rev") val rev: Long = 0,
