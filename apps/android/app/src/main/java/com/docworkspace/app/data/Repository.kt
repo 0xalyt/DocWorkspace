@@ -234,13 +234,33 @@ class Repository(
     val mirror = MirrorEngine(db, files, { api() }, { secrets.storageQuotaBytes })
 
     private fun orderedRoutes(host: HostEntity): List<String> {
-        return HostAddress.orderRoutesForNetwork(
+        val direct = HostAddress.orderRoutesForNetwork(
             HostAddress.routes(host.baseUrl, host.routes),
             HostAddress.decodeRouteMeta(host.routeMeta),
             vpnActive = runCatching { RemotePhoneAccess.isVpnActive(appContext) }.getOrDefault(false),
             lastWorkingRoute = workingRoute,
         )
+        val relayRoute = relayLoopbackRoute(host)
+        return if (relayRoute != null && relayRoute !in direct) direct + relayRoute else direct
     }
+
+    /**
+     * The relay materializes as a loopback route when one is configured. The
+     * pinned client cannot tell it apart from any other address — the same
+     * certificate answers, because the tunnel only carries the end-to-end
+     * session. Direct routes keep their lead; the relay is the honest last
+     * resort that makes "away from home" work at all.
+     */
+    private fun relayLoopbackRoute(host: HostEntity): String? {
+        val address = relayAddress() ?: return null
+        val tunnel = com.docworkspace.app.net.RelayTunnel.shared(address, host.fingerprint) ?: return null
+        return tunnel.loopbackUrl
+    }
+
+    private fun relayAddress(): String? =
+        appContext.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
+            .getString("relay_address", null)
+            ?.takeIf { it.isNotBlank() }
 
     /**
      * Internal client for the engines' bulk passes. Routes are probed before
