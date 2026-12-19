@@ -631,6 +631,7 @@ class Repository(
         candidateRoutes: List<String> = emptyList(),
         routeInterfaces: Map<String, String> = emptyMap(),
         approvedCertificateChange: PinnedCertificateChange? = null,
+        relayAddress: String? = null,
     ): Result<HostEntity> =
         withContext(Dispatchers.IO) {
             var routeCount = 0
@@ -720,6 +721,14 @@ class Repository(
                 // copy and draft was deliberately preserved.
                 db.hostDao().insert(host)
                 secrets.saveToken(host.id, response.token)
+                // The relay hint rides pairing so nobody types it by hand. It is
+                // transport, never identity — the pinned certificate decides.
+                if (!relayAddress.isNullOrBlank()) {
+                    appContext.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("relay_address", relayAddress.trim())
+                        .apply()
+                }
                 host
             }.recoverCatching { error ->
                 // Pairing failures already carry a friendly explanation in some

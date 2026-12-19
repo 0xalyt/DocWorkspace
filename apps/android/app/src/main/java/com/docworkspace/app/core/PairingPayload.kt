@@ -11,6 +11,7 @@ data class PairingPayload(
     val fingerprint: String,
     val hostName: String,
     val hostId: String,
+    val relayAddress: String?,
 )
 
 object PairingPayloadParser {
@@ -66,6 +67,18 @@ object PairingPayloadParser {
         ordered += routes.drop(1).filter {
             HostAddress.routeKind(it, routeInterfaces[it]) != HostAddress.RouteKind.PRIVATE_OVERLAY
         }
+        // The relay hint is transport, never identity: a foreign QR cannot
+        // redirect the phone's trust, only offer a path, and the pinned
+        // certificate still decides. Validate host:port shape strictly.
+        val relay = text("relay").takeIf { it.isNotBlank() }?.let { candidate ->
+            val parts = candidate.trim().split(':')
+            val port = parts.getOrNull(1)?.toIntOrNull()
+            if (parts.size == 2 && parts[0].isNotBlank() && !parts[0].any { it.isWhitespace() } && port in 1..65535) {
+                "${parts[0].trim()}:$port"
+            } else {
+                null
+            }
+        }
         return PairingPayload(
             url = primary,
             routes = ordered,
@@ -74,6 +87,7 @@ object PairingPayloadParser {
             fingerprint = fingerprint,
             hostName = text("host"),
             hostId = text("host_id"),
+            relayAddress = relay,
         )
     }
 }

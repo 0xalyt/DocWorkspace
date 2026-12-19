@@ -81,6 +81,11 @@ fn pairing_qr_payload(
         "fp": fingerprint,
         "host": host_name,
         "host_id": host_id,
+        // When the PC keeps relay listeners, the phone should never have to
+        // type the relay address by hand: pairing carries it like the routes.
+        // It is a hint about transport, not identity — the pinned certificate
+        // still decides which PC is real.
+        "relay": crate::relay::configured().map(|c| c.address),
     })
     .to_string()
 }

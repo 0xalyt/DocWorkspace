@@ -95,6 +95,10 @@ fun SettingsScreen(controller: AppController) {
     var backupActionBusy by remember { mutableStateOf(false) }
     var backupToggleBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val relayPrefs = remember { context.getSharedPreferences("docworkspace", android.content.Context.MODE_PRIVATE) }
+    var relayAddress by remember { mutableStateOf(relayPrefs.getString("relay_address", null).orEmpty()) }
+    var showRelay by remember { mutableStateOf(false) }
+    var relayDraft by remember { mutableStateOf("") }
     val routeScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val scanned = result.contents?.let(RouteQrParser::parse)
         if (scanned != null) {
@@ -495,6 +499,38 @@ fun SettingsScreen(controller: AppController) {
                                 },
                             )
                         }
+                        Spacer(Modifier.height(14.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Relay",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DocColors.Faint,
+                                )
+                                Text(
+                                    if (relayAddress.isBlank()) "Not configured" else relayAddress,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (relayAddress.isBlank()) DocColors.Faint else DocColors.Foreground,
+                                )
+                            }
+                            Text(
+                                if (relayAddress.isBlank()) "Set up" else "Change",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = DocColors.Accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(DocRadii.sm))
+                                    .pressable(label = "Change relay") {
+                                        relayDraft = relayAddress
+                                        showRelay = true
+                                    }
+                                    .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+                            )
+                        }
+                        Text(
+                            "A relay carries the encrypted connection when no direct route exists. It can never read your files.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
+                        )
                     }
                 }
 
@@ -1068,6 +1104,72 @@ fun SettingsScreen(controller: AppController) {
                     },
                     dismissButton = {
                         TextButton(onClick = { showAddress = false }) { Text("Cancel") }
+                    },
+                )
+            }
+
+            if (showRelay) {
+                AlertDialog(
+                    onDismissRequest = { showRelay = false },
+                    shape = RoundedCornerShape(DocRadii.xl),
+                    containerColor = DocColors.Elevated,
+                    title = { Text("Relay for remote access", style = MaterialTheme.typography.titleLarge) },
+                    text = {
+                        Column {
+                            OutlinedTextField(
+                                value = relayDraft,
+                                onValueChange = { relayDraft = it },
+                                singleLine = true,
+                                label = { Text("host:port") },
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                                ),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                    onDone = {
+                                        val candidate = relayDraft.trim()
+                                        val parts = candidate.split(':')
+                                        val port = parts.getOrNull(1)?.toIntOrNull()
+                                        if (parts.size == 2 && parts[0].isNotBlank() && port in 1..65535) {
+                                            relayAddress = candidate
+                                            relayPrefs.edit().putString("relay_address", candidate).apply()
+                                            showRelay = false
+                                            controller.checkConnection()
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier.fillMaxWidth().focusRequester(rememberTypingFocus()),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "The relay only moves encrypted bytes between this phone and your pinned PC. Pairing with your PC again fills this in automatically. Clear the field to stop using a relay.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val candidate = relayDraft.trim()
+                                if (candidate.isEmpty()) {
+                                    relayAddress = ""
+                                    relayPrefs.edit().remove("relay_address").apply()
+                                    showRelay = false
+                                } else {
+                                    val parts = candidate.split(':')
+                                    val port = parts.getOrNull(1)?.toIntOrNull()
+                                    if (parts.size == 2 && parts[0].isNotBlank() && port in 1..65535) {
+                                        relayAddress = candidate
+                                        relayPrefs.edit().putString("relay_address", candidate).apply()
+                                        showRelay = false
+                                        controller.checkConnection()
+                                    }
+                                }
+                            },
+                        ) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRelay = false }) { Text("Cancel") }
                     },
                 )
             }

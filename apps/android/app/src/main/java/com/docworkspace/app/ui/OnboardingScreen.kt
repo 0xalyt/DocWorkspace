@@ -272,6 +272,7 @@ private fun PairPage(
     var url by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var fingerprint by remember { mutableStateOf("") }
+    var relayAddress by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var busyLabel by remember { mutableStateOf("Checking your PC…") }
     var failure by remember { mutableStateOf<HostFailure?>(null) }
@@ -310,6 +311,7 @@ private fun PairPage(
                     candidateRoutes = candidates,
                     routeInterfaces = routeInterfaces,
                     approvedCertificateChange = approvedChange ?: approvedCertificateChange,
+                    relayAddress = relayAddress,
                 )
             }
             busy = false
@@ -337,6 +339,7 @@ private fun PairPage(
             url = payload.url
             code = payload.code
             fingerprint = payload.fingerprint
+            relayAddress = payload.relayAddress
             submit(payload.routes, payload.routeInterfaces)
         }
     }
