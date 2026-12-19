@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -393,6 +396,8 @@ private fun OpeningRailSkeleton() {
 @Composable
 private fun MainShell(controller: AppController) {
     val layout = DocLayout.current
+    val density = LocalDensity.current
+    val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
     BindDocHaptics()
 
     if (layout.showRail) {
@@ -421,7 +426,10 @@ private fun MainShell(controller: AppController) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 ShellContent(controller)
             }
-            TabBar(controller)
+            // Phone navigation is not useful while the keyboard is open: it
+            // costs a full row of search/editor content exactly when vertical
+            // space is scarcest. It returns unchanged when the keyboard closes.
+            if (!keyboardVisible) TabBar(controller)
         }
     }
 }
