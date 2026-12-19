@@ -2597,7 +2597,14 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 icon = DocIconKind.Folder,
                 title = if (query.isNotBlank() || typeFilter != "all") "Nothing matches" else "This folder is empty",
                 body = if (query.isNotBlank() || typeFilter != "all") {
-                    "Clear the search or choose All to see everything the PC approved. Nothing was removed."
+                    // Filtering runs over what is loaded; while the PC is
+                    // unreachable that is the last known listing, so a miss
+                    // must not read as proof that nothing exists.
+                    if (!connected) {
+                        "Nothing in the last known listing matches. The PC is unreachable, so anything newer cannot appear here yet."
+                    } else {
+                        "Clear the search or choose All to see everything the PC approved. Nothing was removed."
+                    }
                 } else {
                     "New documents on the PC are indexed automatically. This screen checks while it is open; pull down to check now."
                 },
