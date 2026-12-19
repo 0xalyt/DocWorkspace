@@ -1,5 +1,6 @@
 package com.docworkspace.app.net
 
+import android.util.Log
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -39,7 +40,10 @@ class RelayTunnel private constructor(
 
     /** Starts the accept loop on a daemon thread. Safe to call once. */
     fun start() {
-        val socket = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
+        // Explicit IPv4 loopback: InetAddress.getLoopbackAddress() may resolve
+        // to ::1 on Android, and a client dialling 127.0.0.1 then never meets
+        // the accept loop — the tunnel silently dead while looking configured.
+        val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         server = socket
         loopbackPort = socket.localPort
         Thread(
@@ -67,6 +71,7 @@ class RelayTunnel private constructor(
     private fun serve(client: Socket) {
         var upstream: Socket? = null
         try {
+            Log.i("RelayTunnel", "loopback connection accepted; joining via $relayHost:$relayPort")
             client.tcpNoDelay = true
             upstream = Socket(relayHost, relayPort)
             upstream.tcpNoDelay = true
@@ -79,13 +84,16 @@ class RelayTunnel private constructor(
             // losing them corrupts the tunnel before it opens.
             val answer = readControlLine(upstream.getInputStream())
             if (answer != "PAIRED") {
+                Log.w("RelayTunnel", "relay refused join: $answer")
                 closeQuietly(client)
                 closeQuietly(upstream)
                 return
             }
+            Log.i("RelayTunnel", "tunnel paired; splicing")
             upstream.soTimeout = 0
             splice(client, upstream)
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Log.w("RelayTunnel", "tunnel serve failed: $error")
             closeQuietly(client)
             upstream?.let { closeQuietly(it) }
         }

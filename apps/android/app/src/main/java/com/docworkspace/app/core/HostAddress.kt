@@ -306,9 +306,13 @@ object HostAddress {
     /** Ordered routes get a short chance to answer before a faster fallback wins. */
     private const val ROUTE_PREFERENCE_GRACE_MS = 100L
 
+    // Several probes run at once (connection probe, health, a browse pass),
+    // each submitting one task per route. A small fixed pool starves the
+    // later routes — including the relay — behind dead addresses hanging out
+    // their connect timeouts, which is exactly when the relay matters most.
     private val probeExecutor: ThreadPoolExecutor = ThreadPoolExecutor(
-        4,
-        4,
+        16,
+        16,
         30L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue(),

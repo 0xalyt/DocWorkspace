@@ -206,7 +206,9 @@ class Repository(
     private suspend fun <T> withRoute(block: (HostApi) -> T): T = withContext(Dispatchers.IO) {
         val host = db.hostDao().first() ?: throw IllegalStateException("Pair with a PC first.")
         val token = secrets.token(host.id) ?: throw IllegalStateException("Pair with a PC first.")
-        val routes = HostAddress.routes(host.baseUrl, host.routes)
+        val direct = HostAddress.routes(host.baseUrl, host.routes)
+        val relayRoute = relayLoopbackRoute(host)
+        val routes = if (relayRoute != null && relayRoute !in direct) direct + relayRoute else direct
         val first = run {
             val lead = workingRoute
             if (lead != null && lead in routes) listOf(lead) + routes.filter { it != lead } else routes
@@ -333,7 +335,9 @@ class Repository(
     suspend fun health(): HealthDto? = withContext(Dispatchers.IO) {
         val host = db.hostDao().first() ?: return@withContext null
         val token = secrets.token(host.id)
-        val routes = HostAddress.routes(host.baseUrl, host.routes)
+        val direct = HostAddress.routes(host.baseUrl, host.routes)
+        val relayRoute = relayLoopbackRoute(host)
+        val routes = if (relayRoute != null && relayRoute !in direct) direct + relayRoute else direct
         val first = run {
             val lead = workingRoute
             if (lead != null && lead in routes) listOf(lead) + routes.filter { it != lead } else routes
