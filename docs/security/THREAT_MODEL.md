@@ -1,205 +1,209 @@
 # DocWorkspace — Threat Model
 
-Status: Phase 7, 2026-12-01. This describes the system as it is built, not an
-aspiration. Findings and their fixes are in `docs/security/SECURITY_AUDIT.md`.
+Status: December 2026, updated for the relay. This is the canonical threat
+model; it describes the system as built, not as aspired to. It supersedes and
+absorbs `docs/architecture/SECURITY_THREAT_MODEL.md` (now a pointer) and is
+revisited whenever the review triggers in §10 fire. Method: STRIDE per trust
+boundary, with verified vs claimed cryptographic properties stated separately.
 
 ## 1. What DocWorkspace is
 
 A two-device, local-first document workspace:
 
-- **Windows host** (Tauri/Rust) owns the documents. The user approves individual
-  folders or files ("approved shares") and the host indexes them.
-- **Android app** (Kotlin/Compose) pairs with one host over the LAN, browses the
-  approved shares, edits text-like files, and keeps local/offline copies.
-- **No cloud service.** There is no account server, relay, telemetry endpoint or
-  document upload. The only network path is phone → PC.
+- **Windows host** (Tauri/Rust) owns the documents. The user approves folders
+  or files ("approved shares") and the host indexes them.
+- **Android app** (Kotlin/Compose) pairs with one host, browses the approved
+  shares, edits text-like files, and keeps offline copies.
+- **An optional untrusted relay** (single static binary, no database) carries
+  bytes between the two when no direct route exists. It is transport, never a
+  party: TLS runs end-to-end through it. There is no account server, no
+  telemetry endpoint, no document upload anywhere.
 
-The security goal follows from that shape: a document never leaves the PC except
-to a paired phone that the PC's user authorised, and a paired phone can only
-touch the shares granted to it.
+The security goal: a document never leaves the PC except to a paired phone
+that the PC's user authorised, over a channel only those two endpoints can
+read — regardless of which network or relay carries the bytes.
 
-## 2. Assets
+## 2. Assets, in order of what would hurt most
 
-| Asset | Where it lives | Why it matters |
-| --- | --- | --- |
-| Document bytes | User's folders on the PC; Android app-private cache/offline copies | The content the product exists to protect |
-| Version history and conflict copies | `%APPDATA%\DocWorkspace\backups`, conflict copies beside the document | Previous content can be as sensitive as current content |
-| Device bearer token | Android Keystore-backed preferences; SHA-256 hash in the host DB | Whoever holds it acts as the paired device |
-| Host private key and certificate | `host_identity.json`, private key sealed with Windows DPAPI | Identity of the PC; a substitute key enables impersonation |
-| Pairing code and session | Host DB + QR/manual display on Windows | Short-lived authorisation to become a device |
-| Device identity and name | Host DB; Android secure preferences | Access-control subject and audit label |
-| File metadata (names, paths, sizes, revisions, hashes) | Host DB; Android Room DB | Reveals document existence and structure |
-| Activity/ops ledger | Host DB | Audit of who wrote what and the recovery proof |
-| Host name, host id, certificate fingerprint, port | Host identity + `/v1/health` | Identity and network location, not document content |
-| Android drafts/journals/outbox | Android app-private files and Room DB | Unsaved user content |
+1. **File contents on the PC** — the only copy of the user's work.
+2. **The ability to write/delete on the PC** — an attacker with this has ransomware.
+3. **Device bearer tokens** — impersonation of a paired phone. Random 256-bit;
+   only SHA-256 hashes are stored host-side.
+4. **File names and folder structure** — metadata leaks the shape of a life.
+5. **Version snapshots and conflict copies** — history as sensitive as content.
+6. **Host identity key** — certificate forgery enables future impersonation.
+   Sealed with DPAPI on Windows.
+7. **Activity/audit data** — who did what, when.
 
 ## 3. Trust boundaries
 
-```
- [ Android app ] --(1) LAN, HTTPS + pinned cert + bearer token--> [ Windows host ]
-        |                                                                |
-   app sandbox                                                   user's Windows account
-        |                                                                |
-  app-private files                                         approved shares + %APPDATA%
-                                                                         |
-                                                              (2) filesystem boundary
-```
+| # | Boundary | Crosses |
+| --- | --- | --- |
+| B1 | Phone app ↔ network | JSON over TLS 1.3 |
+| B2 | Network ↔ host listener | TLS handshake, pinned certificate, bearer token |
+| B3 | Host process ↔ filesystem | paths, ACLs, symlinks, junctions |
+| B4 | Host process ↔ local DB and snapshot store | files under the data directory |
+| B5 | Host ↔ user-installed mesh VPN | IP reachability only |
+| B6 | Host ↔ relay ↔ phone | opaque ciphertext bytes |
+| B7 | Phone app ↔ other Android apps | `FileProvider` per-URI grants |
 
-1. **Network boundary.** The host listens on all interfaces at a port in
-   47821–47840. The LAN is not trusted: any device on it can open a TCP
-   connection and attempt pairing. TLS protects confidentiality and integrity in
-   transit; the certificate pin establishes the host's identity; the bearer
-   token establishes the device's identity. The host does not authenticate the
-   network or the router.
-2. **Filesystem boundary.** Every request resolves an approved root and a
-   relative path. The host canonicalises and enforces containment before reading
-   or writing. The Windows user account is the outer boundary; DocWorkspace does
-   not protect documents from that user or from administrators.
-3. **Device boundary.** The Android app sandbox protects its cached copies from
-   other apps on a healthy device. A rooted device, a compromised OS, or an
-   attacker with the unlocked phone is outside what the app can defend.
+## 4. The relay boundary (B6) in detail
 
-## 4. Actors
+The relay exists because carrier-grade NAT makes direct connections impossible
+in the common phone case. Its design constraint was that adding it must not
+add a trusted party. Decision A-93; protocol in `docs/architecture/REMOTE_ACCESS.md`.
 
-| Actor | Capability assumed |
-| --- | --- |
-| LAN attacker (unpaired) | Can reach the port, send arbitrary HTTP/TLS, replay traffic, flood requests, spoof ARP/DNS, attempt to pair |
-| Malicious or compromised paired device | Holds a valid token; may guess resource ids and op ids, replay requests, send malformed or oversized payloads |
-| Thief with a locked phone | Has the device and app-private storage, but not the Keystore key material |
-| Thief with an unlocked phone | Has the app and its cached documents; equivalent to the paired-device actor plus local UI access |
-| Other local Windows user | Can read files their NTFS permissions allow; may read `%APPDATA%` if ACLs permit |
-| Malicious document | Content crafted to exploit an editor/viewer; DocWorkspace treats documents as data, not code |
-| Supply-chain attacker | A compromised crate, Gradle dependency or build tool |
+**What the relay sees:**
 
-The **PC's own user is trusted**. They choose shares, see pairing codes and can
-revoke devices. DocWorkspace is not a multi-user server and does not defend one
-Windows account from another beyond normal NTFS permissions.
+- TLS ciphertext in both directions. It terminates nothing, authenticates
+  nothing, stores nothing; there is no plaintext anywhere in its process.
+- Connection metadata: when a host is online, when phones connect, session
+  durations, byte volumes and timing. This is real metadata exposure and is
+  accepted deliberately — it is the minimum any transport-layer intermediary
+  (including the ISP) already sees, and padding/traffic-shaping is out of
+  scope for this product.
+- The host identity it routes for: the certificate fingerprint is the relay
+  host id. A hash of the public key — not a secret — but a **stable
+  pseudonymous identifier**: a relay operator (or anyone who can query the
+  relay) can observe that a particular host exists and when it is available.
+  Documented here because it is a privacy fact, not because it is exploitable.
 
-## 5. Data flows
+**What the relay cannot do:**
 
-### Pairing
+- **Read or alter a single byte of content.** TLS integrity means injection
+  or tampering fails the handshake/record layer at the endpoints.
+- **Mint a session.** The device bearer token is checked inside the tunnel by
+  the host. A relay that splices a stranger in gives them exactly what the LAN
+  attacker already has: a TLS endpoint that demands a token it does not know.
+- **Impersonate the PC to the phone.** The phone pins the certificate
+  fingerprint regardless of route; the relay cannot produce the private key.
+- **Impersonate the relay to the host** in any way that matters: the host's
+  outbound connection is the only thing it consumes, and a fake relay can only
+  decline to carry traffic (denial of service, same as pulling the cable).
 
-1. Windows creates a six-digit code and a session expiring after five minutes.
-2. The code, host address and certificate fingerprint are shown as a QR and as
-   text. The QR contains no token and no document data.
-3. Android opens TLS to the address, verifies the leaf certificate against the
-   fingerprint, calls `/v1/health` for the protocol version, then posts the code,
-   its device id and a display name to `/v1/pair`.
-4. The host checks the code, marks the session used, creates a 256-bit random
-   token, stores only its SHA-256 hash, and returns the token once.
-5. Android stores the token in Keystore-backed encrypted preferences.
+**What a malicious relay can do:** refuse service, drop or delay bytes, correlate
+timing. All availability attacks, none of them new in kind. The honest failure
+shape is deliberate: a dead relay looks exactly like any other dead route, and
+the phone's fallback logic needs nothing special for it.
 
-The code is a bearer secret for five minutes. Anyone who sees the QR can pair
-during that window; after a successful pair the session is single-use, but
-another live code must be generated for another device.
+**Rate limiting and resource bounds on the relay:** joins are rate-limited per
+host identity; listeners, sessions and total hosts are capped
+(`MAX_LISTENERS_PER_HOST`, `MAX_ACTIVE_SESSIONS_PER_HOST`, `MAX_HOSTS`). These
+protect the relay process from abuse. They do not protect the host from a relay
+that simply drops everything — nothing can; that is the accepted residual.
 
-### Normal request
+## 5. STRIDE per boundary
 
-`GET /v1/roots`, `/v1/tree`, `/v1/file/:id`, `/v1/file/:id/content`,
-`POST /v1/ops`, `POST /v1/ops/query`, `GET /v1/conflicts` all require
-`Authorization: Bearer <token>`. The host hashes the presented token and looks up
-a non-revoked device. Resource access is then checked per root:
-
-- the device must be paired and not revoked;
-- the root must not be paused;
-- a `resource_devices` row with `allowed = 0` denies that device;
-- a write additionally requires the root to be `EDIT`, not `VIEW`.
-
-The phone's UI filtering is convenience only; the host repeats every check.
-
-### File read
-
-The host resolves the root's canonical path plus the relative path, rejects
-traversal and reparse escapes, and either returns a bounded whole document or a
-bounded byte range. Whole responses remain capped at 64 MiB; ranged large
-downloads first use `download-info` for streaming BLAKE3/SHA-256 proof, then
-assemble fsynced 4 MiB chunks on the phone. The phone verifies end-to-end
-SHA-256 before atomically promoting the copy.
-
-### File write
-
-The phone sends an op id, file id, base revision and base64 content. The host
-checks device/root access and editability, rejects oversized bodies, checks the
-declared hash, and records the intent. It re-hashes the file on disk, writes a
-new version backup, writes and fsyncs a temp file, re-hashes it, then replaces
-the target. The op ledger records `COMMITTED` or a terminal rejection so a lost
-response can be queried without writing twice.
-
-## 6. Threats and dispositions
-
-Severity here means impact if exploited, before the Phase 7 fixes. The audit
-records evidence and residual risk.
-
-| ID | Threat | STRIDE | Disposition |
+| Threat | Where | Current mitigation | Gap / action |
 | --- | --- | --- | --- |
-| T1 | Unpaired LAN attacker reads documents or metadata | Information disclosure | TLS + certificate pin + bearer token; unauthenticated data routes return 401. **Mitigated.** |
-| T2 | Attacker impersonates the PC by presenting another certificate | Spoofing | Exact leaf SHA-256 pin in `PinnedTrustManager`; hostname matching is deliberately disabled because the name is not the identity. **Mitigated.** |
-| T3 | Passive LAN observer reads document bytes or tokens | Information disclosure | TLS 1.2/1.3 on every route; no HTTP listener. **Mitigated.** |
-| T4 | Paired device reads a share that was not granted to it, or a paused share | Elevation / disclosure | Host-side `device_can_access` on roots, tree, metadata, content, ops and conflicts. **Fixed in Phase 7** — three routes previously filtered only in the UI. |
-| T5 | Paired device guesses another device's op id to read its result or replay its write | Spoofing / tampering | `ops::query_for_device` scopes queries; `apply` and `create` reject an op id owned by another device with `OP_ID_REUSED`. **Fixed in Phase 7.** |
-| T6 | Paired device sends an enormous file read or body to exhaust host/phone memory | Denial of service | Whole bodies are capped at 64 MiB; large reads use bounded streamed ranges rather than host/phone memory. Storage exhaustion remains bounded by phone quota/free-disk checks. **Fixed for memory; storage residual documented.** |
-| T7 | Brute-force the six-digit pairing code | Spoofing | Five-minute session, single use, eight failures per five minutes → 429. Global lock is a deliberate availability trade-off. **Mitigated, residual DoS.** |
-| T8 | Stolen phone uses its token indefinitely | Elevation | Token is Keystore-wrapped; host revocation clears the stored hash immediately. No automatic expiry. **Accepted, documented.** |
-| T9 | Malicious path traverses out of an approved share, including symlink/reparse points | Tampering / disclosure | Canonical root + relative-path validation, NUL rejection, symlink-aware read/write, final-component create-new. **Mitigated with a small TOCTOU residual.** |
-| T10 | Local unprivileged process reads the host DB, identity or backups | Information disclosure | Files live under the user's `%APPDATA%` and inherit its ACLs; the private key is DPAPI-sealed. **Accepted, depends on Windows ACLs.** |
-| T11 | Android backup or device transfer copies tokens/documents off the phone | Information disclosure | `allowBackup=false`, explicit backup/data-extraction exclusions, no cleartext traffic. **Hardened in Phase 7.** |
-| T12 | Unpair leaves document copies or tokens on the phone | Information disclosure | `Repository.unpair()` clears token and all cache/offline/journal/copy/`.part` files; backup exclusions prevent resurrection. **Fixed in Phase 7.** |
-| T13 | Host identity file is corrupt, so the app silently uses an invalid key or cannot start | Denial of service / spoofing | Corrupt identity is archived, a new key/cert is generated, and re-pairing is required. **Fixed in Phase 7.** |
-| T14 | Host DB corruption prevents the app from starting | Denial of service | A genuinely corrupt DB is quarantined and a fresh index is created; documents are untouched, metadata must be reconfigured. **Fixed in Phase 7.** |
-| T15 | LAN attacker floods `/v1/pair` to lock out legitimate pairing | Denial of service | Failure window is global, not per-source. **Accepted residual.** |
-| T16 | A paired device replays a captured request | Tampering | TLS prevents passive capture; a stolen token can replay reads, and writes are idempotent by op id so a replay cannot duplicate a write. **Partially mitigated by design.** |
-| T17 | Host address changes after DHCP renewal, so the phone cannot reconnect | Denial of service | The phone reports unreachable; there is no discovery or address update. Re-scan/re-pair. **Accepted limitation.** |
-| T18 | Windows app is closed or the PC sleeps, so background sync cannot run | Denial of service | Host is a foreground Tauri process, not a service. WorkManager terms are best-effort. **Accepted limitation.** |
-| T19 | A document exploits the Android viewer or Windows editor | Elevation | Files are handed to system viewers with a specific MIME type; DocWorkspace does not sandbox third-party viewers. **Out of scope / OS responsibility.** |
-| T20 | Supply-chain compromise of a dependency | Tampering | Lockfiles and pinned versions; no runtime plugin loading. **Partially mitigated; no SBOM/signing yet.** |
+| **Spoofing** — a different PC answers | B1/B2 | certificate pinning by fingerprint; wrong pin refused (tested), enforced identically on every route including the relay | none; pinning must survive every future transport |
+| Spoofing — a stolen phone token | B2 | random token, only SHA-256 stored; per-device revocation | no device binding (token works wherever presented) → consider binding to a device keypair |
+| **Tampering** — altered bytes in transit | B1/B6 | TLS 1.3 end-to-end, including through the relay; blake3 content hashing | none |
+| Tampering — altered op body | B2 | host recomputes hash, rejects mismatch | none |
+| Tampering — modified local DB | B4 | SQLite + WAL; corrupt DB quarantined and rebuilt | no row integrity; content hashes guard reads |
+| **Repudiation** — "the phone did it" | B2 | `ops.device_id`, timestamps | no user-facing audit view on the phone |
+| **Information disclosure** — relay reads documents | B6 | zero-trust construction: relay is a byte splice, TLS runs through it (verified end-to-end) | none — this is the design invariant, test on every transport change |
+| Information disclosure — plaintext snapshots | B4 | OS file permissions only | **gap**: snapshots plaintext on disk; encrypt at rest before any backup UI claims protection against disk theft |
+| Information disclosure — other Android apps | B7 | handoff uses `FileProvider` per-URI grants | verify grants stay read-only and per-URI |
+| **Denial of service** — op flooding | B2 | size caps; pairing lockout | **gap**: no per-device rate limit on ops |
+| DoS — huge directory listing | B2 | pagination exists on the browse path | very large folders still costly; measured, not capped |
+| DoS — disk fill via snapshots | B4 | revision count caps per file | byte-based retention missing |
+| DoS — malicious relay drops everything | B6 | nothing possible; identical in kind to any network failure | accepted residual; the user can change relays |
+| **Elevation of privilege** — path traversal | B3 | `paths::validate_rel`, canonicalisation, symlink rejection (tested) | re-verify for every new mutating op |
+| EoP — junction escape on Windows | B3 | canonical check before write | junction-specific tests needed on real Windows |
+| EoP — VIEW share bypass | B2 | host checks edit rights in the ops layer on every write | keep the check in the ops layer, never the UI |
+| EoP — revoked device keeps working | B2 | `revoked_at` checked → 401 | confirm every new route checks revocation, not just authentication |
 
-## 7. Assumptions
+## 6. Attack surfaces, enumerated
 
-- The PC's Windows account and its NTFS ACLs are the authority for local files.
-  DocWorkspace does not elevate or bypass them.
-- The PC is not compromised while serving. Malware with the user's rights can
-  read the same documents and the DPAPI-sealed key.
-- The Android device is not rooted and its Keystore is intact. A rooted device
-  can extract app-private data; the pin and token still limit remote access, but
-  cached documents are exposed.
-- The LAN router does not forward the host port to the internet. Binding
-  `0.0.0.0` is required for phones to reach the PC, so firewall/VPN configuration
-  is part of the deployment, not the app.
-- The user pairs only devices they control and revokes devices they lose.
-- System time is roughly correct; certificate validity is not the identity check,
-  but TLS still uses the platform trust configuration for the pin comparison.
+1. `/v1/pair` — guessed codes; lockout exists. Rate limit is global, not
+   per-IP — a LAN attacker could lock the owner out. Accepted, noted.
+2. `/v1/ops` — the highest-value surface: writes. Every kind validates access
+   mode, base revision, hash, path, size.
+3. `/v1/file/*/content` — read of indexed files; scoped by root grants.
+4. `/v1/tree`, `/v1/files` — metadata enumeration.
+5. `/v1/events` — push channel; must not leak names to a device without grants.
+6. The relay protocol — `HOST`/`JOIN` lines then raw bytes. No authentication
+   on either line by design: the host id is a public-key hash, and everything
+   after the splice is inside end-to-end TLS anyway. The relay's caps are its
+   only abuse surface.
+7. Android `FileProvider` — a URI handed to a third-party app is a read grant.
+8. Windows UI commands — local, but `open_external`/`reveal` must never become
+   remotely scriptable.
 
-## 8. Out of scope
+## 7. Cryptography inventory — verified vs claimed, and agility
 
-- Multi-user accounts, roles, sharing between people, or a hosted relay.
-- Protection from a compromised Windows account, administrator, or malware
-  running as the user.
-- Document DRM, watermarking, or preventing a legitimately paired user from
-  copying content they can read.
-- Network discovery, NAT traversal, or internet exposure hardening beyond the
-  firewall/VPN guidance.
-- Third-party viewers and editors that open a downloaded file.
-- Physical attacks that extract Keystore keys or brute-force the device lock.
+| Property | Status |
+| --- | --- |
+| TLS 1.3 with rustls | **verified** — server config + tests |
+| Hybrid PQ group X25519MLKEM768 | **verified on the host** by a test inspecting the negotiated group |
+| PQ on Android | **not implemented** — do not claim |
+| Certificate pinning on the phone | **verified** — wrong pin refused, tested through direct and relay routes |
+| Host identity key sealed | **verified** in secure_store.rs (DPAPI on Windows) |
+| Snapshot encryption at rest | **absent** — plaintext; do not claim backup encryption |
+| Token storage on phone | encrypted preferences; not hardware-backed keystore — documented, not hidden |
+| Post-quantum signatures | absent; pinning is a hash of the public key, which is algorithm-dependent |
 
-## 9. Residual risk statement
+**Crypto agility** — how algorithms change without breaking the world:
 
-The highest-impact issues found in Phase 7 were authorisation gaps between two
-paired devices and between the UI and the host. Those are fixed at the host
-boundary and covered by the end-to-end protocol test. The remaining risks are
-mostly availability and at-rest exposure that follow from the product's design:
-a LAN listener, non-expiring device tokens, plaintext local metadata/caches, and
-a foreground-only Windows host. They are listed with owners and triggers in the
-audit's residual register, and in `docs/engineering/BACKGROUND_EXECUTION.md` and
-`docs/engineering/RECOVERY_STRATEGY.md`.
+- **Transport**: rustls is the single TLS implementation on the host; cipher
+  suites and groups (including the PQ hybrid) are upgraded by upgrading rustls,
+  and the negotiation is versioned by TLS itself. The Android client negotiates
+  through the platform — both ends pick the strongest common suite per
+  connection, so a strengthening deploys host-first, never breaks old phones.
+- **Identity**: the pinned value is the SHA-256 hash of the certificate. The
+  pin algorithm is fixed today; a migration path (documented in
+  SECURITY_AND_PQC_PLAN.md) introduces a parallel pin during pairing before
+  retiring SHA-256. The pairing protocol carries the fingerprint as data, so
+  the agility lever is the pairing payload version, which exists (`v: 1`).
+- **Content hashing**: blake3 for content identity; hashes are stored with the
+  algorithm implied by width. A future migration needs a versioned hash column —
+  accepted debt, recorded here.
+- **The relay is algorithm-agnostic by construction**: it never parses the
+  tunnel. Any TLS upgrade deploys end-to-end with zero relay changes.
 
-## 10. Review triggers
+## 8. Actors and assumptions
+
+Assumed capabilities: LAN attackers can reach the port and send anything;
+a compromised paired device holds a valid token; a thief with an unlocked
+phone has the app and its cache; the relay operator sees all metadata in §4;
+supply-chain compromise of dependencies is possible.
+
+Assumed trustworthy: the PC's own Windows account (they choose shares, see
+pairing codes, revoke devices); the Android device is unrooted with an intact
+keystore; system time is roughly correct; the LAN router does not forward the
+host port to the open internet — **and with the relay deployed this no longer
+matters for availability, though it never mattered for confidentiality**:
+even an internet-exposed listener demands the pinned handshake plus bearer token.
+
+## 9. Out of scope
+
+- Multi-user accounts, roles, sharing between people.
+- Protection from a compromised Windows account or malware running as the user.
+- Document DRM or preventing a paired user from copying what they can read.
+- Traffic analysis resistance (padding, shaping) beyond what TLS gives.
+- Third-party viewers/editors that open a downloaded file.
+- Physical extraction attacks on the phone.
+
+## 10. Residual risk statement
+
+The highest-impact historical issues — authorisation gaps between paired
+devices and between UI and host — are fixed at the host boundary and covered by
+end-to-end tests. What remains: plaintext snapshots and caches at rest,
+non-expiring device tokens, no per-device write rate limit, a foreground-only
+Windows host, and the relay metadata exposure documented in §4. Each is a
+conscious acceptance or a listed gap, none is hidden.
+
+## 11. Review triggers
 
 Revisit this model when any of the following changes:
 
-- a relay, cloud account, telemetry or remote access feature is added;
-- the bind address, port range or TLS configuration changes;
-- multiple users, roles or per-file sharing between people is introduced;
-- the whole-response limit, ranged-download protocol or body limit changes;
-- database encryption, token expiry or certificate rotation is added;
-- Android backup, Keystore or `allowBackup` settings change;
-- a new file type gets an in-app renderer rather than a system viewer.
+- a hosted/default relay, accounts or telemetry are introduced;
+- the bind address, port range, TLS configuration or pin algorithm changes;
+- certificate rotation or expiry is added to the identity scheme;
+- multiple users or per-file sharing between people is introduced;
+- snapshot encryption, token expiry or database encryption lands;
+- a new endpoint crosses any boundary in §3 (definition of done: authenticated
+  and authorised, rate-limited, payload-bounded, path-validated, ledgered if
+  mutating, tested for wrong-device/revoked/VIEW/oversize/traversal, audited
+  without contents).

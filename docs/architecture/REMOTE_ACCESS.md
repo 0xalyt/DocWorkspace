@@ -90,15 +90,16 @@ Requirements and limits, stated plainly:
 
 - Every route is TLS with certificate pinning. Plain HTTP is refused at
   parse time on the phone, so a route can never downgrade.
-- The relay option D in the research is **not built**. If it is built, it
-  must satisfy: frames are end-to-end encrypted between phone and PC;
-  the relay authenticates neither side and stores no document bytes; the
-  host can refuse the relay with a setting. A TLS-terminating relay would
-  break pinning and is rejected by design.
+- The relay (option D in the research) is **built** under exactly the
+  constraints this file set for it: the tunnel carries end-to-end TLS, the
+  relay authenticates neither side, stores no document bytes, and the host
+  can refuse the relay simply by not configuring one. A TLS-terminating
+  relay would break pinning and is rejected by design. The full treatment
+  of what it can and cannot do is in `docs/security/THREAT_MODEL.md` §4.
 - Route lists contain addresses only. They carry no credentials, and the
   bearer token is sent only over the pinned connection.
 
-## The relay route (built, in progress)
+## The relay route (built)
 
 Option D from the research is now being built under the constraints this file
 set: frames are end-to-end encrypted between phone and PC, the relay
