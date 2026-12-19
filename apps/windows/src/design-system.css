@@ -2408,16 +2408,16 @@ h1 {
 /* Family faces: the same quiet tints the row glyphs wear, as fields. In a
    grid the tile is the type signal, so the color is doing the work the text
    label does in the list — it is not decoration. */
-.tile-folder { background: #f3e9d7; color: #8a6d3b; }
-.tile-pdf { background: #f9e8e4; color: #9c4038; }
-.tile-doc { background: #e9eff5; color: #2f5d8a; }
-.tile-sheet { background: #e7f2ea; color: #3d7050; }
-.tile-slides { background: #f8eedf; color: #96620a; }
-.tile-image { background: #edeaf5; color: #6b5580; }
-.tile-media { background: #e8f0f2; color: #3a6b75; }
-.tile-code { background: #eceae4; color: #5c6470; }
-.tile-archive { background: #efe9e4; color: #77593f; }
-.tile-other { background: #efede6; color: #626b76; }
+.tile-folder { background: #f8f1e5; color: #8a6d3b; }
+.tile-pdf { background: #fbf1ed; color: #9c4038; }
+.tile-doc { background: #f2f5f7; color: #2f5d8a; }
+.tile-sheet { background: #f1f7f0; color: #3d7050; }
+.tile-slides { background: #fbf4ea; color: #96620a; }
+.tile-image { background: #f4f2f7; color: #6b5580; }
+.tile-media { background: #f1f6f5; color: #3a6b75; }
+.tile-code { background: #f4f2ed; color: #5c6470; }
+.tile-archive { background: #f5f1ed; color: #77593f; }
+.tile-other { background: #f5f4ee; color: #626b76; }
 
 :root[data-theme='dark'] .tile-folder { background: #2e2a1e; color: #d9bc7a; }
 :root[data-theme='dark'] .tile-pdf { background: #33201e; color: #e89a90; }
