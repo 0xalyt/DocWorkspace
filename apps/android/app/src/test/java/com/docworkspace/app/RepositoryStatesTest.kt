@@ -108,6 +108,21 @@ class RepositoryStatesTest {
     }
 
     @Test
+    fun offlineAvailabilityStaysVisibleWhenSyncStateIsReconciled() = runBlocking {
+        val mirrored = entry("mirrored-offline", pinned = true).copy(acknowledged = true)
+        val ordinary = entry("ordinary-remote")
+        db.cacheDao().upsert(mirrored)
+        db.cacheDao().upsert(ordinary)
+
+        val snapshot = repo.stateSnapshotFor(listOf(mirrored.fileId, ordinary.fileId))
+
+        assertEquals(DocState.RECONCILED_WITH_HOST, snapshot.states[mirrored.fileId])
+        assertEquals(DocState.CACHED, snapshot.states[ordinary.fileId])
+        assertTrue(mirrored.fileId in snapshot.offlinePrepared)
+        assertFalse(ordinary.fileId in snapshot.offlinePrepared)
+    }
+
+    @Test
     fun suppliedFileEvidenceControlsPresenceWithoutTouchingTheCachedBytes() = runBlocking {
         val cached = entry("presence-evidence")
 

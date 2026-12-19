@@ -60,6 +60,21 @@ class BrowseRowAccessibilityTest {
     }
 
     @Test
+    fun rowSpeechIncludesOfflineAvailabilityIndependentlyOfSyncState() {
+        val spoken = browseRowDescription(
+            entry = entry,
+            state = DocState.RECONCILED_WITH_HOST,
+            offlinePrepared = true,
+            fraction = null,
+            restoring = false,
+            location = null,
+            selected = false,
+        )
+
+        assertTrue(spoken.endsWith("offline ready"))
+    }
+
+    @Test
     fun missingRowSpeechExplainsTheRestoreAction() {
         val spoken = browseRowDescription(
             entry = entry.copy(missing = true),

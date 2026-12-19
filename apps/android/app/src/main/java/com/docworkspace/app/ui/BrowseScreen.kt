@@ -443,6 +443,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<HostFailure?>(null) }
     var states by remember { mutableStateOf<Map<String, DocState>>(emptyMap()) }
+    var offlinePreparedById by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var offline by remember { mutableStateOf<List<CacheEntry>>(emptyList()) }
     var progress by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
     // At most 50 progress updates per download, instead of one per 64 KiB chunk.
@@ -600,10 +601,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     }
 
     suspend fun loadStates(list: List<EntryDto>) {
-        val map = withContext(Dispatchers.IO) {
-            repo.statesFor(list.filter { !it.isDir }.mapNotNull { it.fileId })
+        val ids = list.filter { !it.isDir }.mapNotNull { it.fileId }
+        val snapshot = withContext(Dispatchers.IO) {
+            repo.stateSnapshotFor(ids)
         }
-        states = states + map
+        states = states + snapshot.states
+        offlinePreparedById = offlinePreparedById + snapshot.states.keys.associateWith { it in snapshot.offlinePrepared }
     }
 
     suspend fun loadOffline() {
@@ -2011,7 +2014,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         "pdf" -> formatOf(entry) == "pdf"
         "image" -> formatOf(entry) == "image"
         "office" -> formatOf(entry) in setOf("word", "spreadsheet", "presentation", "rtf")
-        "offline" -> entry.fileId?.let { states[it] } == DocState.OFFLINE_PREPARED
+        "offline" -> entry.fileId?.let { offlinePreparedById[it] } == true
         else -> true
     }
     fun rootMatchesType(root: RootDto): Boolean = when (typeFilter) {
@@ -2369,7 +2372,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 onCopy = { batchCopyTargets = selectedEntries },
                 onKeepOffline = {
                     val candidates = selectedEntries.filter {
-                        it.fileId?.let { id -> states[id] } != DocState.OFFLINE_PREPARED
+                        it.fileId?.let { id -> offlinePreparedById[id] } != true
                     }
                     if (candidates.isEmpty()) {
                         controller.setNotice(
@@ -2677,6 +2680,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 root = owner,
                                 entry = only,
                                 state = only?.fileId?.let { states[it] },
+                                offlinePrepared = only?.fileId?.let { offlinePreparedById[it] } == true,
                                 canEditExternally = only?.let { entry ->
                                     owner.canEdit && entry.fileId != null &&
                                         ExternalEditPolicy.canWriteBack(Capabilities.resolve(entry.capability, entry.name), entry.size)
@@ -2704,6 +2708,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         entry = entry,
                         repo = repo,
                         state = state,
+                        offlinePrepared = fileId?.let { offlinePreparedById[it] } == true,
                         fraction = fraction,
                         fractionIsUpload = downloadFraction == null && uploadFraction != null,
                         restoring = fileId != null && restoringMissing.contains(fileId),
@@ -2780,6 +2785,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                                 entry = entry,
                                 repo = repo,
                                 state = entry.fileId?.let { states[it] },
+                                offlinePrepared = entry.fileId?.let { offlinePreparedById[it] } == true,
                                 fraction = null,
                                 restoring = entry.fileId != null && restoringMissing.contains(entry.fileId),
                                 location = if (shareSearchActive) entry.relPath else null,
@@ -2921,6 +2927,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         work.join()
                         loadShareJob()
                         loadOffline()
+                        loadStates(entries)
                         val result = report
                         val scopeName = if (dir.isBlank()) "share" else "folder"
                         val title = when {
@@ -2977,6 +2984,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         work.join()
                         loadShareJob()
                         loadOffline()
+                        loadStates(entries)
                     }
                 }
             },
@@ -3974,6 +3982,7 @@ private fun DetailsPane(
 internal fun browseRowDescription(
     entry: EntryDto,
     state: DocState?,
+    offlinePrepared: Boolean = false,
     fraction: Float?,
     fractionIsUpload: Boolean = false,
     restoring: Boolean,
@@ -4002,6 +4011,7 @@ internal fun browseRowDescription(
         val percent = (fraction * 100).toInt()
         parts += if (fractionIsUpload) "$percent percent sent to the PC" else "$percent percent complete"
     }
+    if (offlinePrepared) parts += "offline ready"
     if (state != null && state != DocState.REMOTE && state != DocState.RECONCILED_WITH_HOST) {
         parts += DocumentStateResolver.label(state)
     }
@@ -4013,6 +4023,7 @@ private fun BrowseRow(
     entry: EntryDto,
     repo: Repository,
     state: DocState?,
+    offlinePrepared: Boolean = false,
     fraction: Float?,
     fractionIsUpload: Boolean = false,
     restoring: Boolean = false,
@@ -4024,7 +4035,7 @@ private fun BrowseRow(
     onKeep: () -> Unit,
     onDetails: () -> Unit,
 ) {
-    val prepared = state == DocState.OFFLINE_PREPARED
+    val prepared = offlinePrepared
     Row(
         Modifier
             .fillMaxWidth()
@@ -4044,6 +4055,7 @@ private fun BrowseRow(
                 contentDescription = browseRowDescription(
                     entry = entry,
                     state = state,
+                    offlinePrepared = offlinePrepared,
                     fraction = fraction,
                     fractionIsUpload = fractionIsUpload,
                     restoring = restoring,
@@ -4788,6 +4800,7 @@ private fun SingleFileShare(
     root: RootDto,
     entry: EntryDto?,
     state: DocState?,
+    offlinePrepared: Boolean,
     canEditExternally: Boolean,
     externalEditActive: Boolean,
     externalBusy: Boolean,
@@ -4801,7 +4814,7 @@ private fun SingleFileShare(
     // The host can omit ``path`` for a file share; Gson then leaves a null in a
     // non-null Kotlin field, so never call String methods on it directly.
     val pcPath = root.path.orEmpty()
-    val prepared = state == DocState.OFFLINE_PREPARED
+    val prepared = offlinePrepared
     Column(
         Modifier
             .fillMaxWidth()
