@@ -369,6 +369,7 @@ class MirrorEngine(
         size: Long,
         rev: Long,
         contentHash: String,
+        sha256: String,
     ) {
         files.promote(staging, target)
         val now = System.currentTimeMillis()
@@ -391,6 +392,7 @@ class MirrorEngine(
             size = size,
             rev = if (rev > 0) rev else file.rev,
             contentHash = contentHash.ifBlank { file.contentHash ?: "" },
+            localSha256 = sha256,
             localPath = target.absolutePath,
             relPath = file.relPath.ifBlank { existing?.relPath ?: name },
             name = name,
@@ -517,6 +519,7 @@ class MirrorEngine(
                                 size = payload.size.toLong(),
                                 rev = item.rev,
                                 contentHash = item.contentHash,
+                                sha256 = actualSha256,
                             )
                             downloaded++
                             bytes += payload.size
@@ -601,6 +604,7 @@ class MirrorEngine(
                     size = result.size,
                     rev = result.rev,
                     contentHash = result.contentHash,
+                    sha256 = result.sha256,
                 )
                 downloaded++
                 bytes += result.size

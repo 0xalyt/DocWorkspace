@@ -169,6 +169,8 @@ class SyncBatchPullTest {
         assertEquals(3L, changed.rev)
         assertEquals("new-hash", changed.contentHash)
         assertEquals("new!", File(changed.localPath).readText())
+        val expectedSha256 = MessageDigest.getInstance("SHA-256").digest("new!".toByteArray()).joinToString("") { "%02x".format(it) }
+        assertEquals(expectedSha256, changed.localSha256)
     }
 
     @Test

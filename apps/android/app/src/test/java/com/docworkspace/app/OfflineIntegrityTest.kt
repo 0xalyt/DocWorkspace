@@ -12,5 +12,8 @@ class OfflineIntegrityTest {
         assertEquals(OfflineIntegrity.SIZE_MISMATCH, OfflineIntegrity.inspect(true, 13, 12))
         assertEquals(OfflineIntegrity.READY, OfflineIntegrity.inspect(true, 12, 12))
         assertEquals(OfflineIntegrity.READY, OfflineIntegrity.inspect(true, 12, -1))
+        assertEquals(OfflineIntegrity.HASH_MISMATCH, OfflineIntegrity.inspect(true, 12, 12, hashMatches = false))
+        assertEquals(OfflineIntegrity.READY, OfflineIntegrity.inspect(true, 12, 12, hashMatches = true))
+        assertEquals(OfflineIntegrity.INCOMPLETE, OfflineIntegrity.inspect(true, 8, 12, hashMatches = false))
     }
 }
