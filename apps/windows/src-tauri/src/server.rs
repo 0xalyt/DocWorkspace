@@ -93,6 +93,8 @@ pub async fn start() -> Result<u16> {
     tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let acceptor = TlsAcceptor::from(Arc::new(tls));
 
+    crate::relay::spawn(port);
+
     let app = router(state);
     tokio::spawn(async move {
         loop {

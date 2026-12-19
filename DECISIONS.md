@@ -1832,3 +1832,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - A copy op is positional only — the output block at index N may only copy the client block at index N; anything else is refused.
 - Every delta path must keep the whole-download path as the silent fallback; a delta failure must never surface to the user as an error.
 - Verified bytes remain the only document truth: the reconstruction is proven before promotion exactly like a full download (A-89).
+
+## A-93: Remote access uses an untrusted byte-splice relay, never TLS-terminating
+
+Date: 2026-12-19
+
+The phone reaches the PC across networks through a relay that splices raw
+bytes between the two sockets and understands nothing. The pinned TLS session
+runs end-to-end through the tunnel exactly as it does on the LAN, so the relay
+operator — or anyone who compromises the relay — sees ciphertext, timing and
+volume, and cannot mint a session, because the device credential is checked
+inside the tunnel. Hole-punching was deferred: symmetric and carrier-grade NAT
+(the phone's usual case) need a relay regardless, and a direct route can be
+added later as a preference without changing the security model, because every
+route already pins the same identity. The protocol is plain TCP with a one-line
+handshake; the host id is the only capability the relay ever sees.

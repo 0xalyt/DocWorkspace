@@ -1,0 +1,12 @@
+[package]
+name = "docworkspace-relay"
+version = "0.1.0"
+edition = "2021"
+description = "Untrusted byte-splice relay for DocWorkspace remote access"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
