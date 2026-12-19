@@ -3085,6 +3085,48 @@ export function Browse({
           )}
         </section>
 
+        {selectedEntries.length > 0 && !shareSearching ? (
+          <div className="selection-bar" role="toolbar" aria-label="Actions for the selected items">
+            <span className="selection-count">
+              {selectedEntries.length === 1
+                ? (selectedEntries[0].kind === 'folder' ? '1 folder' : '1 document')
+                : `${selectedEntries.length} items`}
+            </span>
+            <span className="selection-actions">
+              <button
+                className="btn btn-sm"
+                onClick={() => setMoving(selectedEntries)}
+                disabled={!editableRoot}
+                title={editableRoot ? 'Move the selection' : 'This share is View only or paused'}
+              >
+                <Icon name="move" size={14} />
+                <span className="btn-label">Move</span>
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={() => setCopying(selectedEntries)}
+                disabled={!editableRoot}
+                title={editableRoot ? 'Copy the selection' : 'This share is View only or paused'}
+              >
+                <Icon name="copy" size={14} />
+                <span className="btn-label">Copy</span>
+              </button>
+              <button
+                className="btn btn-sm btn-danger-quiet"
+                onClick={() => setDeleting(selectedEntries)}
+                disabled={!editableRoot}
+                title={editableRoot ? 'Delete the selection' : 'This share is View only or paused'}
+              >
+                <Icon name="trash" size={14} />
+                <span className="btn-label">Delete</span>
+              </button>
+              <button className="icon-btn selection-close" aria-label="Clear selection" onClick={clearSelection}>
+                <Icon name="close" size={14} />
+              </button>
+            </span>
+          </div>
+        ) : null}
+
         {showDetails ? (
           <aside className="details" aria-label="Selection details">
             <div className="details-head">

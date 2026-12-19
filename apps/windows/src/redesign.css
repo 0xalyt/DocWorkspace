@@ -2127,3 +2127,86 @@ h1 {
     display: none;
   }
 }
+
+
+/* The selection bar floats over the foot of the list: it appears exactly
+   when a selection exists, never moves a row, and carries the three acts
+   a selection is for. Centered, one calm pill, ink-dark so it reads as an
+   action surface rather than another piece of chrome. */
+.selection-bar {
+  position: sticky;
+  bottom: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: fit-content;
+  margin: -52px auto 10px;
+  padding: 7px 9px 7px 14px;
+  border-radius: 999px;
+  background: var(--ink, #1d232e);
+  color: #f4f2ec;
+  box-shadow: 0 8px 24px rgba(29, 35, 46, 0.28);
+  animation: selection-in 180ms var(--ease) both;
+}
+
+@keyframes selection-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.selection-count {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: rgba(244, 242, 236, 0.85);
+}
+
+.selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.selection-bar .btn {
+  background: transparent;
+  color: #f4f2ec;
+  border: 0;
+  border-radius: 999px;
+}
+
+.selection-bar .btn:hover:not(:disabled) {
+  background: rgba(244, 242, 236, 0.12);
+}
+
+.selection-bar .btn:disabled {
+  opacity: 0.4;
+}
+
+.selection-bar .btn-danger-quiet:hover:not(:disabled) {
+  background: rgba(214, 96, 77, 0.28);
+}
+
+.selection-bar .icon-btn.selection-close {
+  color: rgba(244, 242, 236, 0.7);
+  border-radius: 999px;
+}
+
+.selection-bar .icon-btn.selection-close:hover {
+  background: rgba(244, 242, 236, 0.12);
+  color: #f4f2ec;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-bar {
+    animation: none;
+  }
+}
