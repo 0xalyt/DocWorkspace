@@ -65,6 +65,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -222,7 +223,9 @@ private fun TextPreviewBody(preview: TextPreviewDto) {
             "ready" -> {
                 SelectionContainer {
                     Text(
-                        preview.text,
+                        // Extraction of some formats (notably PDF) leaves blank
+                        // lines at the edges; they are spacing artifacts, not content.
+                        preview.text.trim(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = DocColors.Foreground,
                     )
@@ -474,6 +477,60 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
             } else {
                 image = decoded
             }
+        } else if (capability == "pdf") {
+            var original = verified.first
+            if (original == null) {
+                // Progressive reading: the PC's extracted text costs one small
+                // call while the verified original downloads. A large document
+                // becomes readable in seconds instead of after its whole transfer.
+                val downloadJob = async(Dispatchers.IO) {
+                    repo.download(
+                        fileId = target.fileId,
+                        rootId = target.rootId,
+                        relPath = target.relPath,
+                        name = target.name,
+                        expectedSize = target.size,
+                        pin = false,
+                    )
+                }
+                val preview = withContext(Dispatchers.IO) {
+                    repo.textPreview(target.fileId).getOrNull()
+                }
+                if (!downloadJob.isCompleted &&
+                    preview != null && preview.status == "ready" && preview.text.isNotBlank()
+                ) {
+                    textPreview = preview
+                    derivedPreview = true
+                    entrySize = target.size.coerceAtLeast(0)
+                    entryRev = if (preview.rev > 0) preview.rev else target.rev
+                    loading = false
+                }
+                val prepared = downloadJob.await()
+                if (!prepared.success) {
+                    if (textPreview == null) {
+                        problem = prepared.message ?: "The document could not be downloaded from the PC. Nothing was presented as the original."
+                    }
+                    loading = false
+                    return@LaunchedEffect
+                }
+                currentEntry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+                verified = verifiedOriginalFile(currentEntry)
+                original = verified.first
+                if (original == null) {
+                    if (textPreview == null) {
+                        problem = verified.second ?: "The verified copy is unavailable. Nothing was presented as the original."
+                    }
+                    loading = false
+                    return@LaunchedEffect
+                }
+                // Real bytes arrived: the page renderer takes over from the text.
+                textPreview = null
+                derivedPreview = false
+            }
+            localFile = original
+            entrySize = currentEntry?.size ?: target.size.coerceAtLeast(0)
+            entryRev = currentEntry?.rev ?: target.rev
+            entryPinned = currentEntry?.pinned == true
         } else {
             val original = verified.first
             if (original == null) {
@@ -767,6 +824,10 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         )
                     } else if (pageLoading) {
                         ViewerLoading("Rendering the page…")
+                    } else if (textPreview != null) {
+                        TextPreviewBody(textPreview!!)
+                    } else {
+                        ViewerLoading("Downloading the document…")
                     }
                 }
                 capability == "video" && localFile != null -> VideoPlayback(

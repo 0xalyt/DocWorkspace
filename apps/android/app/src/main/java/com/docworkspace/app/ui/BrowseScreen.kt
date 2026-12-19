@@ -1909,6 +1909,23 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             imageSequenceIndex = sequence.indexOfFirst { it.fileId == entry.fileId },
                         ),
                     )
+                } else if (capability == "pdf") {
+                    // PDFs open immediately: the viewer reads the PC's extracted
+                    // text while the verified original downloads, then swaps to
+                    // rendered pages. Waiting for the whole download first made
+                    // a large document unreadable for its entire transfer.
+                    controller.openViewer(
+                        ViewerTarget(
+                            fileId = entry.fileId ?: return,
+                            name = entry.name,
+                            rootId = ownerRootId,
+                            relPath = entry.relPath,
+                            capability = capability,
+                            mime = entry.mime,
+                            size = entry.size,
+                            rev = entry.rev,
+                        ),
+                    )
                 } else {
                     scope.launch {
                         val cached = ensureLocal(entry, ownerRootId) ?: return@launch
