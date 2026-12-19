@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
+import com.docworkspace.app.R
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.CountFormat
 import com.docworkspace.app.core.DocState
@@ -214,6 +216,15 @@ fun HomeScreen(controller: AppController) {
         ScreenHeader(
             eyebrow = "DocWorkspace",
             title = "Your workspace",
+            leading = {
+                Image(
+                    painter = painterResource(R.drawable.ic_brand_mark),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp)),
+                )
+            },
             subtitle = "${controller.host?.name ?: "Your PC"} · ${controller.connectionLabel()}",
             trailing = {
                 IconAction(
@@ -617,8 +628,8 @@ private fun RecentCard(
                 DocIcon(
                     kind = fileIcon(capability),
                     tint = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg),
-                    size = 30.dp,
-                    strokeWidth = 1.5f,
+                    size = 40.dp,
+                    strokeWidth = 1.35f,
                 )
             }
         }

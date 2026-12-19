@@ -215,6 +215,7 @@ fun ScreenHeader(
     title: String,
     subtitle: String? = null,
     eyebrow: String? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Column(
@@ -256,6 +257,10 @@ fun ScreenHeader(
             }
         } else {
             Row(verticalAlignment = Alignment.Bottom) {
+                if (leading != null) {
+                    leading.invoke()
+                    Spacer(Modifier.width(12.dp))
+                }
                 Column(Modifier.weight(1f)) {
                     if (eyebrow != null) {
                         Text(
