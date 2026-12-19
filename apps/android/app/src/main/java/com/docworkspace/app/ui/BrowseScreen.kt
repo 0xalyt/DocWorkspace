@@ -4625,7 +4625,7 @@ private fun ShareSearchStatus(
     }
 }
 
-/** Search, format filter and sort, always visible above the listing. */
+/** Search stays visible; scope, format and sort controls stay one quiet tap away. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowseToolbar(
@@ -4654,6 +4654,13 @@ private fun BrowseToolbar(
             "size" -> add("Largest first")
         }
     }.joinToString(" · ")
+    val controlsLabel = if (controlsOpen) {
+        "Hide search options"
+    } else if (controlsActive) {
+        "Show search options, filters active"
+    } else {
+        "Show search options"
+    }
 
     Column(
         Modifier
@@ -4671,8 +4678,7 @@ private fun BrowseToolbar(
             Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
-                    .height(48.dp)
-                    .widthIn(min = 48.dp)
+                    .size(48.dp)
                     .clip(RoundedCornerShape(DocRadii.md))
                     .background(if (controlsOpen) DocColors.AccentSoft else DocColors.Elevated)
                     .border(
@@ -4680,27 +4686,26 @@ private fun BrowseToolbar(
                         if (controlsActive || controlsOpen) DocColors.Accent.copy(alpha = 0.42f) else DocColors.BorderStrong,
                         RoundedCornerShape(DocRadii.md),
                     )
+                    .semantics { contentDescription = controlsLabel }
                     .pressable(
-                        label = if (controlsOpen) "Hide search, filter and sort controls" else "Show search, filter and sort controls",
+                        label = controlsLabel,
                         onClick = { controlsOpen = !controlsOpen },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DocIcon(
-                        DocIconKind.Adjust,
-                        if (controlsActive || controlsOpen) DocColors.Accent else DocColors.Faint,
-                        size = 16.dp,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Refine",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (controlsActive || controlsOpen) DocColors.Accent else DocColors.Muted,
-                        maxLines = 1,
+                DocIcon(
+                    DocIconKind.Adjust,
+                    if (controlsActive || controlsOpen) DocColors.Accent else DocColors.Faint,
+                    size = 17.dp,
+                )
+                if (controlsActive) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(6.dp)
+                            .clip(RoundedCornerShape(DocRadii.pill))
+                            .background(DocColors.Accent),
                     )
                 }
             }
