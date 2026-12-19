@@ -20,10 +20,12 @@ use tokio::net::TcpStream;
 use crate::diag_eprintln;
 use crate::identity;
 
-/// How many idle listener promises the host keeps open. Two cover a phone
-/// opening several parallel HTTP streams without queueing; each paired
-/// listener is replaced as soon as it is consumed.
-const LISTENER_POOL: usize = 2;
+/// How many idle listener promises the host keeps open. Each one is replaced
+/// the moment it is consumed — not when its session ends — so this number is
+/// only about absorbing a burst of simultaneous joins, not about how many
+/// sessions the phone may keep alive. Three covers a probe race plus a browse
+/// pass landing in the same hundred milliseconds.
+const LISTENER_POOL: usize = 3;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const PAIRED_WAIT: Duration = Duration::from_secs(310);
@@ -134,8 +136,21 @@ async fn listener_loop(address: String, port: u16, lane: usize) {
     let mut backoff = RETRY_MIN;
     loop {
         match one_listener(&address, port).await {
-            Ok(()) => {
-                // A cleanly consumed listener is a success: replace it at once.
+            Ok((mut tunnel, local_port)) => {
+                // Paired. The splice belongs to the session now, but the lane
+                // owes the pool a replacement listener immediately: a splice
+                // lives as long as the phone's connection (minutes), and a
+                // pool that only refills when splices end is a pool that
+                // drains to zero under one chatty client.
+                tokio::spawn(async move {
+                    match TcpStream::connect(("127.0.0.1", local_port)).await {
+                        Ok(mut local) => {
+                            local.set_nodelay(true).ok();
+                            let _ = tokio::io::copy_bidirectional(&mut tunnel, &mut local).await;
+                        }
+                        Err(e) => diag_eprintln!("[relay] lane {lane} local connect failed: {e:#}"),
+                    }
+                });
                 backoff = RETRY_MIN;
             }
             Err(e) => {
@@ -147,11 +162,20 @@ async fn listener_loop(address: String, port: u16, lane: usize) {
     }
 }
 
-async fn one_listener(address: &str, port: u16) -> Result<()> {
+async fn one_listener(address: &str, port: u16) -> Result<(TcpStream, u16)> {
     let mut stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, TcpStream::connect(address))
         .await
         .map_err(|_| anyhow::anyhow!("relay connect timed out"))??;
     stream.set_nodelay(true).ok();
+    // A spliced lane whose phone fell off the network must be noticed in
+    // minutes, not at the two-hour OS default: the listener pool is small,
+    // and a pinned lane is remote access silently dying.
+    let ka = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(60))
+        .with_interval(Duration::from_secs(10));
+    #[cfg(not(target_os = "windows"))]
+    let ka = ka.with_retries(5);
+    let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&ka);
     stream
         .write_all(format!("HOST {}\n", relay_host_id()).as_bytes())
         .await?;
@@ -184,10 +208,7 @@ async fn one_listener(address: &str, port: u16) -> Result<()> {
         anyhow::bail!("relay refused the listener: {answer}");
     }
 
-    // Spliced. Bridge the tunnel onto the local TLS server and move bytes in
-    // both directions until either side closes.
-    let mut local = TcpStream::connect(("127.0.0.1", port)).await?;
-    local.set_nodelay(true).ok();
-    tokio::io::copy_bidirectional(&mut stream, &mut local).await?;
-    Ok(())
+    // The tunnel is open. Ownership passes to the caller so the lane can
+    // re-register at once while the session runs in its own task.
+    Ok((stream, port))
 }

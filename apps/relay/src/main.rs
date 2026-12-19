@@ -71,6 +71,16 @@ async fn main() {
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
+                // Dead-but-unclosed peers must not pin a splice forever: the OS
+                // default keepalive is two hours, which would let a phone that
+                // fell off a network hold a host listener hostage indefinitely.
+                // One minute idle, then five probes ten seconds apart.
+                let ka = socket2::TcpKeepalive::new()
+                    .with_time(std::time::Duration::from_secs(60))
+                    .with_interval(std::time::Duration::from_secs(10));
+                #[cfg(not(target_os = "windows"))]
+                let ka = ka.with_retries(5);
+                let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&ka);
                 let shared = Arc::clone(&state);
                 tokio::spawn(async move {
                     if let Err(e) = handle_conn(stream, peer, shared).await {
