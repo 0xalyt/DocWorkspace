@@ -313,12 +313,6 @@ h1 {
   padding-left: 16px;
 }
 
-.wl-kind {
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
-
 .page-footnote {
   margin-top: 34px;
   padding-top: 14px;

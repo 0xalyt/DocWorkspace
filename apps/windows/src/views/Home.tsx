@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../api';
 import { Empty, Icon, ProgressBar, rememberRowCount, SkeletonRows } from '../components';
-import { fileChip, formatBytes, plural, timeAgo } from '../format';
+import { typeVisualFor } from '../typeVisual';
+import { formatBytes, plural, timeAgo } from '../format';
 import { setupComplete, setupSteps } from '../navigation';
 import type { EditorRecovery, HostInfo, RecentFile, Tab, WorkspaceStats } from '../types';
 
@@ -301,8 +302,8 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
               return (
                 <li key={file.file_id}>
                   <button className="wl-row" onClick={() => onOpenFile(file.file_id)}>
-                    <span className="wl-glyph wl-kind" aria-hidden>
-                      {fileChip(file.name)}
+                    <span className={`wl-glyph tint-${typeVisualFor(file.name, '', false).family}`} aria-hidden>
+                      <Icon name={typeVisualFor(file.name, '', false).icon} size={15} />
                     </span>
                     <span className="wl-main">
                       <span className="wl-name">{file.name}</span>

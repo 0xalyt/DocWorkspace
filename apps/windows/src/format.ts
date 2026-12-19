@@ -114,36 +114,6 @@ export function fileKind(name: string): string {
  * file. Three or four characters, so a mixed list scans by shape before any
  * word is read.
  */
-const FILE_CHIPS: Record<string, string> = {
-  markdown: 'MD',
-  txt: 'TXT',
-  json: 'JSON',
-  csv: 'CSV',
-  doc: 'DOC',
-  docx: 'DOC',
-  xls: 'XLS',
-  xlsx: 'XLS',
-  ppt: 'PPT',
-  pptx: 'PPT',
-  png: 'IMG',
-  jpg: 'IMG',
-  jpeg: 'IMG',
-  gif: 'IMG',
-  webp: 'IMG',
-  heic: 'IMG',
-  svg: 'SVG',
-  mp4: 'VID',
-  mov: 'VID',
-  mp3: 'AUD',
-  wav: 'AUD',
-};
-
-export function fileChip(name: string): string {
-  const kind = fileKind(name);
-  if (kind === 'file') return 'FILE';
-  return FILE_CHIPS[kind] ?? kind.slice(0, 4).toUpperCase();
-}
-
 export function saveStatusLabel(status: string): string {
   switch (status) {
     case 'APPLIED':

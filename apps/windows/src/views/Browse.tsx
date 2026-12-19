@@ -14,11 +14,11 @@ import {
   SkeletonRows,
   Spinner,
 } from '../components';
-import type { IconName } from '../components';
 import { FILTERS, matchesFilter } from '../fileFilters';
 import { PdfPages, usePdfDocument } from '../PdfReader';
 import type { FilterKey } from '../fileFilters';
 import { formatBytes, plural, timeAgo } from '../format';
+import { typeVisualFor } from '../typeVisual';
 import { indexStateFingerprint } from '../freshness';
 import { canPreviewRecovery } from '../recovery';
 import type {
@@ -104,31 +104,7 @@ function kindLabel(entry: Entry): string {
   return CAPABILITY_LABEL[entry.capability] ?? 'Document';
 }
 
-/**
- * The family a row belongs to, as a glyph and a tint. Folders are places, not
- * formats, and keep their own identity. Color never carries meaning alone —
- * the glyph shape differs per family too. Capability wins; the extension is
- * the fallback for formats the indexer does not classify (archives, code).
- */
-function typeVisual(entry: Entry): { icon: IconName; family: string } {
-  if (entry.kind === 'folder') return { icon: 'folder', family: 'folder' };
-  const ext = entry.name.includes('.') ? entry.name.split('.').pop()!.toLowerCase() : '';
-  const cap = entry.capability;
-  if (cap === 'pdf') return { icon: 'file', family: 'pdf' };
-  if (cap === 'image') return { icon: 'type-image', family: 'image' };
-  if (cap === 'audio' || cap === 'video') return { icon: 'type-media', family: 'media' };
-  if (cap === 'json' || cap === 'xml') return { icon: 'type-code', family: 'code' };
-  if (cap === 'spreadsheet') return { icon: 'type-sheet', family: 'sheet' };
-  if (cap === 'presentation') return { icon: 'type-slides', family: 'slides' };
-  if (['word', 'rtf', 'text', 'markdown'].includes(cap)) return { icon: 'type-doc', family: 'doc' };
-  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return { icon: 'type-archive', family: 'archive' };
-  if (['doc', 'docx', 'odt', 'txt', 'md'].includes(ext)) return { icon: 'type-doc', family: 'doc' };
-  if (['xls', 'xlsx', 'csv', 'ods'].includes(ext)) return { icon: 'type-sheet', family: 'sheet' };
-  if (['ppt', 'pptx', 'odp', 'key'].includes(ext)) return { icon: 'type-slides', family: 'slides' };
-  if (['py', 'js', 'ts', 'html', 'css', 'java', 'kt', 'rs', 'c', 'cpp', 'h', 'sh', 'sql'].includes(ext))
-    return { icon: 'type-code', family: 'code' };
-  return { icon: 'file', family: 'other' };
-}
+
 
 interface RowThumbnail {
   url: string;
@@ -278,11 +254,11 @@ function RowVisual({ entry }: { entry: Entry }) {
 
   const isImage = entry.kind === 'file' && entry.capability === 'image';
   return (
-    <span ref={element} className={`icon-box tint-${typeVisual(entry).family} ${isImage ? 'image-thumb' : ''}`}>
+    <span ref={element} className={`icon-box tint-${typeVisualFor(entry.name, entry.capability, entry.kind === 'folder').family} ${isImage ? 'image-thumb' : ''}`}>
       {isImage && thumbnail ? (
         <img src={thumbnail.url} alt="" aria-hidden />
       ) : (
-        <Icon name={typeVisual(entry).icon} size={16} />
+        <Icon name={typeVisualFor(entry.name, entry.capability, entry.kind === 'folder').icon} size={16} />
       )}
     </span>
   );
