@@ -81,6 +81,7 @@ fun HomeScreen(controller: AppController) {
     var roots by remember { mutableStateOf<List<RootDto>>(emptyList()) }
     var rootsState by remember { mutableStateOf(HomeRootsState.UNAVAILABLE) }
     var recents by remember { mutableStateOf<List<CacheEntry>>(emptyList()) }
+    var pcRecents by remember { mutableStateOf<List<com.docworkspace.app.net.RecentFileDto>>(emptyList()) }
     var recentStates by remember { mutableStateOf<Map<String, DocState>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -127,6 +128,18 @@ fun HomeScreen(controller: AppController) {
             "Could not read the live folder list. Your saved work is untouched."
         } else {
             null
+        }
+
+        // The living surface: what changed on the PC lately. Only worth the
+        // round trip when the phone's own continuation is empty — otherwise
+        // what you opened outranks what the PC merely contains.
+        if (entries.isEmpty()) {
+            val pcRecentList = repo.pcRecents(8)
+            if (generation == reloadGeneration.get() && pcRecentList != null) {
+                pcRecents = pcRecentList
+            }
+        } else if (generation == reloadGeneration.get()) {
+            pcRecents = emptyList()
         }
     }
 
@@ -299,10 +312,60 @@ fun HomeScreen(controller: AppController) {
                 )
             }
 
-            if (loading || recents.isNotEmpty()) SectionLabel("Continue")
+            if (loading || recents.isNotEmpty()) {
+                SectionLabel("Continue")
+            } else if (pcRecents.isNotEmpty()) {
+                SectionLabel("From your PC")
+            }
             if (loading) {
                 CardSurface(padding = 0, flat = true) {
                     HomeRecentSkeleton()
+                }
+            } else if (recents.isEmpty() && pcRecents.isNotEmpty()) {
+                // Nothing opened on this phone yet — but the workspace is not
+                // empty, and the home should not pretend it is. What changed
+                // on the PC, visual because memory is visual.
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(pcRecents.size, key = { pcRecents[it].fileId }) { index ->
+                        val file = pcRecents[index]
+                        PcRecentCard(
+                            file = file,
+                            repo = repo,
+                            onClick = {
+                                val capability = Capabilities.forName(file.name)
+                                val root = roots.find { it.rootId == file.rootId }
+                                val editable = (root?.canEdit ?: false) &&
+                                    Capabilities.canEditInApp(capability, file.size)
+                                if (editable) {
+                                    controller.openEditor(
+                                        EditTarget(
+                                            fileId = file.fileId,
+                                            name = file.name,
+                                            rootId = file.rootId,
+                                            relPath = file.relPath,
+                                            editable = true,
+                                            capability = capability,
+                                        ),
+                                    )
+                                } else {
+                                    controller.openViewer(
+                                        ViewerTarget(
+                                            fileId = file.fileId,
+                                            name = file.name,
+                                            rootId = file.rootId,
+                                            relPath = file.relPath,
+                                            capability = capability,
+                                            size = file.size,
+                                            rev = file.rev,
+                                        ),
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
             } else if (recents.isEmpty()) {
                 // One row, one destination. A second big button here competed
@@ -645,6 +708,69 @@ private fun RecentCard(
             Spacer(Modifier.height(3.dp))
             StatusPill(state)
         }
+    }
+}
+
+@Composable
+private fun PcRecentCard(
+    file: com.docworkspace.app.net.RecentFileDto,
+    repo: com.docworkspace.app.data.Repository,
+    onClick: () -> Unit,
+) {
+    val capability = Capabilities.forName(file.name)
+    val thumb = rememberImageThumb(
+        fileId = file.fileId,
+        rev = file.rev,
+        isImage = capability == "image",
+        missing = false,
+        repo = repo,
+        edge = 384,
+    )
+    val face = fileTypeFace(file.name, capability, isDir = false)
+    val dark = (0.2126f * DocColors.Background.red + 0.7152f * DocColors.Background.green + 0.0722f * DocColors.Background.blue) < 0.35f
+    Column(
+        Modifier
+            .width(118.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .semantics { contentDescription = "${file.name}, recently changed on your PC" }
+            .pressable(label = "Open ${file.name}", onClick = onClick)
+            .padding(bottom = 4.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (thumb != null) DocColors.Subtle
+                    else androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                DocIcon(
+                    kind = fileIcon(capability),
+                    tint = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg),
+                    size = 40.dp,
+                    strokeWidth = 1.35f,
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            breakingName(file.name),
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Foreground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
