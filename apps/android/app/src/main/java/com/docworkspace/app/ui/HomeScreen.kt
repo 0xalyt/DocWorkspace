@@ -339,17 +339,47 @@ fun HomeScreen(controller: AppController) {
                                 val root = roots.find { it.rootId == file.rootId }
                                 val editable = (root?.canEdit ?: false) &&
                                     Capabilities.canEditInApp(capability, file.size)
-                                if (editable) {
-                                    controller.openEditor(
-                                        EditTarget(
-                                            fileId = file.fileId,
-                                            name = file.name,
-                                            rootId = file.rootId,
-                                            relPath = file.relPath,
-                                            editable = true,
-                                            capability = capability,
-                                        ),
-                                    )
+                                if (capability in com.docworkspace.app.net.EntryDto.TEXT_CAPABILITIES) {
+                                    // Editing needs the bytes on the phone. Browse has always
+                                    // downloaded before opening; a card on Home must keep the
+                                    // same promise instead of dead-ending at "Not on this phone".
+                                    scope.launch {
+                                        val existing = withContext(Dispatchers.IO) { repo.cached(file.fileId) }
+                                        val usable = existing != null && java.io.File(existing.localPath).isFile
+                                        val ready = if (usable) true else {
+                                            val result = withContext(Dispatchers.IO) {
+                                                repo.download(
+                                                    fileId = file.fileId,
+                                                    rootId = file.rootId,
+                                                    relPath = file.relPath,
+                                                    name = file.name,
+                                                    expectedSize = file.size,
+                                                    pin = false,
+                                                    onProgress = {},
+                                                )
+                                            }
+                                            if (!result.success) {
+                                                controller.setNotice(
+                                                    "Could not open",
+                                                    result.message ?: "The document could not be downloaded.",
+                                                    Tone.DANGER,
+                                                )
+                                            }
+                                            result.success
+                                        }
+                                        if (ready) {
+                                            controller.openEditor(
+                                                EditTarget(
+                                                    fileId = file.fileId,
+                                                    name = file.name,
+                                                    rootId = file.rootId,
+                                                    relPath = file.relPath,
+                                                    editable = editable,
+                                                    capability = capability,
+                                                ),
+                                            )
+                                        }
+                                    }
                                 } else {
                                     controller.openViewer(
                                         ViewerTarget(
