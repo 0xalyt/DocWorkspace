@@ -344,7 +344,13 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var detailUnavailable by remember(target.fileId) { mutableStateOf(false) }
     var openingOutside by remember(target.fileId) { mutableStateOf(false) }
     var pdfPageIndex by rememberSaveable(target.fileId) { mutableStateOf(0) }
-    var mediaPosition by rememberSaveable(target.fileId) { mutableStateOf(0) }
+    // Playback position is presentation state, not document data, so it lives
+    // in preferences: durable across sessions without touching the cache schema.
+    val mediaPositions = remember { context.getSharedPreferences("media_positions", 0) }
+    val positionKey = "pos:${target.fileId}"
+    var mediaPosition by rememberSaveable(target.fileId) {
+        mutableStateOf(mediaPositions.getInt(positionKey, 0))
+    }
     var pdfPage by remember(target.fileId) { mutableStateOf<PdfPage?>(null) }
     var pdfPageCount by remember(target.fileId) { mutableStateOf(0) }
     var pageLoading by remember(target.fileId) { mutableStateOf(false) }
@@ -955,14 +961,20 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                     source = playbackSource(localFile, streamTarget),
                     name = target.name,
                     startPosition = mediaPosition,
-                    onPosition = { mediaPosition = it },
+                    onPosition = {
+                        mediaPosition = it
+                        mediaPositions.edit().putInt(positionKey, it).apply()
+                    },
                     onError = { problem = it },
                 )
                 capability == "audio" && (localFile != null || streamTarget != null) -> AudioPlayback(
                     source = playbackSource(localFile, streamTarget),
                     name = target.name,
                     startPosition = mediaPosition,
-                    onPosition = { mediaPosition = it },
+                    onPosition = {
+                        mediaPosition = it
+                        mediaPositions.edit().putInt(positionKey, it).apply()
+                    },
                     onError = { problem = it },
                 )
             }
