@@ -220,8 +220,8 @@ private fun BrowsePathHeader(
                 .padding(start = 2.dp, end = 8.dp),
         ) {
             Text(
-                text = eyebrow.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                text = eyebrow,
+                style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Faint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
