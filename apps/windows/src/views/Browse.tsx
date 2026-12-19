@@ -722,7 +722,9 @@ function ArchiveDialog({
           <div className="archive-list" role="list" aria-label="Archive contents">
             {state.entries.map((item) => (
               <div className="archive-row" role="listitem" key={item.path}>
-                <Icon name={item.is_dir ? 'folder' : 'file'} size={15} />
+                <span className={`tint-${typeVisualFor(item.path, '', item.is_dir).family} archive-row-icon`} aria-hidden>
+                  <Icon name={typeVisualFor(item.path, '', item.is_dir).icon} size={15} />
+                </span>
                 {item.is_dir ? (
                   <span className="archive-row-path" title={item.path}>
                     {item.path}
