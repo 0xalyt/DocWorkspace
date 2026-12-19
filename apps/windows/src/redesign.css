@@ -360,9 +360,8 @@ h1 {
 }
 
 .pair-hand {
-  background: var(--surface-2);
-  border-color: var(--line);
-  border-radius: 10px;
+  background: transparent;
+  border-radius: 0;
 }
 
 .qr-frame {
