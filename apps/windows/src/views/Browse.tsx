@@ -264,6 +264,40 @@ function RowVisual({ entry }: { entry: Entry }) {
   );
 }
 
+/**
+ * The grid-face of a document: a large derived thumbnail for images, or the
+ * family's tinted tile at reading distance. The tile is not decoration — in a
+ * grid it is the only type signal the card has, so it carries the family
+ * color the row glyph carries in the list. Loads lazily for the same reason
+ * rows do; failure is the quiet tile, never a broken frame.
+ */
+function GridVisual({ entry }: { entry: Entry }) {
+  const element = useRef<HTMLSpanElement>(null);
+  const [nearViewport, setNearViewport] = useState(false);
+  const thumbnail = useImageThumbnail(entry, nearViewport, 384);
+
+  useEffect(() => {
+    const node = element.current;
+    if (!node || entry.capability !== 'image' || entry.missing) return;
+    return observeRow(node, () => setNearViewport(true));
+  }, [entry.capability, entry.missing]);
+
+  const isImage = entry.kind === 'file' && entry.capability === 'image';
+  const visual = typeVisualFor(entry.name, entry.capability, entry.kind === 'folder');
+  if (isImage && thumbnail) {
+    return (
+      <span ref={element} className="doc-card-face has-thumb" aria-hidden>
+        <img src={thumbnail.url} alt="" aria-hidden />
+      </span>
+    );
+  }
+  return (
+    <span ref={element} className={`doc-card-face tile-${visual.family}`} aria-hidden>
+      <Icon name={visual.icon} size={38} strokeWidth={1.4} />
+    </span>
+  );
+}
+
 /** A sharper derived preview in details, using the same verification/cache pipeline. */
 function DetailsImagePreview({ entry }: { entry: Entry }) {
   const thumbnail = useImageThumbnail(entry, true, 384);
@@ -1117,6 +1151,24 @@ export function Browse({
   const [sort, setSort] = useState<SortKey>('name');
   const [filter, setFilter] = useState<FilterKey>('all');
   const [selected, setSelected] = useState<string[]>([]);
+  // List or grid: the user's spatial preference for this screen, remembered
+  // across sessions. Grid is how visual collections want to be seen; list is
+  // how dense working sets want to be scanned.
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>(() => {
+    try {
+      return localStorage.getItem('dw-view-mode') === 'grid' ? 'grid' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  const chooseViewMode = useCallback((mode: 'list' | 'grid') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('dw-view-mode', mode);
+    } catch {
+      /* private mode: the preference simply does not persist */
+    }
+  }, []);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [primary, setPrimary] = useState<string | null>(null);
   /* Selection alone must not reshuffle the workspace. Details opens from its
@@ -2577,6 +2629,24 @@ export function Browse({
               onClick={() => setReloadKey((value) => value + 1)}
               disabled={loading}
             />
+            <span className="view-switch" role="group" aria-label="View as">
+              <IconButton
+                icon="list"
+                label="View as a list"
+                title="List view"
+                small
+                pressed={viewMode === 'list'}
+                onClick={() => chooseViewMode('list')}
+              />
+              <IconButton
+                icon="grid"
+                label="View as a grid"
+                title="Grid view"
+                small
+                pressed={viewMode === 'grid'}
+                onClick={() => chooseViewMode('grid')}
+              />
+            </span>
             <IconButton
               icon="info"
               label={showDetails ? 'Hide details pane' : 'Show details pane'}
@@ -2980,6 +3050,57 @@ export function Browse({
                 ? 'Try a different word or type, or clear the filters to see everything here.'
                 : 'Documents added here are indexed automatically. Hidden files and dependency folders are skipped.'}
             </Empty>
+          ) : viewMode === 'grid' ? (
+            <div className="doc-grid" role="list" aria-label={shareSearching ? "Documents in this share" : "Documents in this folder"}>
+              {visible.map((entry, index) => {
+                const isSelected = selectedSet.has(entry.rel_path);
+                return (
+                  <button
+                    key={entry.rel_path}
+                    role="listitem"
+                    data-row-path={entry.rel_path}
+                    className={`doc-card ${isSelected ? 'is-selected' : ''} ${dropTarget === `folder:${entry.rel_path}` ? 'drop-target' : ''}`}
+                    draggable={editableRoot && !entry.missing}
+                    onDragStart={(event) => startEntryDrag(entry, isSelected, event)}
+                    onDragEnd={endEntryDrag}
+                    {...(entry.kind === 'folder' ? dropPropsFor(`folder:${entry.rel_path}`, entry.rel_path) : {})}
+                    onClick={(event) => selectRow(entry, index, event)}
+                    onDoubleClick={() => void openEntry(entry)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      openMenu(entry, event.clientX, event.clientY);
+                    }}
+                    onKeyDown={(event) => {
+                      if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
+                        event.preventDefault();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        openMenu(entry, rect.left + 24, rect.top + 18);
+                        return;
+                      }
+                      onRowKey(event, index);
+                    }}
+                    aria-selected={isSelected}
+                    aria-label={`${entry.name}${shareSearching && parentOf(entry.rel_path) ? `, in ${parentOf(entry.rel_path)}` : ''}, ${kindLabel(entry)}${isSelected ? ', selected' : ''}`}
+                    title={shareSearching ? `${entry.rel_path} · double-click or press Enter to open` : 'Double-click or press Enter to open · Right-click for actions'}
+                  >
+                    <GridVisual entry={entry} />
+                    <span className="doc-card-name">{entry.name}</span>
+                    <span className="doc-card-sub">
+                      {entry.missing ? (
+                        <span className="warn-text">Missing · open to restore</span>
+                      ) : entry.kind === 'file' && !entry.file_id ? (
+                        'Indexing…'
+                      ) : (
+                        <>
+                          {kindLabel(entry)}
+                          {entry.kind === 'file' ? ` · ${formatBytes(entry.size)}` : ''}
+                        </>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           ) : (
             <div role="table" aria-label={shareSearching ? "Documents in this share" : "Documents in this folder"} aria-rowcount={visible.length}>
               <div className="doc-head" role="row">
