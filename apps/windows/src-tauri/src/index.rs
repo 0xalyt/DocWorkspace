@@ -3099,6 +3099,7 @@ pub fn list_files_flat_after(
     Ok(files)
 }
 
+#[derive(Clone)]
 pub struct FileRow {
     pub id: String,
     pub root_id: String,

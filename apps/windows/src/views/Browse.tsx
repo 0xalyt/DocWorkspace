@@ -509,27 +509,26 @@ function MediaPlayerDialog({
     let objectUrl: string | null = null;
     setState({ phase: 'loading' });
     if (!entry.file_id) return;
-    api
-      .readMedia(entry.file_id)
-      .then((result) => {
+    (async () => {
+      try {
+        const info = await api.readMediaInfo(entry.file_id as string);
         if (cancelled) return;
-        if (result.status === 'too_large') {
-          setState({ phase: 'too_large', size: result.size ?? entry.size });
+        if (info.status === 'too_large') {
+          setState({ phase: 'too_large', size: info.size ?? entry.size });
           return;
         }
-        if (result.status !== 'ready' || !result.base64 || !result.mime) {
+        if (info.status !== 'ready' || !info.mime) {
           setState({ phase: 'failed', message: 'The file could not be read for playback.' });
           return;
         }
-        const binary = atob(result.base64);
-        const bytes = new Uint8Array(binary.length);
-        for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-        objectUrl = URL.createObjectURL(new Blob([bytes], { type: result.mime }));
+        const bytes = await api.readMediaBytes(entry.file_id as string);
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(new Blob([bytes], { type: info.mime }));
         setState({ phase: 'ready', url: objectUrl });
-      })
-      .catch((error) => {
+      } catch (error) {
         if (!cancelled) setState({ phase: 'failed', message: api.errorText(error) });
-      });
+      }
+    })();
     return () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
