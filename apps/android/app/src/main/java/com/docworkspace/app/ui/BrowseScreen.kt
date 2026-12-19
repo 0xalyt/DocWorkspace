@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,6 +33,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -333,6 +339,145 @@ private fun BrowseHeaderActions(
 }
 
 @Composable
+private fun rememberEntryThumb(entry: EntryDto, repo: Repository): Bitmap? {
+    val capability = Capabilities.resolve(entry.capability, entry.name)
+    val fileId = entry.fileId
+    val canThumb = !entry.isDir && !entry.missing && capability == "image" && fileId != null && entry.rev > 0
+    val bitmap by produceState<Bitmap?>(initialValue = null, fileId, entry.rev, canThumb) {
+        if (!canThumb || fileId == null) return@produceState
+        val key = ThumbnailMemory.key(fileId, entry.rev)
+        ThumbnailMemory.get(key)?.let {
+            value = it
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            val cached = repo.cached(fileId)
+            val local = cached
+                ?.takeIf { it.rev == entry.rev && it.size >= 0 }
+                ?.localPath
+                ?.let { path -> java.io.File(path) }
+            var decodedBitmap: Bitmap? = null
+            if (local != null && cached != null && local.isFile && local.length() == cached.size) {
+                val intact = cached.localSha256.length == 64 && local.inputStream().use { input -> CopyIntegrity.hash(input) }.equals(cached.localSha256, ignoreCase = true)
+                if (intact) decodedBitmap = decodeSampledBitmap(local, 192)
+            }
+            if (decodedBitmap == null) {
+                val file = repo.thumbnailFile(fileId, entry.rev)
+                decodedBitmap = file?.let { thumbFile ->
+                    val decoded = BitmapFactory.decodeFile(thumbFile.absolutePath)
+                    if (decoded == null) thumbFile.delete()
+                    decoded
+                }
+            }
+            decodedBitmap
+        }
+        if (decoded != null) {
+            ThumbnailMemory.put(key, decoded)
+            value = decoded
+        }
+    }
+    return bitmap
+}
+
+/**
+ * A document as a face, not a row: the grid answer. Images paint their real
+ * derived thumbnail; everything else wears its family tile at reading
+ * distance. Cards stay unboxed until pressed or selected — chrome that is
+ * always on means nothing.
+ */
+@Composable
+private fun BrowseCard(
+    entry: EntryDto,
+    repo: Repository,
+    state: DocState?,
+    offlinePrepared: Boolean,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    val capability = Capabilities.resolve(entry.capability, entry.name)
+    val thumb = rememberEntryThumb(entry, repo)
+    val face = fileTypeFace(entry.name, capability, entry.isDir)
+    val dark = (0.2126f * DocColors.Background.red + 0.7152f * DocColors.Background.green + 0.0722f * DocColors.Background.blue) < 0.35f
+    Column(
+        Modifier
+            .padding(3.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) DocColors.AccentSoft else androidx.compose.ui.graphics.Color.Transparent)
+            .pressable(
+                label = if (selectionMode) "Select ${entry.name}" else "Open ${entry.name}",
+                onLongClick = onDetails,
+                onClick = onClick,
+            )
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (thumb != null) DocColors.Subtle
+                    else androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                DocIcon(
+                    kind = if (entry.isDir) DocIconKind.Folder else fileIcon(capability),
+                    tint = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg),
+                    size = 34.dp,
+                    strokeWidth = 1.5f,
+                )
+            }
+            if (offlinePrepared) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(16.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(DocColors.Background),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DocIcon(DocIconKind.Check, DocColors.Accent, size = 10.dp, strokeWidth = 2f)
+                }
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            breakingName(entry.name),
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Foreground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Spacer(Modifier.height(1.dp))
+        Text(
+            when {
+                entry.missing -> "Missing · open to restore"
+                entry.isDir -> "Folder"
+                else -> Capabilities.label(capability) + " · " + StoragePolicy.formatBytes(entry.size)
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (entry.missing) DocColors.Warning else DocColors.Faint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun BrowseVisual(entry: EntryDto, repo: Repository) {
     val capability = Capabilities.resolve(entry.capability, entry.name)
     val fileId = entry.fileId
@@ -451,7 +596,13 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
     var loadedLocation by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingScrollRestore by remember { mutableStateOf<ScrollRestore?>(null) }
     val seenListingPaths = remember { mutableSetOf<String>() }
-    val folderListState = rememberLazyListState()
+    val folderListState = rememberLazyGridState()
+    // List or grid: the person's spatial preference for every folder, remembered
+    // on the device. Grid is how visual collections want to be seen; list is how
+    // dense working sets want to be scanned.
+    val browseViewContext = LocalContext.current
+    val browseViewPrefs = remember { browseViewContext.getSharedPreferences("docworkspace", android.content.Context.MODE_PRIVATE) }
+    var gridMode by remember { mutableStateOf(browseViewPrefs.getBoolean("browse_grid", false)) }
     // One generation per requested folder load. A slow answer for the folder
     // the person just left must never overwrite the folder they are looking
     // at now, which is how a deleted row used to reappear after a refresh.
@@ -2710,13 +2861,14 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         .fillMaxSize()
                         .nestedScroll(pullState.nestedScrollConnection),
                 ) {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 118.dp),
+                    modifier = Modifier.fillMaxSize(),
                     state = folderListState,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                 if (pendingCreates.isNotEmpty()) {
-                    item(key = "pending-header") {
+                    item(key = "pending-header", span = { GridItemSpan(maxLineSpan) }) {
                         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
                             SectionLabel("Being created")
                             Text(
@@ -2727,7 +2879,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             )
                         }
                     }
-                    items(pendingCreates, key = { "pending-${it.opId}" }) { op ->
+                    items(pendingCreates, key = { "pending-${it.opId}" }, span = { GridItemSpan(maxLineSpan) }) { op ->
                         PendingCreateRow(
                             op = op,
                             destination = com.docworkspace.app.core.PendingCreate.destination(
@@ -2752,7 +2904,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     }
                 }
                 if (shareSearchActive) {
-                    item(key = "share-search-status") {
+                    item(key = "share-search-status", span = { GridItemSpan(maxLineSpan) }) {
                         ShareSearchStatus(
                             loading = shareContentLoading || (activeContentSearch == null && shareContentError == null && (shareInventoryLoading || (shareInventory == null && shareInventoryError == null))),
                             error = if (activeContentSearch == null) shareInventoryError else null,
@@ -2774,7 +2926,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         )
                     }
                 }
-                if (!singleFileRoot) item(key = "count") {
+                if (!singleFileRoot) item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -2809,14 +2961,40 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = DocColors.Faint,
+                            modifier = Modifier.weight(1f),
                         )
+                        // The view switch lives where the list begins: it is a
+                        // property of what is below it, not of the folder.
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(DocRadii.sm))
+                                .background(if (gridMode) DocColors.AccentSoft else androidx.compose.ui.graphics.Color.Transparent)
+                                .semantics {
+                                    contentDescription = if (gridMode) "Show as a list" else "Show as a grid"
+                                }
+                                .pressable(
+                                    label = if (gridMode) "Show as a list" else "Show as a grid",
+                                    onClick = {
+                                        gridMode = !gridMode
+                                        browseViewPrefs.edit().putBoolean("browse_grid", gridMode).apply()
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DocIcon(
+                                if (gridMode) DocIconKind.ListView else DocIconKind.GridView,
+                                if (gridMode) DocColors.Accent else DocColors.Faint,
+                                size = 16.dp,
+                            )
+                        }
                     }
                 }
                 if (singleFileRoot) {
                     val owner = currentRoot
                     val only = visibleEntries.firstOrNull()
                     if (owner != null) {
-                        item(key = "single-file") {
+                        item(key = "single-file", span = { GridItemSpan(maxLineSpan) }) {
                             SingleFileShare(
                                 root = owner,
                                 entry = only,
@@ -2839,49 +3017,67 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                             )
                         }
                     }
-                } else items(presentEntries, key = { it.relPath + it.name }) { entry ->
+                } else items(
+                    presentEntries,
+                    key = { it.relPath + it.name },
+                    span = { if (gridMode) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
+                ) { entry ->
                     val fileId = entry.fileId
                     val state = fileId?.let { states[it] }
                     val downloadFraction = fileId?.let { progress[it] }
                     val uploadFraction = fileId?.let { replacementUploadProgress[it] }
                     val fraction = downloadFraction ?: uploadFraction
-                    BrowseRow(
-                        entry = entry,
-                        repo = repo,
-                        state = state,
-                        offlinePrepared = fileId?.let { offlinePreparedById[it] } == true,
-                        fraction = fraction,
-                        fractionIsUpload = downloadFraction == null && uploadFraction != null,
-                        restoring = fileId != null && restoringMissing.contains(fileId),
-                        location = if (shareSearchActive) entry.relPath else null,
-                        selected = entry.relPath in selectedPaths,
-                        selectionMode = selectionMode,
-                        onToggleSelect = { toggleSelection(entry) },
-                        onClick = {
-                            if (selectionMode && !entry.missing) {
-                                toggleSelection(entry)
-                            } else if (entry.isDir) {
-                                // A row tap is a decision to browse that folder. Keeping
-                                // the old folder's query active would hide its contents
-                                // behind a filter the person cannot see anymore.
-                                query = ""
-                                typeFilter = "all"
-                                path = path + entry.name
-                                rootId?.let { loadDir(it, path.joinToString("/")) }
-                            } else {
-                                open(entry, imageSequenceEntries = visibleImageEntries)
-                            }
-                        },
-                        onKeep = { pendingKeep = entry },
-                        onDetails = { openDetails(entry) },
-                    )
-                    DividerLine(insetStart = if (selectionMode) 98 else 66)
+                    val openEntry: () -> Unit = {
+                        if (selectionMode && !entry.missing) {
+                            toggleSelection(entry)
+                        } else if (entry.isDir) {
+                            // A row tap is a decision to browse that folder. Keeping
+                            // the old folder's query active would hide its contents
+                            // behind a filter the person cannot see anymore.
+                            query = ""
+                            typeFilter = "all"
+                            path = path + entry.name
+                            rootId?.let { loadDir(it, path.joinToString("/")) }
+                        } else {
+                            open(entry, imageSequenceEntries = visibleImageEntries)
+                        }
+                    }
+                    if (gridMode) {
+                        BrowseCard(
+                            entry = entry,
+                            repo = repo,
+                            state = state,
+                            offlinePrepared = fileId?.let { offlinePreparedById[it] } == true,
+                            selected = entry.relPath in selectedPaths,
+                            selectionMode = selectionMode,
+                            onClick = openEntry,
+                            onDetails = { openDetails(entry) },
+                        )
+                    } else {
+                        BrowseRow(
+                            entry = entry,
+                            repo = repo,
+                            state = state,
+                            offlinePrepared = fileId?.let { offlinePreparedById[it] } == true,
+                            fraction = fraction,
+                            fractionIsUpload = downloadFraction == null && uploadFraction != null,
+                            restoring = fileId != null && restoringMissing.contains(fileId),
+                            location = if (shareSearchActive) entry.relPath else null,
+                            selected = entry.relPath in selectedPaths,
+                            selectionMode = selectionMode,
+                            onToggleSelect = { toggleSelection(entry) },
+                            onClick = openEntry,
+                            onKeep = { pendingKeep = entry },
+                            onDetails = { openDetails(entry) },
+                        )
+                        DividerLine(insetStart = if (selectionMode) 98 else 66)
+                    }
                 }
                 if (missingEntries.isNotEmpty()) {
                     // One compact notice instead of a paragraph. It is a fact
                     // about the PC, not a row, so it sits in its own tinted box
                     // and the count stays the loudest thing in it.
-                    item(key = "missing-summary") {
+                    item(key = "missing-summary", span = { GridItemSpan(maxLineSpan) }) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -2921,7 +3117,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         }
                     }
                     if (showMissing) {
-                        items(missingEntries, key = { "missing-" + it.relPath + it.name }) { entry ->
+                        items(missingEntries, key = { "missing-" + it.relPath + it.name }, span = { GridItemSpan(maxLineSpan) }) { entry ->
                             BrowseRow(
                                 entry = entry,
                                 repo = repo,
@@ -2939,7 +3135,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     }
                 }
                 if (!listingComplete && entries.isNotEmpty()) {
-                    item(key = "listing-progress") {
+                    item(key = "listing-progress", span = { GridItemSpan(maxLineSpan) }) {
                         val pageFailure = continuationError
                         Column(
                             Modifier
@@ -2979,7 +3175,7 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         }
                     }
                 }
-                item(key = "footer") { Spacer(Modifier.height(12.dp)) }
+                item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(12.dp)) }
                 }
                 if (pullState.isRefreshing || pullState.progress > 0f) {
                     PullToRefreshContainer(

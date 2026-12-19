@@ -49,6 +49,8 @@ enum class DocIconKind {
     MediaVideo,
     MediaPlay,
     MediaPause,
+    GridView,
+    ListView,
     Pen,
     Copy,
     Download,
@@ -97,6 +99,30 @@ fun DocIcon(
                     close()
                 }
                 drawPath(p, tint, style = stroke)
+            }
+            DocIconKind.GridView -> {
+                val cells = listOf(
+                    Pair(4f, 4f), Pair(13f, 4f), Pair(4f, 13f), Pair(13f, 13f),
+                )
+                for ((cx, cy) in cells) {
+                    val p = path {
+                        moveTo(cx * s, cy * s)
+                        lineTo((cx + 7f) * s, cy * s)
+                        lineTo((cx + 7f) * s, (cy + 7f) * s)
+                        lineTo(cx * s, (cy + 7f) * s)
+                        close()
+                    }
+                    drawPath(p, tint, style = stroke)
+                }
+            }
+            DocIconKind.ListView -> {
+                for (cy in listOf(6f, 12f, 18f)) {
+                    val p = path {
+                        moveTo(4f * s, cy * s)
+                        lineTo(20f * s, cy * s)
+                    }
+                    drawPath(p, tint, style = stroke)
+                }
             }
 
             DocIconKind.Document -> {
