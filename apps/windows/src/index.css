@@ -4201,3 +4201,50 @@ main {
   max-width: 27ch;
   color: #4c5560;
 }
+
+.media-player-stage {
+  display: grid;
+  place-items: center;
+  margin-top: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #171512;
+}
+
+.media-player-stage.is-video {
+  height: 62vh;
+  max-height: 620px;
+}
+
+.media-player-stage video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: 620px;
+  object-fit: contain;
+}
+
+.media-player-stage.is-audio {
+  background: var(--canvas);
+  padding: 34px 22px;
+}
+
+.media-audio-face {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: min(460px, 82vw);
+  color: var(--ink-soft);
+}
+
+.media-audio-face .media-audio-name {
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+  text-align: center;
+}
+
+.media-audio-face audio {
+  width: 100%;
+}

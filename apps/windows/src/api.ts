@@ -125,6 +125,10 @@ export const deleteEntry = (rootId: string, relPath: string) =>
 export const imageThumbnail = (fileId: string, edge = 192) =>
   invoke<ImageThumbnail>('image_thumbnail', { fileId, edge });
 
+/** Original media bytes for in-window playback, capped host-side. */
+export const readMedia = (fileId: string) =>
+  invoke<{ status: string; mime?: string; base64?: string; size?: number }>('read_media', { fileId });
+
 export const readDocument = (fileId: string) =>
   invoke<DocumentView>('read_document', { fileId });
 export const saveDocument = (fileId: string, content: string, baseRev: number) =>
