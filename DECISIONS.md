@@ -1757,3 +1757,18 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Never silently discard a hash-mismatch result when an ordinary metadata refresh runs.
 - A successful download-again repair clears that row's prior deep-damage evidence only after replacement bytes are verified and committed.
 - Legacy rows without a SHA-256 must be reported as unproven, never treated as byte-verified.
+---
+
+## A-88 — Backup assurance may travel to Android, but backup control stays asynchronous and sanitized
+
+**Decision.** A paired Android device may read host-wide automatic-backup state and ask the PC to start an already-configured backup. The PC never holds the request open for the copy, never exposes absolute backup paths, and never treats a started job as a completed backup. Android shows only the current truthful state and refreshes it until running becomes success or failure.
+
+**Why.** Backup protection is part of the connected workspace, but copying a workspace can take minutes. A synchronous remote action would look frozen or falsely imply completion, while host paths and raw filesystem errors are not useful phone-facing data.
+
+**Rules.**
+
+- Backup-start requests must come from a device allowed to edit at least one active share and must preflight configuration before claiming the single backup runner.
+- Scheduler and phone-requested backups share the same atomic runner claim.
+- Backup status responses expose folder/backup names, counts, timestamps and redacted failure reasons, never absolute host paths.
+- Android must distinguish running, verified success, paused, unconfigured and failed states; a started backup is not a verified backup.
+- FTS5 integrity validation must run on a disposable writable copy; the backup artifact itself must never gain verifier writes or WAL/SHM sidecars.

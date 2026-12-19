@@ -759,6 +759,62 @@ class Repository(
         return result
     }
 
+    /** Current host-wide automatic-backup evidence, without absolute PC paths. */
+    suspend fun backupState(): Result<com.docworkspace.app.net.BackupStateDto> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(withRoute { client -> client.backupState() })
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (error is ApiException && error.code == 404) {
+                Result.failure(
+                    HostFailure(
+                        kind = FailureKind.SERVER,
+                        title = "Update the PC to see backup state",
+                        detail = "This PC answers files and sync, but it does not know the backup-state request yet.",
+                        action = "Update DocWorkspace on the PC, then check again.",
+                        canRetry = false,
+                    ),
+                )
+            } else {
+                Result.failure(HostFailure.from(error))
+            }
+        }
+    }
+
+    /** Ask the PC to start its already-configured backup; completion arrives through later state reads. */
+    suspend fun runBackupNow(): Result<com.docworkspace.app.net.BackupStateDto> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(withRoute { client -> client.runBackupNow() })
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (error is ApiException && error.code == 400 && error.body.contains("BACKUP_NOT_READY")) {
+                Result.failure(
+                    HostFailure(
+                        kind = FailureKind.ACCESS,
+                        title = "Backup did not start",
+                        detail = "The PC says automatic backups are paused, missing a folder, or already running.",
+                        action = "Check the backup settings on the PC, or refresh the state here.",
+                        canRetry = true,
+                    ),
+                )
+            } else if (error is ApiException && error.code == 403 && error.body.contains("READ_ONLY")) {
+                Result.failure(
+                    HostFailure(
+                        kind = FailureKind.ACCESS,
+                        title = "This phone cannot start backups",
+                        detail = "The PC allows this phone to read files, but not to start backup work.",
+                        action = "Start the backup on the PC, or use a device allowed to edit the workspace.",
+                        canRetry = false,
+                    ),
+                )
+            } else {
+                Result.failure(HostFailure.from(error))
+            }
+        }
+    }
+
     /** Last share metadata the PC confirmed; used only to preserve offline intent. */
     suspend fun cachedShares(): List<RootDto> = withContext(Dispatchers.IO) {
         db.shareDao().all().map {

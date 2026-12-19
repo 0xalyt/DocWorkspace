@@ -2,6 +2,7 @@ package com.docworkspace.app
 
 import com.docworkspace.app.net.ApiContractException
 import com.docworkspace.app.net.ApiException
+import com.docworkspace.app.net.BackupStateDto
 import com.docworkspace.app.net.BatchContentResponse
 import com.docworkspace.app.net.ApiJson
 import com.docworkspace.app.net.DeletedRecoveryResponse
@@ -64,6 +65,26 @@ class HostContractTest {
         return HostFailure.from(error)
     }
 
+
+    @Test
+    fun backupStateContractParsesSanitizedHostEvidence() {
+        val state = ApiJson.decode(
+            "/v1/backup/state",
+            """{"enabled":true,"configured":true,"directory_name":"Backups","interval_hours":24,"retention_count":3,"running":false,"next_due_at":2000,"last_attempt_at":1000,"last_success_at":900,"last_error_at":0,"last_error":null,"last_warning":"old backup could not be removed","last_backup_name":"DocWorkspace-backup-test","last_bytes":128,"documents":2,"versions":3,"settings_error":null}""",
+            gson,
+            BackupStateDto::class.java,
+        )
+
+        assertTrue(state.enabled)
+        assertTrue(state.configured)
+        assertEquals("Backups", state.directoryName)
+        assertEquals(2000L, state.nextDueAt)
+        assertEquals(900L, state.lastSuccessAt)
+        assertEquals("old backup could not be removed", state.lastWarning)
+        assertEquals(2L, state.documents)
+        assertEquals(3L, state.versions)
+        assertNull(state.settingsError)
+    }
 
     @Test
     fun batchContentResponseParsesMembersIndependently() {
