@@ -583,6 +583,7 @@ private fun RecentCard(
         isImage = capability == "image",
         missing = entry.hostDeleted,
         repo = repo,
+        edge = 384,
     )
     val face = fileTypeFace(entry.name, capability, isDir = false)
     val dark = (0.2126f * DocColors.Background.red + 0.7152f * DocColors.Background.green + 0.0722f * DocColors.Background.blue) < 0.35f
