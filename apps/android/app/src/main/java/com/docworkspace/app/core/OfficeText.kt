@@ -23,7 +23,19 @@ object OfficeText {
     /** Zip bomb guard: refuse archives claiming extreme compression. */
     private const val MAX_TOTAL_UNCOMPRESSED = 256L * 1024 * 1024
 
-    data class Extraction(val text: String, val truncated: Boolean)
+    data class Extraction(val text: String, val truncated: Boolean, val structure: String = "")
+
+    /** Same contract as the host extractor: `line:level` pairs for headings. */
+    private fun encodeMarks(marks: List<Pair<Int, Int>>): String =
+        marks.joinToString(",") { (line, level) -> "$line:$level" }
+
+    private fun headingLevel(value: String): Int? {
+        val lower = value.lowercase().replace(" ", "")
+        if (lower == "title") return 1
+        val rest = lower.removePrefix("heading")
+        val level = rest.toIntOrNull() ?: return null
+        return if (level in 1..6) minOf(level, 3) else null
+    }
 
     /** Extracts presentation text, or null when the file cannot be read as
      * the format its extension claims. */
@@ -95,6 +107,9 @@ object OfficeText {
 
     private fun extractDocx(zip: ZipFile): Extraction? {
         val writer = Writer()
+        val marks = mutableListOf<Pair<Int, Int>>()
+        var lineIndex = 0
+        var paragraphLevel: Int? = null
         val found = readPart(zip, "word/document.xml") { parser ->
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
@@ -104,7 +119,21 @@ object OfficeText {
                             if (parser.next() == XmlPullParser.TEXT) writer.append(parser.text)
                         }
                         "tab" -> writer.append(" ")
-                        "br", "cr" -> writer.newline()
+                        "br", "cr" -> {
+                            writer.newline()
+                            lineIndex++
+                        }
+                        "pStyle" -> {
+                            // The attribute is namespaced (`w:val`); match by
+                            // local name exactly as the host extractor does.
+                            var value: String? = null
+                            for (i in 0 until parser.attributeCount) {
+                                if (parser.getAttributeName(i).substringAfterLast(':') == "val") {
+                                    value = parser.getAttributeValue(i)
+                                }
+                            }
+                            if (value != null) paragraphLevel = headingLevel(value)
+                        }
                         "p" -> {
                             // Paragraph boundary; <w:t> inside still emits text after this.
                         }
@@ -112,13 +141,20 @@ object OfficeText {
                 } else if (event == XmlPullParser.END_TAG &&
                     parser.name.substringAfterLast(':') == "p"
                 ) {
+                    paragraphLevel?.let { marks += lineIndex to it }
+                    paragraphLevel = null
                     writer.newline()
+                    lineIndex++
                 }
                 event = parser.next()
             }
         }
         if (!found) return null
-        return Extraction(writer.out.toString().trimTrailingBlankLines(), writer.truncated)
+        return Extraction(
+            writer.out.toString().trimTrailingBlankLines(),
+            writer.truncated,
+            encodeMarks(marks),
+        )
     }
 
     // ---- PowerPoint: ppt/slides/slideN.xml — text in <a:t>, slide order ----
@@ -135,6 +171,11 @@ object OfficeText {
         for ((index, name) in slideNames.withIndex()) {
             if (writer.truncated) break
             if (index > 0) writer.newline()
+            // Same caption contract as the host: the section marker readers
+            // already know from workbooks, so a pinned deck reads slide by
+            // slide offline exactly as it does online.
+            writer.append("\u0001Slide ${index + 1}")
+            writer.newline()
             var slideHasText = false
             readPart(zip, name) { parser ->
                 var event = parser.eventType
