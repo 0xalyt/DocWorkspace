@@ -236,7 +236,7 @@ fun HomeScreen(controller: AppController) {
             // failures the headline does not already represent.
             if (failedIssues.isNotEmpty()) {
                 SectionLabel("Needs you")
-                CardSurface(padding = 0) {
+                CardSurface(padding = 0, flat = true) {
                     Column {
                         failedIssues.take(2).forEachIndexed { index, issue ->
                             if (index > 0) DividerLine(insetStart = 16)
@@ -268,13 +268,13 @@ fun HomeScreen(controller: AppController) {
 
             if (loading || recents.isNotEmpty()) SectionLabel("Continue")
             if (loading) {
-                CardSurface(padding = 0) {
+                CardSurface(padding = 0, flat = true) {
                     HomeRecentSkeleton()
                 }
             } else if (recents.isEmpty()) {
                 // One row, one destination. A second big button here competed
                 // with the one in the state card above.
-                CardSurface(padding = 16, onClick = { controller.selectTab(Tab.BROWSE) }) {
+                CardSurface(padding = 16, flat = true, onClick = { controller.selectTab(Tab.BROWSE) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier
@@ -303,7 +303,7 @@ fun HomeScreen(controller: AppController) {
                     }
                 }
             } else {
-                CardSurface(padding = 0) {
+                CardSurface(padding = 0, flat = true) {
                     Column {
                         recents.forEachIndexed { index, entry ->
                             if (index > 0) DividerLine(insetStart = 58)
@@ -320,7 +320,7 @@ fun HomeScreen(controller: AppController) {
 
             SectionLabel("Workspace")
             if (loading) {
-                CardSurface(padding = 0) {
+                CardSurface(padding = 0, flat = true) {
                     HomeWorkspaceSkeleton()
                 }
             } else {
@@ -334,22 +334,6 @@ fun HomeScreen(controller: AppController) {
                 )
             }
 
-            Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                DocIcon(DocIconKind.Shield, DocColors.Faint, size = 14.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Your PC is the original. This phone keeps copies and edits until the PC confirms them. " +
-                        "No DocWorkspace account or cloud copy.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DocColors.Faint,
-                )
-            }
             Spacer(Modifier.height(10.dp))
         }
         }
@@ -510,7 +494,7 @@ private fun HomeStatusLine(
 
 @Composable
 private fun SetupFolderCard(onRefresh: () -> Unit, onOpenFiles: () -> Unit) {
-    CardSurface(padding = 16) {
+    CardSurface(padding = 16, flat = true) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -581,20 +565,17 @@ private fun RecentRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val capability = Capabilities.forName(entry.name)
-        val (glyph, glyphTint, glyphBg) = when (capability) {
-            "pdf" -> Triple(DocIconKind.Pdf, DocColors.Danger, DocColors.DangerSoft)
-            "image" -> Triple(DocIconKind.Image, DocColors.Success, DocColors.SuccessSoft)
-            "json", "xml" -> Triple(DocIconKind.Code, DocColors.Info, DocColors.InfoSoft)
-            else -> Triple(fileIcon(capability), DocColors.Muted, DocColors.Subtle)
+        val (glyph, glyphTint) = when (capability) {
+            "pdf" -> Pair(DocIconKind.Pdf, DocColors.Danger)
+            "image" -> Pair(DocIconKind.Image, DocColors.Success)
+            "json", "xml" -> Pair(DocIconKind.Code, DocColors.Info)
+            else -> Pair(fileIcon(capability), DocColors.Muted)
         }
         Box(
-            Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(DocRadii.sm))
-                .background(glyphBg),
+            Modifier.size(36.dp),
             contentAlignment = Alignment.Center,
         ) {
-            DocIcon(glyph, glyphTint, size = 16.dp, strokeWidth = 1.8f)
+            DocIcon(glyph, glyphTint, size = 20.dp, strokeWidth = 1.8f)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -653,7 +634,7 @@ private fun WorkspaceAccessPanel(
         offlineFacts.joinToString(" · ")
     }
 
-    CardSurface(padding = 0) {
+    CardSurface(padding = 0, flat = true) {
         Column {
             WorkspaceRow(
                 icon = DocIconKind.Folder,
@@ -688,13 +669,10 @@ private fun WorkspaceRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(DocColors.Subtle),
+            Modifier.size(32.dp),
             contentAlignment = Alignment.Center,
         ) {
-            DocIcon(icon, DocColors.Muted, size = 16.dp)
+            DocIcon(icon, DocColors.Muted, size = 18.dp)
         }
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
