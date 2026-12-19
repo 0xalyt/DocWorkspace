@@ -1,10 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="256" viewBox="0 0 1024 256">
-  <svg x="18" y="18" width="220" height="220" viewBox="0 0 108 108"><rect width="108" height="108" rx="24" fill="#17202E"/><g transform="translate(0.000 0.000) scale(1.0)">
-  <path d="M36 17h6a7 7 0 0 1 7 7v60a7 7 0 0 1-7 7h-6a7 7 0 0 1-7-7V24a7 7 0 0 1 7-7z" fill="#FFFEFA"/>
-  <path d="M53 17h7c17 0 29 15 29 37s-12 37-29 37h-7V75h7c8 0 13-8 13-21s-5-21-13-21h-7z" fill="#2F5D8A"/>
-</g></svg>
+  <svg x="18" y="18" width="220" height="220" viewBox="0 0 108 108"><rect width="108" height="108" rx="24" fill="#17202E"/><path d="M24.75 6.75h45a18 18 0 0 1 18 18v31.5H56.25v31.5H24.75a18 18 0 0 1-18-18V24.75a18 18 0 0 1 18-18z" fill="#FFFEFA"/><rect x="60.75" y="60.75" width="40.5" height="40.5" rx="9" fill="#2F5D8A"/></svg>
   <text x="278" y="138" font-family="Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
         font-size="92" font-weight="650" letter-spacing="-3" fill="#17202E">DocWorkspace</text>
   <text x="282" y="184" font-family="Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
-        font-size="28" font-weight="500" letter-spacing="0.2" fill="#5A6473">Your PC, within reach</text>
+        font-size="34" letter-spacing="1" fill="#5C6470">Your files, within reach</text>
 </svg>
