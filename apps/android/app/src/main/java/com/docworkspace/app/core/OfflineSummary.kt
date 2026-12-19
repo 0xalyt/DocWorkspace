@@ -31,10 +31,11 @@ object OfflineSummary {
     fun pendingTitle(summary: PendingSummary): String {
         val waiting = count(summary.waiting, "change", "changes")
         val attention = count(summary.attention, "change", "changes")
+        val attentionVerb = if (summary.attention == 1) "needs" else "need"
         return when {
-            summary.waiting > 0 && summary.attention > 0 -> "$waiting waiting · $attention need attention"
+            summary.waiting > 0 && summary.attention > 0 -> "$waiting waiting · $attention $attentionVerb attention"
             summary.waiting > 0 -> "$waiting waiting for your PC"
-            else -> "$attention need attention"
+            else -> "$attention $attentionVerb attention"
         }
     }
 
