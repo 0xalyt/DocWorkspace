@@ -25,7 +25,7 @@ pub(crate) const MAX_BINARY_EXTRACT_BYTES: i64 = 32 * 1024 * 1024;
 // rows of one sheet can never masquerade as the rows of another.
 // Version 4: rich text (.rtf) is extracted as document text rather than never
 // indexed at all.
-pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 4;
+pub(crate) const CURRENT_EXTRACTOR_VERSION: i64 = 5;
 /// Sheet titles are internal extraction structure, not document text: the
 /// marker byte keeps them unambiguous even when a cell legitimately holds a
 /// line like "Sheet: Budget". Search still indexes the title's words; the
@@ -87,10 +87,37 @@ fn extract_pdf(path: &Path) -> Result<String> {
     }
 }
 
+/// Line index (counting only paragraph-ending newlines in the main output)
+/// plus the heading level that paragraph carried, if any.
+pub(crate) type StructureMarks = Vec<(usize, u8)>;
+
+fn heading_level(value: &str) -> Option<u8> {
+    let lower = value.to_ascii_lowercase().replace(' ', "");
+    if lower == "title" {
+        return Some(1);
+    }
+    for prefix in ["heading", "berschrift"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if let Ok(level) = rest.parse::<u8>() {
+                if (1..=6).contains(&level) {
+                    return Some(level.min(3));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn append_xml_text(xml: &str, output: &mut String) -> Result<()> {
+    append_xml_text_structured(xml, output, None)
+}
+
+fn append_xml_text_structured(xml: &str, output: &mut String, mut marks: Option<&mut StructureMarks>) -> Result<()> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut in_text = false;
+    let mut paragraph_level: Option<u8> = None;
+    let mut line_index = 0usize;
     loop {
         match reader.read_event().context("parsing Word document XML")? {
             Event::Start(event) => {
@@ -101,6 +128,13 @@ fn append_xml_text(xml: &str, output: &mut String) -> Result<()> {
                     output.push(' ');
                 } else if local.as_ref() == "br" || local.as_ref() == "cr" {
                     output.push('\n');
+                    line_index += 1;
+                } else if local.as_ref() == "pStyle" {
+                    for attr in event.attributes().flatten() {
+                        if attr.key.local_name().as_ref() == "val" {
+                            paragraph_level = heading_level(&attr.value.to_string());
+                        }
+                    }
                 }
             }
             Event::Empty(event) => {
@@ -109,6 +143,13 @@ fn append_xml_text(xml: &str, output: &mut String) -> Result<()> {
                     output.push(' ');
                 } else if local.as_ref() == "br" || local.as_ref() == "cr" {
                     output.push('\n');
+                    line_index += 1;
+                } else if local.as_ref() == "pStyle" {
+                    for attr in event.attributes().flatten() {
+                        if attr.key.local_name().as_ref() == "val" {
+                            paragraph_level = heading_level(&attr.value.to_string());
+                        }
+                    }
                 }
             }
             Event::End(event) => {
@@ -116,7 +157,12 @@ fn append_xml_text(xml: &str, output: &mut String) -> Result<()> {
                 if local.as_ref() == "t" {
                     in_text = false;
                 } else if local.as_ref() == "p" {
+                    if let (Some(marks), Some(level)) = (marks.as_deref_mut(), paragraph_level) {
+                        marks.push((line_index, level));
+                    }
+                    paragraph_level = None;
                     output.push('\n');
+                    line_index += 1;
                 }
             }
             Event::GeneralRef(event) if in_text => {
@@ -145,8 +191,8 @@ fn append_xml_text(xml: &str, output: &mut String) -> Result<()> {
     Ok(())
 }
 
-fn extract_docx(path: &Path) -> Result<String> {
-    let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String> {
+fn extract_docx(path: &Path) -> Result<(String, StructureMarks)> {
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<(String, StructureMarks)> {
         let file = std::fs::File::open(path).context("opening Word document")?;
         let mut archive = zip::ZipArchive::new(file).context("reading Word document container")?;
         let mut wanted = Vec::new();
@@ -174,6 +220,7 @@ fn extract_docx(path: &Path) -> Result<String> {
         }
 
         let mut output = String::new();
+        let mut marks = StructureMarks::new();
         for name in wanted {
             let mut entry = archive
                 .by_name(&name)
@@ -187,13 +234,19 @@ fn extract_docx(path: &Path) -> Result<String> {
             if xml.len() as u64 > MAX_OOXML_XML_BYTES {
                 anyhow::bail!("{name} is too large to index");
             }
-            append_xml_text(&xml, &mut output)?;
+            // Only the main document part carries meaningful heading structure;
+            // footnotes and marginalia stay flat reading.
+            if name == "word/document.xml" {
+                append_xml_text_structured(&xml, &mut output, Some(&mut marks))?;
+            } else {
+                append_xml_text(&xml, &mut output)?;
+            }
             if output.len() > 16 * 1024 * 1024 {
                 anyhow::bail!("Word document text is too large to index");
             }
             output.push('\n');
         }
-        Ok(output)
+        Ok((output, marks))
     }));
     match result {
         Ok(value) => value,
@@ -719,19 +772,31 @@ fn extract_rtf(path: &Path) -> Result<String> {
     Ok(output)
 }
 
-pub(crate) fn extract_binary_document(rel_path: &str, path: &Path) -> (ExtractStatus, String) {
+/// Extraction yields the plain text (the search corpus and the flat reading)
+/// plus structure marks: `line:level` pairs naming which lines are headings.
+/// Marks are presentation metadata only — the text itself never changes shape,
+/// so search behavior is untouched.
+pub(crate) fn encode_marks(marks: &StructureMarks) -> String {
+    marks
+        .iter()
+        .map(|(line, level)| format!("{line}:{level}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub(crate) fn extract_binary_document(rel_path: &str, path: &Path) -> (ExtractStatus, String, String) {
     let extracted = match extension(rel_path).as_str() {
-        "pdf" => extract_pdf(path),
+        "pdf" => extract_pdf(path).map(|text| (text, StructureMarks::new())),
         "docx" => extract_docx(path),
-        "xlsx" => extract_xlsx(path),
-        "pptx" => extract_pptx(path),
-        "rtf" => extract_rtf(path),
-        _ => return (ExtractStatus::Failed, String::new()),
+        "xlsx" => extract_xlsx(path).map(|text| (text, StructureMarks::new())),
+        "pptx" => extract_pptx(path).map(|text| (text, StructureMarks::new())),
+        "rtf" => extract_rtf(path).map(|text| (text, StructureMarks::new())),
+        _ => return (ExtractStatus::Failed, String::new(), String::new()),
     };
     match extracted {
-        Ok(text) if text.trim().is_empty() => (ExtractStatus::Empty, String::new()),
-        Ok(text) => (ExtractStatus::Ready, text),
-        Err(_) => (ExtractStatus::Failed, String::new()),
+        Ok((text, _)) if text.trim().is_empty() => (ExtractStatus::Empty, String::new(), String::new()),
+        Ok((text, marks)) => (ExtractStatus::Ready, text, encode_marks(&marks)),
+        Err(_) => (ExtractStatus::Failed, String::new(), String::new()),
     }
 }
 
@@ -863,13 +928,13 @@ mod tests {
         let path = temp_file("meeting.docx");
         write_docx_fixture(&path, "The covenant is violetquark.");
 
-        let (status, text) = extract_binary_document("meeting.docx", &path);
+        let (status, text, _) = extract_binary_document("meeting.docx", &path);
         assert_eq!(status, ExtractStatus::Ready);
         assert!(text.contains("violetquark"), "docx text missing: {text:?}");
 
         let bad = temp_file("broken.docx");
         std::fs::write(&bad, b"not a zip").unwrap();
-        let (status, text) = extract_binary_document("broken.docx", &bad);
+        let (status, text, _) = extract_binary_document("broken.docx", &bad);
         assert_eq!(status, ExtractStatus::Failed);
         assert!(text.is_empty());
     }
@@ -882,19 +947,19 @@ mod tests {
             simple_pdf_fixture("A silent amberorbit appears in this PDF"),
         )
         .unwrap();
-        let (status, text) = extract_binary_document("report.pdf", &path);
+        let (status, text, _) = extract_binary_document("report.pdf", &path);
         assert_eq!(status, ExtractStatus::Ready);
         assert!(text.contains("amberorbit"), "pdf text missing: {text:?}");
 
         let blank = temp_file("scan.pdf");
         std::fs::write(&blank, simple_pdf_fixture("")).unwrap();
-        let (status, text) = extract_binary_document("scan.pdf", &blank);
+        let (status, text, _) = extract_binary_document("scan.pdf", &blank);
         assert_eq!(status, ExtractStatus::Empty);
         assert!(text.is_empty());
 
         let bad = temp_file("broken.pdf");
         std::fs::write(&bad, b"%PDF-1.4\ntruncated").unwrap();
-        let (status, text) = extract_binary_document("broken.pdf", &bad);
+        let (status, text, _) = extract_binary_document("broken.pdf", &bad);
         assert!(matches!(
             status,
             ExtractStatus::Failed | ExtractStatus::Empty
@@ -906,7 +971,7 @@ mod tests {
     fn xlsx_extracts_shared_inline_and_numeric_cells_without_phonetic_noise() {
         let path = temp_file("budget.xlsx");
         write_xlsx_fixture(&path, "Revenue moonlitbadger");
-        let (status, text) = extract_binary_document("budget.xlsx", &path);
+        let (status, text, _) = extract_binary_document("budget.xlsx", &path);
         assert_eq!(status, ExtractStatus::Ready);
         assert!(text.contains("moonlitbadger"), "shared string missing: {text:?}");
         assert!(text.contains("inlinecellcomet"), "inline cell missing: {text:?}");
@@ -931,7 +996,7 @@ mod tests {
             br#"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}Hello amberfox\par Second line\par}"#,
         )
         .unwrap();
-        let (status, text) = extract_binary_document("letter.rtf", &path);
+        let (status, text, _) = extract_binary_document("letter.rtf", &path);
         assert_eq!(status, ExtractStatus::Ready);
         assert!(text.contains("Hello amberfox"), "rtf text missing: {text:?}");
         assert!(text.contains("Second line"), "paragraph missing: {text:?}");
@@ -963,7 +1028,7 @@ mod tests {
                 ),
             ],
         );
-        let (status, text) = extract_binary_document("workbook.xlsx", &path);
+        let (status, text, _) = extract_binary_document("workbook.xlsx", &path);
         assert_eq!(status, ExtractStatus::Ready);
         let infra = text.find("\u{1}Infrastructure").expect("infrastructure sheet marker missing");
         let travel = text.find("\u{1}Travel").expect("travel sheet marker missing");
@@ -977,14 +1042,38 @@ mod tests {
     fn pptx_slide_text_is_searchable_and_bad_zip_is_failed() {
         let path = temp_file("deck.pptx");
         write_pptx_fixture(&path, "Launch prismaticecho");
-        let (status, text) = extract_binary_document("deck.pptx", &path);
+        let (status, text, _) = extract_binary_document("deck.pptx", &path);
         assert_eq!(status, ExtractStatus::Ready);
         assert!(text.contains("prismaticecho"), "slide text missing: {text:?}");
 
         let bad = temp_file("broken.xlsx");
         std::fs::write(&bad, b"not a zip").unwrap();
-        let (status, text) = extract_binary_document("broken.xlsx", &bad);
+        let (status, text, _) = extract_binary_document("broken.xlsx", &bad);
         assert_eq!(status, ExtractStatus::Failed);
         assert!(text.is_empty());
+    }
+
+    #[test]
+    fn docx_headings_are_marked_without_changing_the_text() {
+        let dir = std::env::temp_dir().join(format!("dw-extract-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("structured.docx");
+        use std::io::Write;
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Quarterly plan</w:t></w:r></w:p><w:p><w:r><w:t>Body text here.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Open items</w:t></w:r></w:p></w:body></w:document>"#
+                .as_bytes(),
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        let (status, text, structure) = extract_binary_document("structured.docx", &path);
+        assert_eq!(status, ExtractStatus::Ready);
+        assert!(text.contains("Quarterly plan"));
+        assert!(structure.contains("0:1"), "first line is a level-1 heading: {structure}");
+        assert!(structure.contains("2:2"), "third line is a level-2 heading: {structure}");
+        assert!(!structure.contains("1:"), "body line carries no heading mark: {structure}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -16,6 +16,10 @@ async function bootstrap() {
   if (import.meta.env.DEV || import.meta.env.VITE_FIXTURES === '1') {
     const { installDevFixtures } = await import('./devFixtures');
     installDevFixtures();
+    // Typography quality overlay: marks poor rags and widows in red pen on
+    // localhost only. Same dynamic-import treatment as the fixtures — the
+    // production Windows build never downloads or parses it.
+    await import('good-rag/dev');
   }
 
   // Resolve the appearance before the first paint, so the window never flashes

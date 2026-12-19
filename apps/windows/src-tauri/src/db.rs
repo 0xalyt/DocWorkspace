@@ -364,21 +364,20 @@ fn migrate(conn: &Connection) -> Result<()> {
         let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
         names.flatten().collect()
     };
-    if !text_cols.iter().any(|c| c == "extract_status") {
-        conn.execute_batch(
+    const FILE_TEXT_SHAPE: &str = "CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED, extractor_version UNINDEXED, structure UNINDEXED);";
+    if !text_cols.iter().any(|c| c == "extract_status")
+        || !text_cols.iter().any(|c| c == "extractor_version")
+        || !text_cols.iter().any(|c| c == "structure")
+    {
+        // Extractor output shapes evolve (xlsx learned row structure, then
+        // docx learned heading structure). FTS tables cannot be altered, so
+        // the derived index is rebuilt; the next scan re-extracts everything
+        // exactly once and stamps it, after which only genuinely stale
+        // versions re-parse. No user document or revision metadata is dropped.
+        conn.execute_batch(&format!(
             "DROP TABLE IF EXISTS file_text;
-             CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED, extractor_version UNINDEXED);",
-        )?;
-    } else if !text_cols.iter().any(|c| c == "extractor_version") {
-        // Extractor output shapes evolve (xlsx learned row structure after
-        // databases had indexed workbooks as loose shared-string noise). FTS
-        // tables cannot be altered, so the derived index is rebuilt with a
-        // version column; the next scan re-extracts everything exactly once
-        // and stamps it, after which only genuinely stale versions re-parse.
-        conn.execute_batch(
-            "DROP TABLE IF EXISTS file_text;
-             CREATE VIRTUAL TABLE file_text USING fts5(file_id UNINDEXED, content, extract_status UNINDEXED, extractor_version UNINDEXED);",
-        )?;
+             {FILE_TEXT_SHAPE}"
+        ))?;
     }
     Ok(())
 }

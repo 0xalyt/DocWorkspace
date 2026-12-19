@@ -303,6 +303,7 @@ data class TextPreviewDto(
     @SerializedName("status") val status: String = "",
     @SerializedName("truncated") val truncated: Boolean = false,
     @SerializedName("text") val text: String = "",
+    @SerializedName("structure") val structure: String = "",
 )
 
 data class ArchiveEntryDto(

@@ -1768,7 +1768,7 @@ async fn file_text_preview(headers: HeaderMap, AxumPath(file_id): AxumPath<Strin
         )
         .into_response();
     }
-    let Some((status, content)) = index::file_text_row(&file_id) else {
+    let Some((status, content, structure)) = index::file_text_row(&file_id) else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "ok": false, "error": "PREVIEW_UNAVAILABLE" })),
@@ -1793,6 +1793,7 @@ async fn file_text_preview(headers: HeaderMap, AxumPath(file_id): AxumPath<Strin
         "status": status,
         "truncated": truncated,
         "text": text,
+        "structure": structure,
     }))
     .into_response()
 }

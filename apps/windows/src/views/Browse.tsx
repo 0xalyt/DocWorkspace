@@ -372,7 +372,7 @@ function DocumentReaderDialog({
 }) {
   const [state, setState] = useState<
     | { phase: 'loading' }
-    | { phase: 'ready'; text: string; truncated: boolean }
+    | { phase: 'ready'; text: string; truncated: boolean; structure: string }
     | { phase: 'empty' }
     | { phase: 'failed'; message: string }
   >({ phase: 'loading' });
@@ -390,7 +390,7 @@ function DocumentReaderDialog({
       .then((result) => {
         if (cancelled) return;
         if (result.status === 'ready' && result.text.trim().length > 0) {
-          setState({ phase: 'ready', text: result.text, truncated: result.truncated });
+          setState({ phase: 'ready', text: result.text, truncated: result.truncated, structure: result.structure ?? '' });
         } else if (result.status === 'ready' || result.status === 'empty') {
           setState({ phase: 'empty' });
         } else {
@@ -458,7 +458,7 @@ function DocumentReaderDialog({
                 </div>
               ))
             ) : (
-              <pre>{state.text}</pre>
+              <StructuredDocumentText text={state.text} structure={state.structure} />
             )}
           </div>
           <p className="small faint image-viewer-note">
@@ -480,6 +480,34 @@ function DocumentReaderDialog({
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** Extracted document text with its heading structure back. Marks are
+ * `line:level` pairs from the extractor; lines without a mark render as
+ * ordinary reading text. Unknown or absent marks degrade to the flat reading
+ * rather than hiding anything. */
+function StructuredDocumentText({ text, structure }: { text: string; structure: string }) {
+  const marks = new Map<number, number>();
+  if (structure) {
+    for (const pair of structure.split(',')) {
+      const [line, level] = pair.split(':').map(Number);
+      if (Number.isFinite(line) && Number.isFinite(level) && level >= 1 && level <= 3) marks.set(line, level);
+    }
+  }
+  if (marks.size === 0) return <pre>{text}</pre>;
+  const lines = text.split('\n');
+  return (
+    <div className="structured-document">
+      {lines.map((line, index) => {
+        const level = marks.get(index);
+        if (level && line.trim()) {
+          const Tag = (`h${level + 1}`) as 'h2' | 'h3' | 'h4';
+          return <Tag key={index} className={`structured-heading structured-h${level}`}>{line}</Tag>;
+        }
+        return <span key={index} className="structured-line">{line}</span>;
+      })}
+    </div>
   );
 }
 

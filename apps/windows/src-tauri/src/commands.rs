@@ -266,7 +266,7 @@ pub fn file_text_preview(file_id: String) -> Result<serde_json::Value, String> {
     if file.deleted {
         return Err("Deleted on this PC".to_string());
     }
-    let Some((status, content)) = index::file_text_row(&file_id) else {
+    let Some((status, content, structure)) = index::file_text_row(&file_id) else {
         return Err("No extracted text".to_string());
     };
     const CAP: usize = 8 * 1024;
@@ -283,6 +283,7 @@ pub fn file_text_preview(file_id: String) -> Result<serde_json::Value, String> {
         "status": status,
         "text": text,
         "truncated": truncated,
+        "structure": structure,
     }))
 }
 
