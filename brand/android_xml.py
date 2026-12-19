@@ -27,18 +27,18 @@ def mark_body(scale: float = 1.0, tile: bool = False, mono: bool = False) -> str
     body = fill(TILE, "#FF17202E") if tile else ""
     body += f'    <group android:scaleX="{scale}" android:scaleY="{scale}" android:pivotX="54" android:pivotY="54">\n'
     if mono:
-        body += fill(g.SHEET, "#FF000000")
-        body += fill(g.ARC, "#FF000000")
+        body += fill(g.FRAME, "#FF000000")
+        body += fill(g.PANE_PATH, "#FF000000")
     else:
-        body += fill(g.SHEET, "#FFFFFEFA")
-        body += fill(g.ARC, "#FF2F5D8A")
+        body += fill(g.FRAME, "#FFFFFEFA")
+        body += fill(g.PANE_PATH, "#FF2F5D8A")
     body += "    </group>\n"
     return body
 
 
 (RES / "drawable").mkdir(parents=True, exist_ok=True)
 (RES / "drawable" / "ic_brand_mark.xml").write_text(vector(48, 108, mark_body(tile=True)), encoding="utf-8")
-(RES / "drawable" / "ic_launcher_foreground.xml").write_text(vector(108, 108, mark_body(scale=0.82)), encoding="utf-8")
+(RES / "drawable" / "ic_launcher_foreground.xml").write_text(vector(108, 108, mark_body(scale=0.62)), encoding="utf-8")
 (RES / "drawable" / "ic_launcher_monochrome.xml").write_text(vector(108, 108, mark_body(scale=0.82, mono=True)), encoding="utf-8")
 
 # The adaptive background stays a vector too; raster mipmaps are deliberately
