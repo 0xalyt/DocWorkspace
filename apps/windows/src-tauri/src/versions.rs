@@ -150,14 +150,47 @@ pub fn read(version_id: &str) -> Result<serde_json::Value, String> {
     }
     let bytes =
         std::fs::read(&path).map_err(|_| "The backup for this version is gone.".to_string())?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| "This version is not text, so it cannot be previewed.".to_string())?;
-    let matches = util::blake3_hex(text.as_bytes()) == content_hash;
+    // Integrity is verified against the snapshot bytes themselves, whatever
+    // the format — never against a re-encoded derivation.
+    let matches = util::blake3_hex(&bytes) == content_hash;
+    let (text, extracted) = match String::from_utf8(bytes) {
+        Ok(text) => (text, false),
+        Err(_) => {
+            // Binary formats are not unpreviewable: the same extractors the
+            // indexer uses can read Office documents and PDFs, so a restore
+            // decision is never blind. The extracted flag keeps the client
+            // honest — this is a reading of the version, not its raw bytes.
+            let rel_path: String = {
+                let conn = db::db().conn();
+                conn.query_row(
+                    "SELECT rel_path FROM files WHERE id = ?1",
+                    [&file_id],
+                    |row| row.get(0),
+                )
+                .unwrap_or_default()
+            };
+            let (status, extracted_text) =
+                crate::text_extract::extract_binary_document(&rel_path, std::path::Path::new(&path));
+            match status {
+                crate::text_extract::ExtractStatus::Ready => (extracted_text, true),
+                crate::text_extract::ExtractStatus::Empty => {
+                    return Err("This version has no readable text in it.".to_string());
+                }
+                _ => {
+                    return Err(
+                        "This version is not a text or readable document format, so it cannot be previewed."
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    };
     Ok(json!({
         "version_id": version_id,
         "file_id": file_id,
         "rev": rev,
         "text": text,
+        "extracted": extracted,
         "matches_recorded": matches,
     }))
 }

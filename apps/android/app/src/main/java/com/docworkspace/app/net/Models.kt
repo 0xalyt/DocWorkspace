@@ -376,6 +376,7 @@ data class VersionContentDto(
     @SerializedName("file_id") val fileId: String = "",
     @SerializedName("rev") val rev: Long = 0,
     @SerializedName("text") val text: String = "",
+    @SerializedName("extracted") val extracted: Boolean = false,
     @SerializedName("matches_recorded") val matchesRecorded: Boolean = false,
 )
 
