@@ -224,8 +224,8 @@ fun ScreenHeader(
             .padding(
                 start = DocSpacing.xl,
                 end = DocSpacing.md,
-                top = DocSpacing.lg,
-                bottom = DocSpacing.lg,
+                top = DocSpacing.md,
+                bottom = DocSpacing.md,
             ),
     ) {
         val narrow = LocalConfiguration.current.screenWidthDp < 380
