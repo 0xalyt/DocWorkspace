@@ -253,7 +253,7 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
         <div className="section-head">
           <div>
             <h2>Recently changed</h2>
-            <p className="small faint">Newest first. Sizes and times come from this PC.</p>
+            <p className="small faint">Newest first.</p>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={() => onNavigate('browse')}>
             All files
@@ -320,9 +320,7 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
       </section>
 
       <p className="page-footnote">
-        This PC holds the originals and serves them directly, so nothing is copied to a DocWorkspace cloud and
-        there is no DocWorkspace account to sign in to. Your phone keeps copies and sends edits back only when
-        this computer confirms them.
+        This PC holds the originals. Phones keep verified copies and confirmed edits.
       </p>
     </div>
   );
