@@ -734,7 +734,14 @@ private fun RecentCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (state != null && state != DocState.RECONCILED_WITH_HOST) {
+        // Same rule as Browse: a cache hit is an implementation detail, not a
+        // state of the document. Only states the person chose or must act on
+        // earn a pill.
+        if (state != null &&
+            state != DocState.CACHED &&
+            state != DocState.OFFLINE_PREPARED &&
+            state != DocState.RECONCILED_WITH_HOST
+        ) {
             Spacer(Modifier.height(3.dp))
             StatusPill(state)
         }
