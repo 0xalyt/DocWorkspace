@@ -1764,6 +1764,9 @@ class Repository(
     suspend fun textPreview(fileId: String): Result<com.docworkspace.app.net.TextPreviewDto> =
         routed("GET /v1/file/text-preview") { client -> client.textPreview(fileId) }
 
+    suspend fun archiveListing(fileId: String): Result<com.docworkspace.app.net.ArchiveListingDto> =
+        routed("GET /v1/file/archive") { client -> client.archiveListing(fileId) }
+
     suspend fun versionContent(versionId: String): Result<VersionContentDto> =
         routed("GET /v1/version") { client -> client.versionContent(versionId) }
 

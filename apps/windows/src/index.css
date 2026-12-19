@@ -4274,3 +4274,30 @@ main {
   max-width: 100%;
   height: auto;
 }
+
+.archive-list {
+  overflow-y: auto;
+  max-height: min(56vh, 480px);
+  display: grid;
+}
+
+.archive-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 2px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.archive-row-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-row-size {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}

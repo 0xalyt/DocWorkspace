@@ -519,6 +519,13 @@ pub async fn image_thumbnail(file_id: String, edge: Option<u32>) -> Result<serde
 }
 
 #[tauri::command]
+pub async fn archive_listing(file_id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::archive::list_indexed_archive(&file_id))
+        .await
+        .map_err(|error| format!("Could not read the archive: {error}"))?
+}
+
+#[tauri::command]
 pub async fn read_media_info(file_id: String) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         match crate::media::indexed_media_info(&file_id)? {

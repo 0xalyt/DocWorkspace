@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.docworkspace.app.core.Capabilities
 import com.docworkspace.app.core.OfficeText
+import com.docworkspace.app.core.ZipListing
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.core.Tone
 import com.docworkspace.app.core.ViewerPolicy
@@ -70,6 +71,8 @@ import com.docworkspace.app.core.ThumbnailCache
 import com.docworkspace.app.data.CacheEntry
 import com.docworkspace.app.data.Repository
 import com.docworkspace.app.net.TextPreviewDto
+import com.docworkspace.app.net.ArchiveEntryDto
+import com.docworkspace.app.net.ArchiveListingDto
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
@@ -282,6 +285,61 @@ private fun TextPreviewBody(preview: TextPreviewDto, spreadsheet: Boolean = fals
 
 /** Extracted spreadsheet rows drawn as a calm grid: header weight on the
  *  first row, hairline separators, wide sheets scroll sideways. */
+/** Read-only archive contents: what the zip itself records. Rows are calm
+ *  list lines; the note underneath keeps the presentation-data truth visible. */
+@Composable
+private fun ArchiveBody(listing: ArchiveListingDto) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        if (listing.entries.isEmpty()) {
+            PreviewNotice("This archive is empty")
+        } else {
+            listing.entries.forEach { item ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DocIcon(
+                        if (item.isDir) DocIconKind.Folder else DocIconKind.Document,
+                        DocColors.Faint,
+                        size = 17.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        item.path,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DocColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!item.isDir) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            StoragePolicy.formatBytes(item.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DocColors.Muted,
+                        )
+                    }
+                }
+                DividerLine()
+            }
+            Text(
+                buildString {
+                    append("${listing.entryCount} ${if (listing.entryCount == 1) "item" else "items"} · ")
+                    append("${StoragePolicy.formatBytes(listing.totalSize)} unpacked")
+                    if (listing.shortened) append(" · listing shortened")
+                    append(" · read-only here")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Muted,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun SpreadsheetTable(rows: List<List<String>>) {
     val cellWidth = 132.dp
@@ -408,6 +466,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     var pdfPageCount by remember(target.fileId) { mutableStateOf(0) }
     var pageLoading by remember(target.fileId) { mutableStateOf(false) }
     var textPreview by remember(target.fileId) { mutableStateOf<TextPreviewDto?>(null) }
+    var archiveListing by remember(target.fileId) { mutableStateOf<ArchiveListingDto?>(null) }
     var unsupportedFormat by remember(target.fileId) { mutableStateOf(false) }
     var streamTarget by remember(target.fileId) { mutableStateOf<Repository.StreamTarget?>(null) }
     var pinProgress by remember(target.fileId) { mutableStateOf<Float?>(null) }
@@ -420,6 +479,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
     // docx/xlsx/pptx read from the PC's extracted search text — the original
     // binary is only downloaded if the user explicitly opens it outside.
     val isTextPreview = Capabilities.canTextPreview(target.name, target.size)
+    val isArchive = target.name.endsWith(".zip", ignoreCase = true)
 
     suspend fun loadViewerPreview(): Boolean {
         if (target.rev <= 0) return false
@@ -454,6 +514,50 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
         localFile = null
         derivedPreview = false
         detailUnavailable = false
+        if (isArchive) {
+            // An archive is a container, not a document: the honest surface is
+            // its real contents. Verified local bytes first so a pinned copy
+            // lists with no PC at all; otherwise the PC reads the directory
+            // without anyone downloading the archive itself.
+            val offlineEntry = withContext(Dispatchers.IO) { repo.cached(target.fileId) }
+            val verifiedLocal = verifiedOriginalFile(offlineEntry).first
+            var listed = false
+            if (verifiedLocal != null) {
+                val local = withContext(Dispatchers.IO) { ZipListing.list(verifiedLocal) }
+                if (local != null) {
+                    archiveListing = ArchiveListingDto(
+                        ok = true,
+                        status = "ready",
+                        entries = local.entries.map { ArchiveEntryDto(it.path, it.size, it.isDir) },
+                        entryCount = local.entryCount,
+                        shortened = local.shortened,
+                        totalSize = local.totalSize,
+                    )
+                    localFile = verifiedLocal
+                    entrySize = offlineEntry?.size ?: target.size.coerceAtLeast(0)
+                    entryRev = offlineEntry?.rev ?: target.rev
+                    entryPinned = offlineEntry?.pinned == true
+                    listed = true
+                }
+            }
+            if (!listed) {
+                val result = withContext(Dispatchers.IO) { repo.archiveListing(target.fileId) }
+                result.onSuccess { dto ->
+                    archiveListing = dto
+                    derivedPreview = true
+                    entrySize = target.size.coerceAtLeast(0)
+                    entryRev = target.rev
+                }.onFailure { failure ->
+                    problem = if (verifiedLocal == null) {
+                        "The PC could not read this archive. Open the original instead."
+                    } else {
+                        failure.message ?: "This copy could not be read as an archive."
+                    }
+                }
+            }
+            loading = false
+            return@LaunchedEffect
+        }
         if (isTextPreview) {
             // Verified local bytes come first: extracting on the phone is
             // instant and keeps pinned copies readable with no PC at all.
@@ -986,6 +1090,7 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                         color = DocColors.Muted,
                     )
                 }
+                isArchive && archiveListing != null -> ArchiveBody(archiveListing!!)
                 isTextPreview && textPreview != null -> TextPreviewBody(textPreview!!, spreadsheet = capability == "spreadsheet")
                 capability == "image" && image != null -> ZoomableBitmap(
                     bitmap = image!!.bitmap,

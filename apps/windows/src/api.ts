@@ -128,6 +128,18 @@ export const imageThumbnail = (fileId: string, edge = 192) =>
 /** Original media bytes for in-window playback, capped host-side. The bytes
  * cross the bridge raw — never base64 — so a large PDF paints its first page
  * in milliseconds instead of after millions of decode iterations. */
+/** Read-only zip listing: names and sizes as the archive records them. */
+export const archiveListing = (fileId: string) =>
+  invoke<{
+    status: string;
+    entries?: { path: string; size: number; is_dir: boolean }[];
+    entry_count?: number;
+    listed?: number;
+    shortened?: boolean;
+    total_size?: number;
+    size?: number;
+  }>('archive_listing', { fileId });
+
 export const readMediaInfo = (fileId: string) =>
   invoke<{ status: string; mime?: string; size?: number }>('read_media_info', { fileId });
 export const readMediaBytes = (fileId: string) =>
