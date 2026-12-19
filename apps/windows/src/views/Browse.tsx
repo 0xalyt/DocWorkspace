@@ -72,6 +72,8 @@ const CAPABILITY_LABEL: Record<string, string> = {
   xml: 'XML document',
   pdf: 'PDF document',
   word: 'Word document',
+  spreadsheet: 'Spreadsheet',
+  presentation: 'Presentation',
   rtf: 'Rich text document',
   image: 'Image',
   audio: 'Audio',
@@ -94,35 +96,7 @@ function tailPath(path: string): string {
 const TEXT_CAPABILITIES = new Set(['text', 'markdown', 'json', 'xml']);
 
 /** Short badge for formats that leave the app; the details pane says where to. */
-const EXTERNAL_LABEL: Record<string, string> = {
-  pdf: 'PDF',
-  word: 'Word',
-  rtf: 'RTF',
-  image: 'Image',
-  audio: 'Audio',
-  video: 'Video',
-};
-
-/** Formats the host reports as a MIME type only, named by extension. */
-const EXT_LABEL: Record<string, string> = {
-  xlsx: 'Excel',
-  xls: 'Excel',
-  csv: 'CSV',
-  pptx: 'PowerPoint',
-  ppt: 'PowerPoint',
-  zip: 'Archive',
-  txt: 'Text',
-};
-
 /** What the row is, in a word the user already uses for it. */
-function externalLabel(entry: Entry): string {
-  const known = EXTERNAL_LABEL[entry.capability];
-  if (known) return known;
-  const dot = entry.name.lastIndexOf('.');
-  const ext = dot > 0 ? entry.name.slice(dot + 1).toLowerCase() : '';
-  return EXT_LABEL[ext] ?? 'File';
-}
-
 function kindLabel(entry: Entry): string {
   if (entry.kind === 'folder') return 'Folder';
   return CAPABILITY_LABEL[entry.capability] ?? 'Document';
@@ -2077,28 +2051,6 @@ export function Browse({
               </button>
             ))}
           </div>
-          <div style={{ padding: '6px 10px 12px' }}>
-            <div className="stack" style={{ gap: 4 }}>
-              <button
-                className="btn btn-ghost btn-sm"
-                style={{ width: '100%', justifyContent: 'flex-start' }}
-                onClick={() => void addFolderNow()}
-                disabled={adding}
-              >
-                <Icon name="folder" size={15} />
-                Add folder
-              </button>
-              <button
-                className="btn btn-ghost btn-sm"
-                style={{ width: '100%', justifyContent: 'flex-start' }}
-                onClick={() => void addFilesNow()}
-                disabled={adding}
-              >
-                <Icon name="plus" size={15} />
-                Add files
-              </button>
-            </div>
-          </div>
         </aside>
 
         <section
@@ -2241,8 +2193,8 @@ export function Browse({
                   value={searchScope}
                   onChange={(e) => setSearchScope(e.target.value as 'folder' | 'share')}
                 >
-                  <option value="folder">Folder</option>
-                  <option value="share">Share</option>
+                  <option value="folder">This folder</option>
+                  <option value="share">Whole share</option>
                 </select>
                 <Icon name="chevron" size={13} />
               </label>
@@ -2724,13 +2676,9 @@ export function Browse({
                         <Icon name="chevron" size={15} />
                       ) : !entry.file_id ? (
                         <Badge tone="warning">Not indexed</Badge>
-                      ) : !TEXT_CAPABILITIES.has(entry.capability) ? (
-                        <Badge>{externalLabel(entry)}</Badge>
-                      ) : !entry.editable ? (
+                      ) : TEXT_CAPABILITIES.has(entry.capability) && !entry.editable ? (
                         <Badge>View only</Badge>
-                      ) : (
-                        <span className="state-quiet">Text</span>
-                      )}
+                      ) : null}
                     </span>
                   </button>
                 );
