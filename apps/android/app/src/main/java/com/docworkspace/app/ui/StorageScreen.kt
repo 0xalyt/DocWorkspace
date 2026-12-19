@@ -336,10 +336,10 @@ fun StorageScreen(controller: AppController) {
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        file.name,
+                                        breakingName(file.name),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = DocColors.Foreground,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(

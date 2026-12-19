@@ -1084,10 +1084,10 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                     IconAction(DocIconKind.Back, "Back to files", onClick = { controller.closeViewer() })
                     Column(Modifier.weight(1f)) {
                         Text(
-                            target.name,
+                            breakingName(target.name),
                             style = MaterialTheme.typography.titleLarge,
                             color = DocColors.Foreground,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
@@ -1121,10 +1121,10 @@ fun ViewerScreen(controller: AppController, target: ViewerTarget) {
                 IconAction(DocIconKind.Back, "Back to files", onClick = { controller.closeViewer() })
                 Column(Modifier.weight(1f)) {
                     Text(
-                        target.name,
+                        breakingName(target.name),
                         style = MaterialTheme.typography.titleLarge,
                         color = DocColors.Foreground,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(

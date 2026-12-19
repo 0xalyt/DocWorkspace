@@ -924,14 +924,14 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             Column(Modifier.weight(1f).padding(start = 2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        target.name,
+                        breakingName(target.name),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = DocSerif,
                             fontSize = 17.sp,
                             lineHeight = 22.sp,
                         ),
                         color = DocColors.Foreground,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -946,10 +946,10 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                     }
                 }
                 Text(
-                    location,
+                    breakingName(location),
                     style = MaterialTheme.typography.labelSmall,
                     color = DocColors.Faint,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
