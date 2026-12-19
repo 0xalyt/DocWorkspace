@@ -417,6 +417,8 @@ class MirrorEngine(
             pause(job, failureText(error))
             return Report(0, 0, 0, 0, STATE_PAUSED, failureText(error))
         }
+        primeProgress(job, plan)
+
         // Small files first makes the batcher effective even when large videos or
         // archives are interleaved through the share; ordering carries no safety
         // meaning because every file is independently verified and committed.
@@ -696,6 +698,28 @@ class MirrorEngine(
         )
         if (finished != null) db.mirrorDao().upsert(finished)
         return Report(downloaded, skipped, failed, bytes, STATE_DONE, message)
+    }
+
+    /**
+     * A resumed or background pass may carry totals from an older listing. Make
+     * the durable row evidence about the plan that is actually starting before
+     * the first storage check or transfer can pause it.
+     */
+    private suspend fun primeProgress(job: MirrorEntity, plan: Plan) {
+        val current = db.mirrorDao().find(job.rootId, job.dirPath) ?: return
+        if (current.state != STATE_RUNNING) return
+        db.mirrorDao().upsert(
+            current.copy(
+                total = plan.files.size,
+                done = plan.present,
+                skipped = 0,
+                failed = 0,
+                bytesTotal = plan.totalBytes,
+                bytesDone = plan.totalBytes - plan.pendingBytes + initialPartialBytes(plan),
+                message = if (plan.truncated) "The PC listed the first 5,000 files only" else null,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
     }
 
     private suspend fun persist(

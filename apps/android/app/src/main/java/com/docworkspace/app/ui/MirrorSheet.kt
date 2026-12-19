@@ -153,14 +153,13 @@ fun ShareSyncSheet(
                                 onClick = onResume,
                             )
                         }
-                        QuietButton(
-                            if (job.state == MirrorEngine.STATE_CANCELLED) "Forget this offline copy" else "Stop keeping",
-                            onClick = onStop,
-                        )
+                        if (job.state != MirrorEngine.STATE_CANCELLED) {
+                            QuietButton("Stop keeping", onClick = onStop)
+                        }
                     }
                     if (job.state == MirrorEngine.STATE_CANCELLED) {
                         Spacer(Modifier.height(6.dp))
-                        QuietButton("Remove the saved setting", onClick = onForget)
+                        QuietButton("Hide this stopped copy", onClick = onForget)
                     }
                 }
 
@@ -328,7 +327,22 @@ private fun JobProgress(job: MirrorEntity) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${NumberFormat.getIntegerInstance().format(job.done)} of ${NumberFormat.getIntegerInstance().format(job.total)} files",
+                    run {
+                        val active = job.state == MirrorEngine.STATE_RUNNING ||
+                            job.state == MirrorEngine.STATE_QUEUED ||
+                            job.state == MirrorEngine.STATE_PAUSED
+                        val remaining = MirrorProgress.remainingFiles(job.done, job.total)
+                        if (active && job.total > 0) {
+                            if (remaining > 0) {
+                                val noun = if (remaining == 1) "file" else "files"
+                                "${NumberFormat.getIntegerInstance().format(remaining)} $noun left to copy"
+                            } else {
+                                "Finishing the copy"
+                            }
+                        } else {
+                            "${NumberFormat.getIntegerInstance().format(job.done)} of ${NumberFormat.getIntegerInstance().format(job.total)} files"
+                        }
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Muted,
                 )
@@ -343,7 +357,16 @@ private fun JobProgress(job: MirrorEntity) {
         ProgressTrack(fraction, active = job.state == MirrorEngine.STATE_RUNNING || job.state == MirrorEngine.STATE_QUEUED)
         Spacer(Modifier.height(8.dp))
         Text(
-            "${StoragePolicy.formatBytes(job.bytesDone)} of ${StoragePolicy.formatBytes(job.bytesTotal)}",
+            run {
+                val active = job.state == MirrorEngine.STATE_RUNNING ||
+                    job.state == MirrorEngine.STATE_QUEUED ||
+                    job.state == MirrorEngine.STATE_PAUSED
+                if (active && job.bytesTotal > 0) {
+                    "${StoragePolicy.formatBytes(MirrorProgress.remainingBytes(job.bytesDone, job.bytesTotal))} left"
+                } else {
+                    "${StoragePolicy.formatBytes(job.bytesDone)} of ${StoragePolicy.formatBytes(job.bytesTotal)}"
+                }
+            },
             style = MaterialTheme.typography.bodySmall,
             color = DocColors.Muted,
         )
@@ -408,8 +431,24 @@ fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(
                 when (job.state) {
-                    MirrorEngine.STATE_QUEUED -> if (job.total > 0) "Waiting to bring ${NumberFormat.getIntegerInstance().format(job.total)} files to this phone" else "Offline copy waiting to start"
-                    MirrorEngine.STATE_RUNNING -> "Bringing ${NumberFormat.getIntegerInstance().format(job.total)} files to this phone"
+                    MirrorEngine.STATE_QUEUED -> {
+                        val remaining = MirrorProgress.remainingFiles(job.done, job.total)
+                        if (remaining > 0) {
+                            val noun = if (remaining == 1) "file" else "files"
+                            "Waiting to copy ${NumberFormat.getIntegerInstance().format(remaining)} $noun to this phone"
+                        } else {
+                            "Offline copy waiting to start"
+                        }
+                    }
+                    MirrorEngine.STATE_RUNNING -> {
+                        val remaining = MirrorProgress.remainingFiles(job.done, job.total)
+                        if (remaining > 0) {
+                            val noun = if (remaining == 1) "file" else "files"
+                            "Copying ${NumberFormat.getIntegerInstance().format(remaining)} $noun to this phone"
+                        } else {
+                            "Finishing offline copy"
+                        }
+                    }
                     MirrorEngine.STATE_PAUSED -> "Offline copy paused"
                     MirrorEngine.STATE_CANCELLED -> "Offline copy stopped"
                     else -> "${NumberFormat.getIntegerInstance().format(job.done)} files from $scopeName available offline"

@@ -1675,3 +1675,17 @@ The user's goal is seamless remote use, but pretending NAT traversal is automati
 - Renderer-versioned keys are mandatory when visual output changes materially. Do not silently reuse bytes produced by a different orientation, alpha, resizing or encoding pipeline.
 - Cache pruning and eviction failures are non-fatal to scanning or preview rendering, but the cache must never be allowed to grow without a bound.
 - Cached derivatives remain presentation data only. They must not be used for editing, export, external handoff or integrity evidence.
+
+---
+
+## A-82 — Mirror progress rows describe the plan actually being run
+
+**Decision.** Before an offline-mirror pass checks storage or transfers its first file, its durable progress row is primed from the fresh plan for that pass: total scope, already-present count, total bytes, already-present/partial bytes, and truncation evidence. User-facing progress then speaks about what remains to copy, while the bar continues to measure progress toward the complete offline scope.
+
+**Why.** A resumed or background pass can start from a row written for an older listing. If storage stops that pass before the first file, the stale row can otherwise claim that copying is finished while simultaneously saying more space is needed. Priming before the first failure point keeps even an interrupted pass truthful.
+
+**Rules.**
+
+- Never let a pause, cancellation or process interruption resurrect an older running row over the user's decision.
+- “Remaining” file and byte copy must be derived from the current plan-backed progress row, not from the total scope alone; files already verified on the phone are not “being brought” again.
+- The progress bar may measure the complete target scope, but copy beside it must make clear whether bytes/files are remaining or already present.

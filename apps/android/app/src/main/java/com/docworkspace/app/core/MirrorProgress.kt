@@ -7,4 +7,8 @@ object MirrorProgress {
         filesTotal > 0 -> (filesDone.toFloat() / filesTotal).coerceIn(0f, 1f)
         else -> 0f
     }
+
+    fun remainingFiles(filesDone: Int, filesTotal: Int): Int = (filesTotal - filesDone).coerceAtLeast(0)
+
+    fun remainingBytes(bytesDone: Long, bytesTotal: Long): Long = (bytesTotal - bytesDone).coerceAtLeast(0)
 }
