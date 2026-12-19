@@ -1,7 +1,6 @@
 package com.docworkspace.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +32,7 @@ import com.docworkspace.app.core.MirrorProgress
 import com.docworkspace.app.core.StoragePolicy
 import com.docworkspace.app.data.MirrorEntity
 import com.docworkspace.app.sync.MirrorEngine
+import java.text.NumberFormat
 
 /**
  * The one place a share or folder scope becomes available on the phone.
@@ -91,9 +91,7 @@ fun ShareSyncSheet(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                (if (dirPath.isBlank()) "The whole share" else "Everything in $dirPath") +
-                    ". Each file is verified against the PC before it counts, so what you see here" +
-                    " opens on a plane with no connection.",
+                "Verified copies open without a connection.",
                 style = MaterialTheme.typography.bodySmall,
                 color = DocColors.Muted,
             )
@@ -118,22 +116,24 @@ fun ShareSyncSheet(
 
                 plan != null -> {
                     PlanSummary(plan)
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
+                    DividerLine()
                     ModeChoice(
                         title = "Download what is missing",
-                        detail = "One pass, then it stops. New files on the PC stay on the PC until you ask again.",
+                        detail = "One pass. New PC files stay there until you ask again.",
                         icon = DocIconKind.Cloud,
                         primary = true,
                         onClick = { onStart(MirrorEngine.MODE_ONCE) },
                     )
-                    Spacer(Modifier.height(8.dp))
+                    DividerLine()
                     ModeChoice(
                         title = "Keep it in sync",
-                        detail = "New files created on the PC arrive on their own, a few at a time, on every sync.",
+                        detail = "New PC files arrive on later syncs.",
                         icon = DocIconKind.Sync,
                         primary = false,
                         onClick = { onStart(MirrorEngine.MODE_KEEP) },
                     )
+                    DividerLine()
                 }
 
                 job != null -> {
@@ -182,8 +182,7 @@ fun ShareSyncSheet(
             DividerLine()
             Spacer(Modifier.height(12.dp))
             Text(
-                "Files you have edited here, or are still saving, are never replaced by a download. " +
-                    "Your storage limit is checked before every file.",
+                "Phone edits are never overwritten. Storage is checked before every file.",
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Faint,
             )
@@ -194,14 +193,8 @@ fun ShareSyncSheet(
 @Composable
 private fun PlanSummary(plan: MirrorEngine.Plan) {
     val missing = plan.pending.size
-    val shape = RoundedCornerShape(DocRadii.xl)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(DocColors.Inset)
-            .padding(horizontal = 18.dp, vertical = 18.dp),
-    ) {
+    val numbers = NumberFormat.getIntegerInstance()
+    Column(Modifier.fillMaxWidth()) {
         Text(
             if (missing == 0) "ALREADY HERE" else "TO DOWNLOAD",
             style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
@@ -210,33 +203,34 @@ private fun PlanSummary(plan: MirrorEngine.Plan) {
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                if (missing == 0) "All set" else "$missing",
-                style = MaterialTheme.typography.displayMedium,
+                if (missing == 0) "All set" else numbers.format(missing),
+                style = MaterialTheme.typography.headlineMedium,
                 color = DocColors.Foreground,
             )
             if (missing > 0) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(7.dp))
                 Text(
                     if (missing == 1) "file" else "files",
                     style = MaterialTheme.typography.titleMedium,
                     color = DocColors.Muted,
-                    modifier = Modifier.padding(bottom = 6.dp),
+                    modifier = Modifier.padding(bottom = 3.dp),
                 )
             }
             Spacer(Modifier.weight(1f))
             Text(
                 StoragePolicy.formatBytes(plan.pendingBytes),
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = DocColors.Accent,
-                modifier = Modifier.padding(bottom = 3.dp),
+                modifier = Modifier.padding(bottom = 2.dp),
             )
         }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            PlanFact("${plan.files.size}", "on the PC")
-            PlanFact(StoragePolicy.formatBytes(plan.totalBytes), "in total")
-            PlanFact("${plan.present}", "here already")
-        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "${numbers.format(plan.files.size)} on the PC · ${numbers.format(plan.present)} here already · " +
+                "${StoragePolicy.formatBytes(plan.totalBytes)} in total",
+            style = MaterialTheme.typography.bodySmall,
+            color = DocColors.Faint,
+        )
         if (plan.pendingBytes > plan.roomBytes) {
             Spacer(Modifier.height(8.dp))
             Text(
@@ -266,8 +260,6 @@ private fun PlanSummary(plan: MirrorEngine.Plan) {
     }
 }
 
-/** Two big choice cards, not a menu: the cost is already stated above, so the
- * only decision left is one pass or continuous. */
 @Composable
 private fun ModeChoice(
     title: String,
@@ -276,45 +268,34 @@ private fun ModeChoice(
     primary: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(DocRadii.xl)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(DocColors.Elevated)
-            .border(
-                1.dp,
-                if (primary) DocColors.Accent.copy(alpha = 0.35f) else DocColors.Border,
-                shape,
-            )
             .pressable(label = title, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(DocRadii.md))
-                .background(if (primary) DocColors.Accent else DocColors.Subtle),
+            Modifier.size(32.dp),
             contentAlignment = Alignment.Center,
         ) {
             DocIcon(
                 icon,
-                if (primary) DocColors.OnAccent else DocColors.Muted,
-                size = 20.dp,
+                if (primary) DocColors.Accent else DocColors.Muted,
+                size = 21.dp,
                 strokeWidth = 1.8f,
             )
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = DocColors.Foreground,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 detail,
                 style = MaterialTheme.typography.bodySmall,
@@ -327,35 +308,11 @@ private fun ModeChoice(
 }
 
 @Composable
-private fun PlanFact(value: String, label: String) {
-    Column {
-        Text(
-            value,
-            style = MaterialTheme.typography.titleMedium,
-            color = DocColors.Foreground,
-            maxLines = 1,
-        )
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = DocColors.Faint,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun JobProgress(job: MirrorEntity) {
     val fraction = MirrorProgress.fraction(job.bytesDone, job.bytesTotal, job.done, job.total)
     val percent = (fraction * 100).toInt()
     val done = job.state != MirrorEngine.STATE_RUNNING && job.state != MirrorEngine.STATE_QUEUED && job.state != MirrorEngine.STATE_PAUSED
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(DocRadii.xl))
-            .background(DocColors.Inset)
-            .padding(horizontal = 18.dp, vertical = 18.dp),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
@@ -371,7 +328,7 @@ private fun JobProgress(job: MirrorEntity) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${job.done} of ${job.total} files",
+                    "${NumberFormat.getIntegerInstance().format(job.done)} of ${NumberFormat.getIntegerInstance().format(job.total)} files",
                     style = MaterialTheme.typography.bodySmall,
                     color = DocColors.Muted,
                 )
@@ -438,11 +395,8 @@ fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(DocRadii.md))
-            .background(DocColors.Inset)
             .pressable(label = "Offline copy details", onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         DocIcon(
@@ -454,11 +408,11 @@ fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(
                 when (job.state) {
-                    MirrorEngine.STATE_QUEUED -> if (job.total > 0) "Waiting to bring ${job.total} files to this phone" else "Offline copy waiting to start"
-                    MirrorEngine.STATE_RUNNING -> "Bringing ${job.total} files to this phone"
+                    MirrorEngine.STATE_QUEUED -> if (job.total > 0) "Waiting to bring ${NumberFormat.getIntegerInstance().format(job.total)} files to this phone" else "Offline copy waiting to start"
+                    MirrorEngine.STATE_RUNNING -> "Bringing ${NumberFormat.getIntegerInstance().format(job.total)} files to this phone"
                     MirrorEngine.STATE_PAUSED -> "Offline copy paused"
                     MirrorEngine.STATE_CANCELLED -> "Offline copy stopped"
-                    else -> "${job.done} files from $scopeName available offline"
+                    else -> "${NumberFormat.getIntegerInstance().format(job.done)} files from $scopeName available offline"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = DocColors.Foreground,
@@ -476,4 +430,5 @@ fun MirrorStrip(job: MirrorEntity, onOpen: () -> Unit) {
         )
         DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 15.dp)
     }
+    DividerLine()
 }

@@ -13,6 +13,7 @@ import androidx.room.withTransaction
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.text.NumberFormat
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -85,6 +86,8 @@ class MirrorEngine(
         private val activeScopes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
         private fun scopeKey(rootId: String, dirPath: String): String = "$rootId\u0000$dirPath"
+
+        private fun count(value: Int): String = NumberFormat.getIntegerInstance().format(value)
     }
 
     suspend fun plan(rootId: String, dirPath: String): Result<Plan> = runCatching {
@@ -671,13 +674,13 @@ class MirrorEngine(
             )
         }
         val message = when {
-            remaining > 0 && job.mode == MODE_KEEP -> "$remaining more will arrive on the next sync"
-            remaining > 0 -> "$remaining still to download"
-            skipped > 0 -> "$done of ${plan.files.size} on this phone · $skipped skipped"
+            remaining > 0 && job.mode == MODE_KEEP -> "${count(remaining)} more will arrive on the next sync"
+            remaining > 0 -> "${count(remaining)} still to download"
+            skipped > 0 -> "${count(done)} of ${count(plan.files.size)} on this phone · $skipped skipped"
             else -> when (plan.files.size) {
                 0 -> "This scope has no files to copy"
                 1 -> "The file is on this phone"
-                else -> "All ${plan.files.size} files are on this phone"
+                else -> "All ${count(plan.files.size)} files are on this phone"
             }
         }
         val finished = db.mirrorDao().find(job.rootId, job.dirPath)?.copy(
