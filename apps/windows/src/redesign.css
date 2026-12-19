@@ -2228,3 +2228,12 @@ h1 {
     margin-top: 0;
   }
 }
+
+/* At the narrowest widths the scope select must yield before it clips: cap
+   its measure and let the name truncate inside rather than crush the bar. */
+@container files (max-width: 520px) {
+  .file-nav-row > .scope-field {
+    max-width: 108px;
+    overflow: hidden;
+  }
+}
