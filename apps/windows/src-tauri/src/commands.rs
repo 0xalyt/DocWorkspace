@@ -519,13 +519,12 @@ pub async fn image_thumbnail(file_id: String, edge: Option<u32>) -> Result<serde
 }
 
 #[tauri::command]
-pub async fn read_media(file_id: String) -> Result<serde_json::Value, String> {
+pub async fn read_media_info(file_id: String) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        match crate::media::read_indexed_media(&file_id)? {
-            crate::media::MediaRead::Bytes { mime, base64 } => Ok(json!({
+        match crate::media::indexed_media_info(&file_id)? {
+            crate::media::MediaRead::WithinCap { mime } => Ok(json!({
                 "status": "ready",
                 "mime": mime,
-                "base64": base64,
             })),
             crate::media::MediaRead::TooLarge { size } => Ok(json!({
                 "status": "too_large",
@@ -535,6 +534,14 @@ pub async fn read_media(file_id: String) -> Result<serde_json::Value, String> {
     })
     .await
     .map_err(|error| format!("Could not read the media: {error}"))?
+}
+
+#[tauri::command]
+pub async fn read_media_bytes(file_id: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::media::indexed_media_bytes(&file_id))
+        .await
+        .map_err(|error| format!("Could not read the media: {error}"))?
+        .map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]

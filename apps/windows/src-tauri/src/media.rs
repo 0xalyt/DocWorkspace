@@ -8,7 +8,6 @@
 //! playback that only works on some platforms is not playback.)
 
 use crate::index;
-use base64::Engine;
 
 /// Beyond this the copy through the IPC bridge costs more memory than a
 /// phone video is worth. The surface says the size honestly instead of
@@ -34,11 +33,11 @@ pub fn mime_for(name: &str) -> &'static str {
 }
 
 pub enum MediaRead {
-    Bytes { mime: &'static str, base64: String },
+    WithinCap { mime: &'static str },
     TooLarge { size: u64 },
 }
 
-pub fn read_indexed_media(file_id: &str) -> Result<MediaRead, String> {
+fn checked_indexed_media(file_id: &str) -> Result<(index::FileRow, MediaRead), String> {
     let file = index::file_row(file_id).ok_or_else(|| "File not found.".to_string())?;
     if file.deleted {
         return Err("This file was deleted or moved.".to_string());
@@ -48,17 +47,27 @@ pub fn read_indexed_media(file_id: &str) -> Result<MediaRead, String> {
         return Err("This file is not video, audio or a PDF.".to_string());
     }
     if file.size as u64 > MAX_IN_APP_MEDIA_BYTES {
-        return Ok(MediaRead::TooLarge { size: file.size as u64 });
+        return Ok((file.clone(), MediaRead::TooLarge { size: file.size as u64 }));
+    }
+    let mime = mime_for(&file.name);
+    Ok((file, MediaRead::WithinCap { mime }))
+}
+
+pub fn indexed_media_info(file_id: &str) -> Result<MediaRead, String> {
+    Ok(checked_indexed_media(file_id)?.1)
+}
+
+/// The original bytes, transferred raw over the IPC bridge. Base64 was the
+/// first implementation; for a 24 MB PDF it cost tens of millions of JavaScript
+/// iterations before a single page could paint, so the bytes now cross as
+/// bytes.
+pub fn indexed_media_bytes(file_id: &str) -> Result<Vec<u8>, String> {
+    let (file, _) = checked_indexed_media(file_id)?;
+    if file.size as u64 > MAX_IN_APP_MEDIA_BYTES {
+        return Err("This file is too large to read into the window.".to_string());
     }
     let path = index::resolve_read_target(&file.root_id, &file.rel_path).map_err(|e| format!("{e:#}"))?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("Could not read the file: {e}"))?;
-    if bytes.len() as u64 > MAX_IN_APP_MEDIA_BYTES {
-        return Ok(MediaRead::TooLarge { size: bytes.len() as u64 });
-    }
-    Ok(MediaRead::Bytes {
-        mime: mime_for(&file.name),
-        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-    })
+    std::fs::read(&path).map_err(|e| format!("Could not read the file: {e}"))
 }
 
 #[cfg(test)]

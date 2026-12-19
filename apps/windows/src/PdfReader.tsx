@@ -18,13 +18,10 @@ export function usePdfDocument(fileId: string | null): PdfState {
     let loaded: LoadedPdf | null = null;
     setState({ phase: 'loading' });
     api
-      .readMedia(fileId)
-      .then(async (result) => {
-        if (cancelled || result.status !== 'ready' || !result.base64) throw new Error('unreadable');
-        const binary = atob(result.base64);
-        const bytes = new Uint8Array(binary.length);
-        for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-        const doc = await loadPdf(bytes);
+      .readMediaBytes(fileId)
+      .then(async (buffer) => {
+        if (cancelled) throw new Error('unreadable');
+        const doc = await loadPdf(new Uint8Array(buffer));
         if (cancelled) {
           doc.destroy();
           return;

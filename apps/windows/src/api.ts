@@ -125,9 +125,13 @@ export const deleteEntry = (rootId: string, relPath: string) =>
 export const imageThumbnail = (fileId: string, edge = 192) =>
   invoke<ImageThumbnail>('image_thumbnail', { fileId, edge });
 
-/** Original media bytes for in-window playback, capped host-side. */
-export const readMedia = (fileId: string) =>
-  invoke<{ status: string; mime?: string; base64?: string; size?: number }>('read_media', { fileId });
+/** Original media bytes for in-window playback, capped host-side. The bytes
+ * cross the bridge raw — never base64 — so a large PDF paints its first page
+ * in milliseconds instead of after millions of decode iterations. */
+export const readMediaInfo = (fileId: string) =>
+  invoke<{ status: string; mime?: string; size?: number }>('read_media_info', { fileId });
+export const readMediaBytes = (fileId: string) =>
+  invoke<ArrayBuffer>('read_media_bytes', { fileId });
 
 export const readDocument = (fileId: string) =>
   invoke<DocumentView>('read_document', { fileId });
