@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import * as api from '../api';
 import { Empty, Icon, ProgressBar, rememberRowCount, SkeletonRows } from '../components';
 import { typeVisualFor } from '../typeVisual';
-import { formatBytes, plural, timeAgo } from '../format';
+import { useImageThumbnailState } from '../thumbnails';
+import type { Entry } from '../types';
+import { plural } from '../format';
 import { setupComplete, setupSteps } from '../navigation';
 import type { EditorRecovery, HostInfo, RecentFile, Tab, WorkspaceStats } from '../types';
 
@@ -33,6 +35,39 @@ interface Attention {
  * collected into one list that is absent when there is nothing to decide, and
  * documents are rows with a real hierarchy rather than cards of equal weight.
  */
+/** A recent document as a face, not a row — memory is visual. Images paint
+ * their real derived preview through the same verified pipeline as Files;
+ * everything else wears its family tile. The folder line stays because here it
+ * is context, not repetition: recents gather from every share. */
+function RecentCard({ file, onOpen }: { file: RecentFile; onOpen: () => void }) {
+  const ext = file.name.includes('.') ? file.name.split('.')!.pop()!.toLowerCase() : '';
+  const isImageExt = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tiff', 'heic'].includes(ext);
+  const probe = {
+    file_id: file.file_id,
+    rev: file.rev,
+    capability: isImageExt ? 'image' : 'binary',
+    missing: false,
+  } as Entry;
+  const thumbnail = useImageThumbnailState(probe, true, 192).thumbnail;
+  const visual = typeVisualFor(file.name, '', false);
+  const folder = file.rel_path.includes('/')
+    ? `${file.root_name} / ${file.rel_path.slice(0, file.rel_path.lastIndexOf('/'))}`
+    : file.root_name;
+  return (
+    <button className="recent-card" onClick={onOpen} title={`Open ${file.name}`}>
+      <span className={`recent-card-face tile-${visual.family} ${thumbnail ? 'has-thumb' : ''}`} aria-hidden>
+        {thumbnail ? (
+          <img src={thumbnail.url} alt="" aria-hidden />
+        ) : (
+          <Icon name={visual.icon} size={30} strokeWidth={1.5} />
+        )}
+      </span>
+      <span className="recent-card-name">{file.name}</span>
+      <span className="recent-card-sub">{folder}</span>
+    </button>
+  );
+}
+
 export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props) {
   const [recent, setRecent] = useState<RecentFile[] | null>(null);
   const [recentError, setRecentError] = useState<string | null>(null);
@@ -287,36 +322,11 @@ export function Home({ host, stats, deviceCount, onNavigate, onOpenFile }: Props
               : 'The folder is shared but no supported documents are inside it yet.'}
           </Empty>
         ) : (
-          <>
-          <div className="wl-cols" aria-hidden>
-            <span />
-            <span>Name</span>
-            <span>Size</span>
-            <span>Updated</span>
+          <div className="recent-strip">
+            {recent.map((file) => (
+              <RecentCard key={file.file_id} file={file} onOpen={() => onOpenFile(file.file_id)} />
+            ))}
           </div>
-          <ul className="wl-list">
-            {recent.map((file) => {
-              const folder = file.rel_path.includes('/')
-                ? `${file.root_name} / ${file.rel_path.slice(0, file.rel_path.lastIndexOf('/'))}`
-                : file.root_name;
-              return (
-                <li key={file.file_id}>
-                  <button className="wl-row" onClick={() => onOpenFile(file.file_id)}>
-                    <span className={`wl-glyph tint-${typeVisualFor(file.name, '', false).family}`} aria-hidden>
-                      <Icon name={typeVisualFor(file.name, '', false).icon} size={15} />
-                    </span>
-                    <span className="wl-main">
-                      <span className="wl-name">{file.name}</span>
-                      <span className="wl-path">{folder}</span>
-                    </span>
-                    <span className="wl-meta">{formatBytes(file.size)}</span>
-                    <span className="wl-meta">{timeAgo(file.updated_at)}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          </>
         )}
       </section>
 

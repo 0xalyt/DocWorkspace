@@ -2262,6 +2262,83 @@ h1 {
   color: var(--accent);
 }
 
+/* ---------- visual recents ---------- */
+/* Memory is visual: recents are faces, found by recognizing rather than
+   reading. The folder line stays — recents gather from every share, so here
+   it is context rather than repetition. */
+.recent-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 4px;
+}
+
+.recent-card {
+  display: flex;
+  flex-direction: column;
+  padding: 9px 8px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .recent-card:hover {
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+  }
+}
+
+.recent-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.recent-card-face {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  margin-bottom: 7px;
+}
+
+.recent-card-face.has-thumb {
+  background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+}
+
+.recent-card-face.has-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.recent-card-name {
+  font-size: 12.5px;
+  line-height: 16px;
+  color: var(--text);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.recent-card-sub {
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- grid view ---------- */
 /* The grid is how visual collections want to be seen: the face carries the
    content or the family, the name carries the identity, nothing else competes.
@@ -2331,27 +2408,27 @@ h1 {
 /* Family faces: the same quiet tints the row glyphs wear, as fields. In a
    grid the tile is the type signal, so the color is doing the work the text
    label does in the list — it is not decoration. */
-.doc-card-face.tile-folder { background: #f3e9d7; color: #8a6d3b; }
-.doc-card-face.tile-pdf { background: #f9e8e4; color: #9c4038; }
-.doc-card-face.tile-doc { background: #e9eff5; color: #2f5d8a; }
-.doc-card-face.tile-sheet { background: #e7f2ea; color: #3d7050; }
-.doc-card-face.tile-slides { background: #f8eedf; color: #96620a; }
-.doc-card-face.tile-image { background: #edeaf5; color: #6b5580; }
-.doc-card-face.tile-media { background: #e8f0f2; color: #3a6b75; }
-.doc-card-face.tile-code { background: #eceae4; color: #5c6470; }
-.doc-card-face.tile-archive { background: #efe9e4; color: #77593f; }
-.doc-card-face.tile-other { background: #efede6; color: #626b76; }
+.tile-folder { background: #f3e9d7; color: #8a6d3b; }
+.tile-pdf { background: #f9e8e4; color: #9c4038; }
+.tile-doc { background: #e9eff5; color: #2f5d8a; }
+.tile-sheet { background: #e7f2ea; color: #3d7050; }
+.tile-slides { background: #f8eedf; color: #96620a; }
+.tile-image { background: #edeaf5; color: #6b5580; }
+.tile-media { background: #e8f0f2; color: #3a6b75; }
+.tile-code { background: #eceae4; color: #5c6470; }
+.tile-archive { background: #efe9e4; color: #77593f; }
+.tile-other { background: #efede6; color: #626b76; }
 
-:root[data-theme='dark'] .doc-card-face.tile-folder { background: #2e2a1e; color: #d9bc7a; }
-:root[data-theme='dark'] .doc-card-face.tile-pdf { background: #33201e; color: #e89a90; }
-:root[data-theme='dark'] .doc-card-face.tile-doc { background: #1e2a38; color: #9dc0e8; }
-:root[data-theme='dark'] .doc-card-face.tile-sheet { background: #1b2b22; color: #93d3ae; }
-:root[data-theme='dark'] .doc-card-face.tile-slides { background: #2e2617; color: #e6c078; }
-:root[data-theme='dark'] .doc-card-face.tile-image { background: #272230; color: #c4aee0; }
-:root[data-theme='dark'] .doc-card-face.tile-media { background: #1a2a2d; color: #8fc7cf; }
-:root[data-theme='dark'] .doc-card-face.tile-code { background: #24272c; color: #aeb6c2; }
-:root[data-theme='dark'] .doc-card-face.tile-archive { background: #2b241c; color: #c9a87f; }
-:root[data-theme='dark'] .doc-card-face.tile-other { background: #22262b; color: #99a2ae; }
+:root[data-theme='dark'] .tile-folder { background: #2e2a1e; color: #d9bc7a; }
+:root[data-theme='dark'] .tile-pdf { background: #33201e; color: #e89a90; }
+:root[data-theme='dark'] .tile-doc { background: #1e2a38; color: #9dc0e8; }
+:root[data-theme='dark'] .tile-sheet { background: #1b2b22; color: #93d3ae; }
+:root[data-theme='dark'] .tile-slides { background: #2e2617; color: #e6c078; }
+:root[data-theme='dark'] .tile-image { background: #272230; color: #c4aee0; }
+:root[data-theme='dark'] .tile-media { background: #1a2a2d; color: #8fc7cf; }
+:root[data-theme='dark'] .tile-code { background: #24272c; color: #aeb6c2; }
+:root[data-theme='dark'] .tile-archive { background: #2b241c; color: #c9a87f; }
+:root[data-theme='dark'] .tile-other { background: #22262b; color: #99a2ae; }
 
 .doc-card-name {
   font-size: 12.5px;
