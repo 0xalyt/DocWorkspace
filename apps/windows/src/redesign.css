@@ -1966,3 +1966,60 @@ h1 {
     margin: 2px 0 0;
   }
 }
+
+/* ---------- files workspace: use the window, act where meaning lives ---------- */
+
+/* Share-management actions sit at the foot of the locations column, quiet
+   until needed; the primary is the one that adds a whole folder. */
+.roots-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.roots-actions > .btn:first-child {
+  flex: 1 0 100%;
+}
+
+.roots-actions > .btn:nth-child(2) {
+  flex: 1 1 auto;
+}
+
+.roots-actions .btn {
+  padding: 5px 8px;
+  font-size: 12px;
+  justify-content: center;
+  min-width: 0;
+}
+
+.roots-actions .btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Wide displays are for working: a file manager stretches instead of
+   floating a narrow strip in dead space. Reading-heavy pages keep their
+   measure through their own narrower caps. */
+@media (min-width: 1200px) {
+  .page {
+    max-width: 1320px;
+  }
+}
+
+@media (min-width: 1700px) {
+  .page {
+    max-width: 1560px;
+  }
+}
+
+/* Desktop pointer density: rows for a mouse, not a thumb. */
+@media (hover: hover) and (pointer: fine) {
+  .doc-row {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}
