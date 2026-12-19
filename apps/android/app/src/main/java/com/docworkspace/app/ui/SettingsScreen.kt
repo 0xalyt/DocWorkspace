@@ -397,20 +397,25 @@ fun SettingsScreen(controller: AppController) {
                     HostAddress.routeKind(it, routeMeta[it]) == HostAddress.RouteKind.CUSTOM_ROUTE
                 }
                 val remoteFacts = controller.remotePhoneFacts
+                val relayAnswering = controller.activeRouteKind == HostAddress.RouteKind.RELAY
                 val remoteStep = RemoteAccessGuide.nextStep(
                     privateRouteAnswering = controller.activeRouteKind == HostAddress.RouteKind.PRIVATE_OVERLAY,
                     privateRouteProvenBefore = controller.remoteAccessProof != null,
                     hasPrivateRoute = privateRoutes.isNotEmpty(),
                     tailscaleInstalled = remoteFacts?.tailscaleInstalled == true,
                     vpnActive = remoteFacts?.vpnActive == true,
+                    relayAnswering = relayAnswering,
+                    hasRelay = relayAddress.isNotBlank(),
                 )
 
                 SectionLabel("Away from home", modifier = Modifier.padding(start = 0.dp, top = 10.dp, bottom = 0.dp))
                 CardSurface(padding = 0, flat = true) {
                     Column {
                         val stepTitle = when (remoteStep) {
-                            RemoteAccessStep.WORKING_NOW -> "Private route is answering now"
+                            RemoteAccessStep.WORKING_NOW ->
+                                if (relayAnswering) "The relay is carrying remote access now" else "Private route is answering now"
                             RemoteAccessStep.PROVEN_BEFORE -> "Remote route has answered before"
+                            RemoteAccessStep.RELAY_READY -> "The relay is set up"
                             RemoteAccessStep.INSTALL_TAILSCALE -> "Set up remote access"
                             RemoteAccessStep.CONNECT_VPN -> "Connect the private network"
                             RemoteAccessStep.ADD_PRIVATE_ROUTE -> "Add the PC's private address"
@@ -418,7 +423,13 @@ fun SettingsScreen(controller: AppController) {
                         }
                         val stepBody = when (remoteStep) {
                             RemoteAccessStep.WORKING_NOW ->
-                                "This phone is reaching the PC through a private-network route with the pinned certificate."
+                                if (relayAnswering) {
+                                    "This phone is reaching the PC through the relay with the pinned certificate. The relay cannot read anything it carries."
+                                } else {
+                                    "This phone is reaching the PC through a private-network route with the pinned certificate."
+                                }
+                            RemoteAccessStep.RELAY_READY ->
+                                "When no direct route exists, this phone reaches the PC through the relay — nothing more to install. The relay only ever carries encrypted bytes."
                             RemoteAccessStep.PROVEN_BEFORE ->
                                 "A private-network route passed an authenticated pinned-certificate check earlier."
                             RemoteAccessStep.INSTALL_TAILSCALE ->
@@ -434,15 +445,17 @@ fun SettingsScreen(controller: AppController) {
                         Spacer(Modifier.height(4.dp))
                         Text(stepBody, style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
                         Spacer(Modifier.height(10.dp))
-                        Text(
-                            when {
-                                remoteFacts == null -> "Checking Tailscale and VPN state…"
-                                else -> (if (remoteFacts.tailscaleInstalled) "Tailscale installed" else "Tailscale not installed") +
-                                    (if (remoteFacts.vpnActive) " · VPN active" else " · no VPN detected")
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (remoteFacts?.vpnActive == true) DocColors.Success else DocColors.Faint,
-                        )
+                        if (!relayAnswering && relayAddress.isBlank()) {
+                            Text(
+                                when {
+                                    remoteFacts == null -> "Checking Tailscale and VPN state…"
+                                    else -> (if (remoteFacts.tailscaleInstalled) "Tailscale installed" else "Tailscale not installed") +
+                                        (if (remoteFacts.vpnActive) " · VPN active" else " · no VPN detected")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (remoteFacts?.vpnActive == true) DocColors.Success else DocColors.Faint,
+                            )
+                        }
                         Spacer(Modifier.height(12.dp))
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -481,15 +494,28 @@ fun SettingsScreen(controller: AppController) {
                                         showAddress = true
                                     },
                                 )
+                                RemoteAccessStep.RELAY_READY -> PrimaryButton(
+                                    text = "Check the connection",
+                                    onClick = { controller.checkConnection() },
+                                )
                                 RemoteAccessStep.CHECK_PRIVATE_ROUTE,
                                 RemoteAccessStep.WORKING_NOW,
-                                RemoteAccessStep.PROVEN_BEFORE -> PrimaryButton(
-                                    text = if (controller.testingRoute == null) "Check private route" else "Checking…",
-                                    enabled = controller.testingRoute == null,
-                                    onClick = {
-                                        privateRoutes.firstOrNull()?.let { controller.testHostRoute(it) }
-                                    },
-                                )
+                                RemoteAccessStep.PROVEN_BEFORE -> {
+                                    if (relayAnswering || relayAddress.isNotBlank()) {
+                                        PrimaryButton(
+                                            text = "Check the connection",
+                                            onClick = { controller.checkConnection() },
+                                        )
+                                    } else {
+                                        PrimaryButton(
+                                            text = if (controller.testingRoute == null) "Check private route" else "Checking…",
+                                            enabled = controller.testingRoute == null,
+                                            onClick = {
+                                                privateRoutes.firstOrNull()?.let { controller.testHostRoute(it) }
+                                            },
+                                        )
+                                    }
+                                }
                             }
                             QuietButton(
                                 text = "Refresh",
