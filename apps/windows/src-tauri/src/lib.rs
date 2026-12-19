@@ -225,6 +225,7 @@ pub fn run() {
             commands::clear_editor_journal,
             commands::list_editor_recoveries,
             commands::list_versions,
+            commands::file_text_preview,
             commands::deleted_recovery,
             commands::folder_recovery,
             commands::read_version,

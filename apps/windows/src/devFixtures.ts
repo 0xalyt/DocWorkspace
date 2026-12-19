@@ -920,6 +920,12 @@ function reply(cmd: string, args: Record<string, unknown> = {}): unknown {
           } satisfies EditorRecovery;
         });
     }
+    case 'file_text_preview':
+      return {
+        status: 'ready',
+        text: 'Quarterly plan\n\nThe workspace migration finishes Tuesday. Offline reading keeps working while the PC is away, and every phone edit lands back in the original document.\n\nOpen items\n\tConfirm the backup destination\tDue Friday\n\tReview offline copies\t120 GB budget',
+        truncated: true,
+      };
     case 'list_versions':
       return [
         {

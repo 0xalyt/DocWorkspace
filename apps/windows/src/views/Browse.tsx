@@ -297,6 +297,55 @@ function DetailsImagePreview({ entry }: { entry: Entry }) {
   );
 }
 
+/** Formats with a real extraction path on the host: text the indexer already
+ * read, so previewing it in the inspector costs one local SQLite read. */
+const TEXT_PREVIEW_CAPABILITIES = new Set([
+  'text',
+  'markdown',
+  'json',
+  'xml',
+  'rtf',
+  'word',
+  'spreadsheet',
+  'presentation',
+  'pdf',
+]);
+
+/**
+ * Read-only document text in the inspector. Like the image preview, it is
+ * presentation data only: the host caps it, and the original bytes still
+ * belong to Open. Empty, pending or unreadable documents render nothing —
+ * the inspector does not nag about a format detail.
+ */
+function DetailsTextPreview({ entry }: { entry: Entry }) {
+  const [preview, setPreview] = useState<{ text: string; truncated: boolean } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setPreview(null);
+    if (!entry.file_id) return;
+    api
+      .fileTextPreview(entry.file_id)
+      .then((result) => {
+        if (cancelled) return;
+        if (result.status === 'ready' && result.text.trim().length > 0) {
+          setPreview({ text: result.text, truncated: result.truncated });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.file_id]);
+  if (!preview) return null;
+  return (
+    <div className="details-text-preview">
+      <span className="eyebrow">Preview</span>
+      <pre>{preview.text}</pre>
+      {preview.truncated ? <span className="small faint">Shortened — open the document for the full text.</span> : null}
+    </div>
+  );
+}
+
 /** Full in-workspace image viewing. The large preview is still derived and
  * hash-checked; opening the original in another app remains an explicit action. */
 function ImageViewerDialog({
@@ -2484,6 +2533,11 @@ export function Browse({
 
                 {primaryEntry.kind === 'file' && primaryEntry.capability === 'image' && !primaryEntry.missing ? (
                   <DetailsImagePreview entry={primaryEntry} />
+                ) : null}
+                {primaryEntry.kind === 'file' &&
+                TEXT_PREVIEW_CAPABILITIES.has(primaryEntry.capability) &&
+                !primaryEntry.missing ? (
+                  <DetailsTextPreview entry={primaryEntry} />
                 ) : null}
 
                 <dl className="detail-rows">
