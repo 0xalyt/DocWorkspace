@@ -891,13 +891,15 @@ h1 {
 @container files (max-width: 620px) {
   .doc-head,
   .doc-row {
-    grid-template-columns: minmax(0, 1fr) 64px 92px;
+    grid-template-columns: minmax(0, 1fr) 64px;
   }
 
-  .doc-head > span:nth-child(2),
+  .doc-head > :nth-child(2),
   .doc-row > .cell:nth-child(2),
-  .doc-head > span:nth-child(4),
-  .doc-row > .cell:nth-child(4) {
+  .doc-head > :nth-child(4),
+  .doc-row > .cell:nth-child(4),
+  .doc-head > :nth-child(5),
+  .doc-row > .cell-end {
     display: none;
   }
 
@@ -912,9 +914,9 @@ h1 {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .doc-head > span:nth-child(3),
+  .doc-head > :nth-child(3),
   .doc-row > .cell:nth-child(3),
-  .doc-head > span:nth-child(5),
+  .doc-head > :nth-child(5),
   .doc-row > .cell-end {
     display: none;
   }
@@ -2224,5 +2226,14 @@ h1 {
 
   .home-columns .wl-section {
     margin-top: 0;
+  }
+}
+
+/* At the narrowest widths the scope select must yield before it clips: cap
+   its measure and let the name truncate inside rather than crush the bar. */
+@container files (max-width: 520px) {
+  .file-nav-row > .scope-field {
+    max-width: 108px;
+    overflow: hidden;
   }
 }

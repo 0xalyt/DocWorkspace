@@ -226,13 +226,17 @@ describe('Files workspace', () => {
     const { notify } = renderBrowse();
 
     const row = await screen.findByRole('row', { name: /report\.txt/ }, FIND);
+    const firstRowTop = screen.getAllByRole('row')[0].getBoundingClientRect().top;
     fireEvent.click(row, { ctrlKey: true });
+    // The selection bar floats at the foot of the list; it must never insert
+    // space above the rows. The invariant that matters is positional: the row
+    // under the pointer must not move when selection actions appear, or a
+    // double-click lands on two different documents.
+    await waitFor(() => expect(document.querySelector('.selection-bar')).toBeTruthy());
+    expect(screen.getAllByRole('row')[0].getBoundingClientRect().top).toBe(firstRowTop);
     const details = await openDetails();
     await waitFor(() => expect(within(details).getByText('report.txt')).toBeTruthy());
     expect(within(details).getByRole('button', { name: 'Move' })).toBeTruthy();
-    // Selection actions live in the stable details pane. A bar inserted above
-    // the rows moved the rows between the first and second click of a double-click.
-    expect(document.querySelector('.selection-bar')).toBeNull();
 
     // The first folder load can be replaced by the scan refresh underneath the
     // test. Re-find the live row before opening the menu instead of sending the
