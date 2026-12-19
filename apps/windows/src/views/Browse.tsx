@@ -2360,7 +2360,7 @@ export function Browse({
           </div>
           <div className="roots-actions">
             <button
-              className="btn btn-sm btn-primary"
+              className="btn btn-sm"
               onClick={() => void addFolderNow()}
               disabled={adding}
             >
@@ -3069,7 +3069,7 @@ export function Browse({
                     </span>
                     <span className="cell cell-end" role="cell">
                       {entry.missing ? (
-                        <Badge tone="danger">Missing</Badge>
+                        <Badge tone="warning">Missing</Badge>
                       ) : entry.kind === 'folder' ? (
                         <Icon name="chevron" size={15} />
                       ) : !entry.file_id ? (
