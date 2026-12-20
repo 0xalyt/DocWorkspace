@@ -97,38 +97,47 @@ pub fn create_pairing_session() -> Result<serde_json::Value, String> {
     if port == 0 {
         return Err("The local server is not running yet. Try again in a moment.".into());
     }
-    let conn = db::db().conn();
     let now = db::now_ms();
-    // Used and expired codes are both dead; retaining either only keeps a
-    // short-lived secret in the database longer than necessary.
-    let _ = conn.execute(
-        "DELETE FROM pairing_sessions WHERE expires_at < ?1 OR used_at IS NOT NULL",
-        [now],
-    );
-
-    // A code must identify exactly one live session.
-    let mut code = util::random_code();
-    for _ in 0..10 {
-        let taken: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pairing_sessions WHERE code = ?1 AND used_at IS NULL AND expires_at > ?2",
-                rusqlite::params![code, now],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
-        if taken == 0 {
-            break;
-        }
-        code = util::random_code();
-    }
-
     let id = uuid::Uuid::now_v7().to_string();
     let expires_at = now + 5 * 60 * 1000;
-    conn.execute(
-        "INSERT INTO pairing_sessions (id, code, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![id, code, expires_at, now],
-    )
-    .map_err(|e| e.to_string())?;
+    // The connection guard must be released before the response is built:
+    // the QR payload carries the relay configuration, which is itself read
+    // from this same database. Holding the guard across that read deadlocked
+    // the command against itself — the session row landed, the promise never
+    // resolved, and the pairing surface never changed. Pairing was silently
+    // impossible whenever the relay address came from settings.
+    let code = {
+        let conn = db::db().conn();
+        // Used and expired codes are both dead; retaining either only keeps a
+        // short-lived secret in the database longer than necessary.
+        let _ = conn.execute(
+            "DELETE FROM pairing_sessions WHERE expires_at < ?1 OR used_at IS NOT NULL",
+            [now],
+        );
+
+        // A code must identify exactly one live session.
+        let mut code = util::random_code();
+        for _ in 0..10 {
+            let taken: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pairing_sessions WHERE code = ?1 AND used_at IS NULL AND expires_at > ?2",
+                    rusqlite::params![code, now],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+            if taken == 0 {
+                break;
+            }
+            code = util::random_code();
+        }
+
+        conn.execute(
+            "INSERT INTO pairing_sessions (id, code, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![id, code, expires_at, now],
+        )
+        .map_err(|e| e.to_string())?;
+        code
+    };
 
     let url = identity::local_url(port);
     let urls = identity::reachable_urls(port);
