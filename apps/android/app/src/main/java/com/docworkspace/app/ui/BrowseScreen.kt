@@ -511,6 +511,10 @@ private fun BrowseCard(
         Spacer(Modifier.height(1.dp))
         Text(
             when {
+                // A conflict outranks every other fact about the file: the
+                // person must decide before anything else can move. Rows say
+                // it with a pill; the card's only line of prose carries it.
+                state == DocState.CONFLICT -> "Needs a decision"
                 entry.missing -> "Missing · open to restore"
                 entry.isDir -> {
                     if (entry.mtime > 0) "Folder · " + fileDate(entry.mtime) else "Folder"
@@ -518,7 +522,11 @@ private fun BrowseCard(
                 else -> Capabilities.label(capability) + " · " + StoragePolicy.formatBytes(entry.size)
             },
             style = MaterialTheme.typography.labelSmall,
-            color = if (entry.missing) DocColors.Warning else DocColors.Faint,
+            color = when {
+                state == DocState.CONFLICT -> DocColors.Danger
+                entry.missing -> DocColors.Warning
+                else -> DocColors.Faint
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
