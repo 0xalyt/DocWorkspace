@@ -2299,3 +2299,21 @@ h1 {
   -webkit-mask-image: linear-gradient(to bottom, black 68%, transparent 98%);
   mask-image: linear-gradient(to bottom, black 68%, transparent 98%);
 }
+
+/* The narrow adaptation was half-built: below 1360px the files panel is
+   forced into column 1 and the compact root-strip appears for switching —
+   but the roots rail itself never stepped out, so rail and panel collided
+   in column 1 and the rail swallowed the wide track. At every window width
+   in the common range the toolbar compressed into a sliver. The rail now
+   actually steps out, as the design always intended: the strip switches
+   locations, the panel gets the width. */
+@media (max-width: 1360px) {
+  .workspace,
+  .workspace.has-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace > aside[aria-label='Shared locations'] {
+    display: none;
+  }
+}
