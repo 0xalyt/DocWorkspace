@@ -17,7 +17,7 @@ import {
 import { FILTERS, matchesFilter } from '../fileFilters';
 import { PdfPages, usePdfDocument } from '../PdfReader';
 import type { FilterKey } from '../fileFilters';
-import { formatBytes, plural, timeAgo } from '../format';
+import { formatBytes, formatTime, plural, timeAgo } from '../format';
 import { typeVisualFor } from '../typeVisual';
 import { observeRow, useImageThumbnailState } from '../thumbnails';
 import type { RowThumbnail } from '../thumbnails';
@@ -3392,8 +3392,15 @@ export function Browse({
                         <article className="history-row" key={item.version_id}>
                           <div className="history-main">
                             <span className="history-title">Revision {item.rev}</span>
-                            <span className="small faint">
-                              {timeAgo(item.created_at)} · {formatBytes(item.size)} ·{' '}
+                            <span className="small faint" title={formatTime(item.created_at)}>
+                              {Date.now() - item.created_at < 24 * 60 * 60 * 1000
+                                // Today reads as rhythm; anything older needs
+                                // its date. The audit caught rows that said
+                                // only "7 min ago" — fine for minutes, blind
+                                // for days. The exact moment stays one hover
+                                // away regardless.
+                                ? timeAgo(item.created_at)
+                                : formatTime(item.created_at)} · {formatBytes(item.size)} ·{' '}
                               {item.device_name || 'Unknown device'}
                             </span>
                           </div>
