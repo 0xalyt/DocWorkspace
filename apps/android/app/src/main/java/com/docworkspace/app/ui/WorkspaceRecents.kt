@@ -2,6 +2,7 @@ package com.docworkspace.app.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -251,6 +252,11 @@ private fun WorkspaceRecentCard(
                 .background(
                     if (thumb != null) DocColors.Subtle
                     else androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg),
+                )
+                .border(
+                    width = 1.dp,
+                    color = DocColors.Ink.copy(alpha = if (dark) 0.10f else 0.07f),
+                    shape = RoundedCornerShape(10.dp),
                 ),
             contentAlignment = Alignment.Center,
         ) {
