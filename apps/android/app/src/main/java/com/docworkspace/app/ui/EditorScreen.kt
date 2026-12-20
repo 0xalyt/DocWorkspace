@@ -1419,8 +1419,11 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             savedAt = savedAt,
             words = counts?.first,
             characters = counts?.second,
-            line = cursorPosition?.first,
-            column = cursorPosition?.second,
+            // Line and column are a programmer's instrument — meaningful in
+            // structured text, noise beside prose. The footer sees them only
+            // where they help.
+            line = if (isJson) cursorPosition?.first else null,
+            column = if (isJson) cursorPosition?.second else null,
             compact = imeVisible,
             actionLabel = footerAction,
             actionEnabled = !busy && (
@@ -1656,7 +1659,7 @@ private fun SaveStatusFooter(
                 enabled = actionEnabled,
                 onClick = onAction,
             )
-        } else if (!compact && words != null && characters != null && line != null && column != null) {
+        } else if (!compact && words != null && characters != null) {
             Text(
                 "$words ${EditorTools.noun(words, "word", "words")} · " +
                     "${String.format(Locale.getDefault(), "%,d", characters)} " +
@@ -1664,12 +1667,14 @@ private fun SaveStatusFooter(
                 style = MaterialTheme.typography.labelSmall,
                 color = DocColors.Faint,
             )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "Ln $line, Col $column",
-                style = MaterialTheme.typography.labelSmall,
-                color = DocColors.Faint,
-            )
+            if (line != null && column != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Ln $line, Col $column",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DocColors.Faint,
+                )
+            }
         }
     }
 }
