@@ -758,8 +758,93 @@ class Repository(
             }
         }
 
+    /**
+     * Writes every piece of local work with user value into
+     * filesDir/rescued/<timestamp>/ before unpair wipes it. Structure mirrors
+     * the workspace paths so the rescue reads as the workspace did. A
+     * manifest records what was carried and why. Best-effort by design: a
+     * failed rescue must never block the privacy boundary itself.
+     */
+    private suspend fun rescueBeforeWipe() {
+        val drafts = db.draftDao().all()
+        val outbox = db.outboxDao().all()
+        val cached = db.cacheDao().all()
+        if (drafts.isEmpty() && cached.isEmpty()) return
+
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd-HHmmss", java.util.Locale.US)
+            .format(java.util.Date())
+        val rootDir = File(appContext.filesDir, "rescued/$stamp")
+        val pathsByFileId = cached.associate { it.fileId to it.relPath }
+        val carried = mutableListOf<String>()
+
+        // Queued operations are the most committed form of unsent work.
+        outbox.forEach { op ->
+            if (op.content.isNotEmpty()) {
+                val rel = pathsByFileId[op.fileId] ?: op.fileId
+                val target = File(rootDir, com.docworkspace.app.core.RescuePlan.unsentName(rel))
+                target.parentFile?.mkdirs()
+                target.writeText(op.content)
+                carried.add("unsent edit: $rel")
+            }
+        }
+
+        // Drafts not already captured by the outbox.
+        val outboxFileIds = outbox.map { it.fileId }.toSet()
+        drafts.forEach { draft ->
+            if (draft.fileId in outboxFileIds) return@forEach
+            if (!com.docworkspace.app.core.RescuePlan.draftHasUnsentWork(draft.content)) return@forEach
+            val rel = pathsByFileId[draft.fileId] ?: draft.fileId
+            val target = File(rootDir, com.docworkspace.app.core.RescuePlan.unsentName(rel))
+            target.parentFile?.mkdirs()
+            target.writeText(draft.content)
+            carried.add("unsent draft: $rel")
+        }
+
+        // Offline copies the person chose to keep.
+        cached.filter { it.pinned }.forEach { entry ->
+            val source = File(entry.localPath)
+            if (!source.exists()) return@forEach
+            val target = File(rootDir, com.docworkspace.app.core.RescuePlan.safeRelative(entry.relPath, entry.name))
+            target.parentFile?.mkdirs()
+            runCatching { source.copyTo(target, overwrite = true) }
+                .onSuccess { carried.add("kept copy: ${entry.relPath}") }
+        }
+
+        if (carried.isNotEmpty()) {
+            rootDir.mkdirs()
+            File(rootDir, "manifest.txt").writeText(
+                buildString {
+                    appendLine("Rescued before unpairing on ")
+                    appendLine(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date()))
+                    appendLine()
+                    appendLine("These are copies of work that was on this phone when the PC")
+                    appendLine("connection was removed. Nothing here syncs anywhere; it is yours")
+                    appendLine("to use or delete.")
+                    appendLine()
+                    carried.forEach { appendLine("- $it") }
+                },
+            )
+        } else {
+            rootDir.deleteRecursively()
+        }
+    }
+
+    /** Rescue folders waiting on this phone, newest first. */
+    fun rescueFolders(): List<File> {
+        val parent = File(appContext.filesDir, "rescued")
+        return parent.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name } ?: emptyList()
+    }
+
     suspend fun unpair() = withContext(Dispatchers.IO) {
         val host = db.hostDao().first()
+        // The boundary is a privacy boundary — everything document-derived
+        // leaves — but bytes the person wrote or deliberately kept are not
+        // the PC's to take. Before anything is wiped, the rescue carries
+        // unsent edits, queued work and offline copies into app-private
+        // storage that survives unpairing, with a manifest the recovery
+        // surface can read. Reinstalling Windows must not mean losing the
+        // phone side of the work.
+        runCatching { rescueBeforeWipe() }
         if (host != null) {
             db.hostDao().clear()
             db.shareDao().clear()

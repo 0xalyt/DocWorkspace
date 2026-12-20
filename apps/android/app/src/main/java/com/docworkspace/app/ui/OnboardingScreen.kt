@@ -114,7 +114,7 @@ fun OnboardingScreen(controller: AppController, pairingRecovery: Boolean = false
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
                 when (step) {
-                    OnboardingStep.WELCOME -> WelcomePage(
+                    OnboardingStep.WELCOME -> WelcomePage(controller,
                         onConnect = { manual ->
                             startWithManual = manual
                             go(OnboardingStep.CONNECT)
@@ -147,7 +147,7 @@ fun OnboardingScreen(controller: AppController, pairingRecovery: Boolean = false
 }
 
 @Composable
-private fun WelcomePage(onConnect: (manual: Boolean) -> Unit) {
+private fun WelcomePage(controller: AppController, onConnect: (manual: Boolean) -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -191,6 +191,8 @@ private fun WelcomePage(onConnect: (manual: Boolean) -> Unit) {
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        RescueEntryCard(controller)
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -485,6 +487,8 @@ private fun PairPage(
             }
             Spacer(Modifier.height(12.dp))
         }
+
+        RescueEntryCard(controller)
 
         if (showManual) {
             val manualAddressFocus = rememberTypingFocus()
@@ -933,6 +937,46 @@ private fun NextStep(icon: DocIconKind, title: String, body: String, done: Boole
             Text(title, style = MaterialTheme.typography.titleSmall, color = DocColors.Foreground)
             Spacer(Modifier.height(2.dp))
             Text(body, style = MaterialTheme.typography.bodySmall, color = DocColors.Muted)
+        }
+    }
+}
+/** Rescue must be reachable in every unpaired state: the unpair notice
+ * sends the person to their rescued work, and the unpaired states are the
+ * ones with no Settings behind them. Runtime verification caught the dead
+ * end — a notice pointing nowhere. */
+@Composable
+private fun RescueEntryCard(controller: AppController) {
+    val rescues = remember { controller.repo.rescueFolders() }
+    if (rescues.isEmpty()) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope2 = androidx.compose.runtime.rememberCoroutineScope()
+    Spacer(Modifier.height(16.dp))
+    CardSurface(padding = 0, flat = true, onClick = {
+        scope2.launch {
+            val shared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                shareRescue(context, rescues.first())
+            }
+            if (!shared) {
+                controller.setNotice(
+                    "Nothing exported",
+                    "The rescued files could not be shared from this phone.",
+                    Tone.WARNING,
+                )
+            }
+        }
+    }) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(
+                "Rescued work is on this phone",
+                style = MaterialTheme.typography.titleMedium,
+                color = DocColors.Foreground,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                "Edits and copies rescued before the PC was unpaired. Tap to share them anywhere — nothing here syncs.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DocColors.Muted,
+            )
         }
     }
 }
