@@ -6,6 +6,7 @@ import { useImageThumbnailState } from '../thumbnails';
 import type { Entry } from '../types';
 import { plural } from '../format';
 import { setupComplete, setupSteps } from '../navigation';
+import { faceSnippet, TEXT_FACE_EXTS } from '../faceSnippet';
 import type { EditorRecovery, HostInfo, RecentFile, Tab, WorkspaceStats } from '../types';
 
 interface Props {
@@ -39,22 +40,6 @@ interface Attention {
  * their real derived preview through the same verified pipeline as Files;
  * everything else wears its family tile. The folder line stays because here it
  * is context, not repetition: recents gather from every share. */
-const TEXT_FACE_EXTS = new Set([
-  'txt', 'md', 'markdown', 'mdx', 'json', 'jsonc', 'xml', 'html', 'htm', 'csv', 'tsv', 'log',
-  'yaml', 'yml', 'toml', 'ini', 'css', 'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'kt', 'rs',
-  'c', 'h', 'cpp', 'go', 'sh', 'sql', 'tex', 'rst', 'docx', 'xlsx', 'pptx', 'pdf', 'rtf',
-]);
-
-/** A face reads like the document, not its source: markup noise is stripped. */
-function faceSnippet(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '\u00b7 ')
-    .replace(/\n{2,}/g, '\n')
-    .slice(0, 600);
-}
-
 function RecentCard({ file, onOpen }: { file: RecentFile; onOpen: () => void }) {
   const ext = file.name.includes('.') ? file.name.split('.')!.pop()!.toLowerCase() : '';
   const isImageExt = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tiff', 'heic'].includes(ext);
