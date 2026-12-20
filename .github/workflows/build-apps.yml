@@ -1,0 +1,95 @@
+name: Build the apps
+
+# Every merge to master produces a fresh Windows installer and a fresh Android
+# APK, so the product that ships is always the product in the repo. Artifacts
+# are kept on the workflow run for 30 days.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEYSTORE: ${{ secrets.DOCWORKSPACE_KEYSTORE_B64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Decode the release keystore
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          mkdir -p "$HOME/.docworkspace-signing"
+          echo "${{ secrets.DOCWORKSPACE_KEYSTORE_B64 }}" | base64 -d > "$HOME/.docworkspace-signing/docworkspace-release.jks"
+
+      - name: Build the signed release APK
+        if: env.HAS_KEYSTORE == 'true'
+        working-directory: apps/android
+        env:
+          DOCWORKSPACE_STORE_PASSWORD: ${{ secrets.DOCWORKSPACE_STORE_PASSWORD }}
+          DOCWORKSPACE_KEY_PASSWORD: ${{ secrets.DOCWORKSPACE_KEY_PASSWORD }}
+          DOCWORKSPACE_KEY_ALIAS: ${{ secrets.DOCWORKSPACE_KEY_ALIAS }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Upload the release APK
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: docworkspace-android-release
+          path: apps/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
+
+      - name: Build the debug APK
+        working-directory: apps/android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: docworkspace-android-debug
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/windows/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/windows
+        run: npm ci
+
+      - name: Build the Windows app and installer
+        working-directory: apps/windows
+        run: npx tauri build
+
+      - name: Upload the MSI installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: docworkspace-windows-msi
+          path: apps/windows/src-tauri/target/release/bundle/msi/*.msi
+          retention-days: 30
+
+      - name: Upload the standalone executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: docworkspace-windows-exe
+          path: apps/windows/src-tauri/target/release/app.exe
+          retention-days: 30
