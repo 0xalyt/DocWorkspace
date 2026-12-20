@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -160,7 +161,7 @@ private data class SaveVisual(val label: String, val tone: Tone)
  * machine owns the claim about Windows. Those three facts are deliberately
  * separate, so a background sync cannot rewrite what a person is typing.
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun EditorScreen(controller: AppController, target: EditTarget) {
     val repo = controller.repo
@@ -411,26 +412,22 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
 
     // Keep the caret in the visible part of the editor when the keyboard opens
     // or when a newline/selection moves it below the fold.
-    LaunchedEffect(field.selection.end, textLayout, viewportHeight, imeVisible, editorFocused) {
+    // Keep the caret inside the visible slit the keyboard leaves. The manual
+    // scroll arithmetic this replaces measured the caret in text-layout
+    // coordinates but spent it as scroll-container coordinates — close enough
+    // in portrait, fatally wrong in the landscape slit, where verification
+    // watched the cursor type itself behind the keyboard. BringIntoView is
+    // the primitive built for exactly this: the field asks its scrollable
+    // ancestors to make the caret rectangle visible, and every offset in
+    // between is handled by the framework instead of by constants.
+    val caretRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    LaunchedEffect(field.selection.end, textLayout, imeVisible, editorFocused) {
         if (!editable || previewing || !editorFocused) return@LaunchedEffect
         val layout = textLayout ?: return@LaunchedEffect
-        if (viewportHeight <= 0) return@LaunchedEffect
         val rect = runCatching {
             layout.getCursorRect(field.selection.end.coerceIn(0, field.text.length))
         }.getOrNull() ?: return@LaunchedEffect
-        val contentTop = scrollState.value
-        val contentBottom = contentTop + viewportHeight
-        val caretTop = rect.top + 22f
-        val caretBottom = rect.bottom + 22f
-        when {
-            caretBottom > contentBottom - 96 ->
-                scrollState.animateScrollTo(
-                    (caretBottom.toInt() - viewportHeight + 140).coerceAtLeast(0),
-                )
-
-            caretTop < contentTop + 24 ->
-                scrollState.animateScrollTo((caretTop.toInt() - 60).coerceAtLeast(0))
-        }
+        caretRequester.bringIntoView(rect)
     }
 
     val currentText by rememberUpdatedState(field.text)
@@ -910,10 +907,23 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             },
     ) {
         val stackedHeader = LocalConfiguration.current.fontScale >= 1.3f
+        // Landscape with the keyboard open leaves a slit of screen. The
+        // audit measured zero visible document text in that state: chrome
+        // that is merely expensive in portrait is fatal in landscape. While
+        // the keyboard is open in landscape the editor drops every row it
+        // can — location, tool strips — because the alternative is not
+        // seeing what you type.
+        val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val condensed = imeVisible && landscape
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                .padding(
+                    start = 4.dp,
+                    end = 4.dp,
+                    top = if (condensed) 0.dp else 4.dp,
+                    bottom = if (condensed) 0.dp else 2.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconAction(
@@ -945,13 +955,15 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                         )
                     }
                 }
-                Text(
-                    breakingName(location),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DocColors.Faint,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (!condensed) {
+                    Text(
+                        breakingName(location),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DocColors.Faint,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (!stackedHeader) {
                 EditorSaveBadge(saveVisual)
@@ -1047,7 +1059,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("Revert to the Windows copy") },
+                        text = { Text("Revert to the Windows copy", color = DocColors.Danger) },
                         enabled = editable && !busy,
                         onClick = {
                             showMore = false
@@ -1149,7 +1161,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             )
         }
 
-        if (Capabilities.isText(capability) || canPreview) {
+        if (!condensed && (Capabilities.isText(capability) || canPreview)) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1222,7 +1234,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             )
         }
 
-        if (canPreview && editable && !previewing) {
+        if (!condensed && canPreview && editable && !previewing) {
             MarkdownTools(
                 onHeading = {
                     applyMarkdown(EditorTools.toggleHeading(field.text, field.selection.min, field.selection.max))
@@ -1295,7 +1307,13 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                     .padding(horizontal = canvasHorizontalPadding, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(Modifier.widthIn(max = 920.dp).fillMaxWidth()) {
+                Column(
+                    // A writing measure, not a window width: past roughly 70
+                    // characters the eye loses the line start on return. The
+                    // audit measured 102–108 in landscape — unreadable. The
+                    // column caps at a writer's measure and centres.
+                    Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                ) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1319,7 +1337,8 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                                     .fillMaxWidth()
                                     .semantics { contentDescription = "Document text in ${target.name}" }
                                     .focusRequester(focusRequester)
-                                    .onFocusChanged { editorFocused = it.isFocused },
+                                    .onFocusChanged { editorFocused = it.isFocused }
+                                    .bringIntoViewRequester(caretRequester),
                                 textStyle = textStyle(capability),
                                 cursorBrush = SolidColor(DocColors.Accent),
                                 keyboardOptions = keyboardOptions(capability),
