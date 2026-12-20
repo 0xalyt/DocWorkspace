@@ -2585,6 +2585,14 @@ export function Browse({
             />
             {roots.length <= 1 ? (
               <>
+                <IconButton
+                  icon="refresh"
+                  label="Rescan shared folders"
+                  title="Force a fresh scan — refreshing the listing is not scanning: a file added outside DocWorkspace can appear before the index knows it"
+                  small
+                  onClick={() => void scan()}
+                  disabled={scanning}
+                />
                 <button
                   className="btn btn-sm"
                   onClick={() => void addFolderNow()}
