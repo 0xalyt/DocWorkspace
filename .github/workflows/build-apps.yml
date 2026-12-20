@@ -8,6 +8,13 @@ on:
     branches: [master]
   workflow_dispatch:
 
+# Only the newest master is worth building: a merge that lands while a build
+# runs makes that build's artifacts obsolete before they exist. Runner minutes
+# are finite, and Windows minutes count double.
+concurrency:
+  group: build-apps-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   android:
     runs-on: ubuntu-latest
