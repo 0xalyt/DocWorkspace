@@ -392,7 +392,7 @@ internal fun ContentSnippetFace(
                 .replace(Regex("(?m)^\\s*[-*+]\\s+"), "· ")
                 .replace(Regex("\\n{2,}"), "\n"),
             modifier = Modifier.padding(8.dp),
-            color = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg).copy(alpha = 0.82f),
+            color = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg).copy(alpha = 0.92f),
             style = MaterialTheme.typography.labelSmall.copy(
                 lineHeight = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
             ),
