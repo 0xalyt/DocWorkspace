@@ -407,7 +407,7 @@ fun ConflictsScreen(controller: AppController) {
     val workCount = conflicts.size + recoveries.size + folderRecoveries.size
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
-            eyebrow = "Needs you",
+            eyebrow = if (workCount == 0 && !loading) "Nothing waiting" else "Needs you",
             title = "Review",
             subtitle = when {
                 loading -> "Checking this phone and your PC…"
