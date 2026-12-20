@@ -1433,7 +1433,7 @@ fun SettingsScreen(controller: AppController) {
  * sheet — the person chooses where their own work goes; the app does not
  * guess destinations for rescued bytes.
  */
-private fun shareRescue(context: android.content.Context, folder: java.io.File): Boolean {
+internal fun shareRescue(context: android.content.Context, folder: java.io.File): Boolean {
     return runCatching {
         val zipFile = java.io.File(context.cacheDir, "${folder.name}.zip")
         java.util.zip.ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
