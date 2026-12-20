@@ -259,6 +259,17 @@ class Repository(
         return tunnel.loopbackUrl
     }
 
+    /** The keep-on-phone nudge is a suggestion, not a subscription: once the
+     * person dismisses it for a share, it never asks again. */
+    fun isKeepNudgeDismissed(rootId: String): Boolean =
+        appContext.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
+            .getBoolean("keep_nudge_dismissed_$rootId", false)
+
+    fun dismissKeepNudge(rootId: String) {
+        appContext.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
+            .edit().putBoolean("keep_nudge_dismissed_$rootId", true).apply()
+    }
+
     private fun relayAddress(): String? =
         appContext.getSharedPreferences("docworkspace", Context.MODE_PRIVATE)
             .getString("relay_address", null)
