@@ -39,6 +39,22 @@ interface Attention {
  * their real derived preview through the same verified pipeline as Files;
  * everything else wears its family tile. The folder line stays because here it
  * is context, not repetition: recents gather from every share. */
+const TEXT_FACE_EXTS = new Set([
+  'txt', 'md', 'markdown', 'mdx', 'json', 'jsonc', 'xml', 'html', 'htm', 'csv', 'tsv', 'log',
+  'yaml', 'yml', 'toml', 'ini', 'css', 'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'kt', 'rs',
+  'c', 'h', 'cpp', 'go', 'sh', 'sql', 'tex', 'rst', 'docx', 'xlsx', 'pptx', 'pdf', 'rtf',
+]);
+
+/** A face reads like the document, not its source: markup noise is stripped. */
+function faceSnippet(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '\u00b7 ')
+    .replace(/\n{2,}/g, '\n')
+    .slice(0, 600);
+}
+
 function RecentCard({ file, onOpen }: { file: RecentFile; onOpen: () => void }) {
   const ext = file.name.includes('.') ? file.name.split('.')!.pop()!.toLowerCase() : '';
   const isImageExt = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tiff', 'heic'].includes(ext);
@@ -50,6 +66,24 @@ function RecentCard({ file, onOpen }: { file: RecentFile; onOpen: () => void }) 
   } as Entry;
   const thumbnail = useImageThumbnailState(probe, true, 192).thumbnail;
   const visual = typeVisualFor(file.name, '', false);
+  // A document's face is its content, not a glyph that could be any file —
+  // the same truth the phone's tiles carry. The PC already extracts the text
+  // while indexing; showing the first lines is what makes a wall of cards a
+  // wall of documents.
+  const [snippet, setSnippet] = useState<string | null>(null);
+  useEffect(() => {
+    if (thumbnail || !TEXT_FACE_EXTS.has(ext)) return undefined;
+    let live = true;
+    api
+      .fileTextPreview(file.file_id)
+      .then((result) => {
+        if (live && result.text) setSnippet(faceSnippet(result.text));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [file.file_id, file.rev, ext, thumbnail]);
   const folder = file.rel_path.includes('/')
     ? `${file.root_name} / ${file.rel_path.slice(0, file.rel_path.lastIndexOf('/'))}`
     : file.root_name;
@@ -58,6 +92,8 @@ function RecentCard({ file, onOpen }: { file: RecentFile; onOpen: () => void }) 
       <span className={`recent-card-face tile-${visual.family} ${thumbnail ? 'has-thumb' : ''}`} aria-hidden>
         {thumbnail ? (
           <img src={thumbnail.url} alt="" aria-hidden />
+        ) : snippet ? (
+          <span className="card-face-snippet">{snippet}</span>
         ) : (
           <Icon name={visual.icon} size={30} strokeWidth={1.5} />
         )}
