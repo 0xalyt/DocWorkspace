@@ -2370,7 +2370,9 @@ export function Browse({
         </div>
       ) : null}
 
-      <div className={showDetails ? 'workspace has-details' : 'workspace'}>
+      <div
+        className={`workspace${showDetails ? ' has-details' : ''}${roots.length <= 1 ? ' no-rail' : ''}`}
+      >
         {/* One root means nothing to switch between: the rail's whole reason
             is choosing a share, and the crumb already names it. The add
             actions move into the file bar instead of holding a column. */}
@@ -2493,7 +2495,35 @@ export function Browse({
                   <span>{root.name}</span>
                 </button>
               ))}
-            </div>
+                        {roots.length > 1 ? (
+              <span className="strip-actions">
+                <IconButton
+                  icon="folder"
+                  label="Add folder"
+                  title="Share another folder from this PC"
+                  small
+                  onClick={() => void addFolderNow()}
+                  disabled={adding}
+                />
+                <IconButton
+                  icon="file"
+                  label="Add files"
+                  title="Share files from this PC"
+                  small
+                  onClick={() => void addFilesNow()}
+                  disabled={adding}
+                />
+                <IconButton
+                  icon="refresh"
+                  label="Rescan shared folders"
+                  title="Force a fresh scan; automatic watching already checks files changed outside DocWorkspace"
+                  small
+                  onClick={() => void scan()}
+                  disabled={scanning}
+                />
+              </span>
+            ) : null}
+          </div>
           ) : null}
           <div className="file-bar toolbar" role="toolbar" aria-label="File actions">
             <div className={`file-nav-row ${dir ? '' : 'is-root'}`}>

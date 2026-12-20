@@ -2268,12 +2268,8 @@ h1 {
    At narrower widths the workspace drops to two columns (the roots rail
    steps out) or one: the files panel and its floating bar must follow the
    column that actually exists. */
-@media (max-width: 1360px) {
-  .workspace .files-panel,
-  .selection-bar {
-    grid-column: 1;
-  }
-}
+/* narrowed below: this placement belongs only to the states where the
+   rail has genuinely left — see the end of this file */
 
 /* The selection bar is a dark pill in both themes — an inverted toast, not
    a surface. --ink flips with the theme, so in dark mode the bar rendered
@@ -2300,20 +2296,41 @@ h1 {
   mask-image: linear-gradient(to bottom, black 68%, transparent 98%);
 }
 
-/* The narrow adaptation was half-built: below 1360px the files panel is
-   forced into column 1 and the compact root-strip appears for switching —
-   but the roots rail itself never stepped out, so rail and panel collided
-   in column 1 and the rail swallowed the wide track. At every window width
-   in the common range the toolbar compressed into a sliver. The rail now
-   actually steps out, as the design always intended: the strip switches
-   locations, the panel gets the width. */
+/* The narrow-adaptation collision, resolved the way the design always meant:
+   the files panel joins column 1 only when the rail genuinely leaves — the
+   inspector taking its width, or there being nothing to switch between.
+   Before this, the panel was forced into column 1 at every narrow width
+   while ordinary browsing kept the rail: the two collided, the rail took
+   the wide track, and the panel compressed into a sliver at the window's
+   default size. */
 @media (max-width: 1360px) {
-  .workspace,
-  .workspace.has-details {
-    grid-template-columns: minmax(0, 1fr);
+  .workspace.has-details .files-panel,
+  .workspace.has-details .selection-bar {
+    grid-column: 1;
   }
+}
 
-  .workspace > aside[aria-label='Shared locations'] {
-    display: none;
-  }
+/* One share means no rail at any width; the grid and the panel follow. */
+.workspace.no-rail {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The inspector still needs its column when there is no rail. */
+.workspace.no-rail.has-details {
+  grid-template-columns: minmax(0, 1fr) 268px;
+}
+
+.workspace.no-rail .files-panel {
+  grid-column: 1;
+}
+
+/* The switching strip carries the share actions when it appears: it exists
+   exactly when the rail — and with it the add and rescan controls — has
+   stepped out, so nothing becomes unreachable at any width. */
+.root-strip .strip-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
