@@ -105,6 +105,7 @@ function privateNetworkLabel(status: RemoteAccessStatus | null): 'Tailscale' | '
 
 export function Devices({ host }: Props) {
   const [session, setSession] = useState<PairingSession | null>(null);
+  const [sessionBaseline, setSessionBaseline] = useState(0);
   const [devices, setDevices] = useState<Device[]>([]);
   const [roots, setRoots] = useState<Root[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -279,10 +280,17 @@ export function Devices({ host }: Props) {
     return () => window.clearInterval(timer);
   }, [session]);
 
+  useEffect(() => {
+    // A used code is done, not expiring: once the phone lands in the paired
+    // list, keeping the code on screen offers something that no longer works.
+    if (session && devices.length > sessionBaseline) setSession(null);
+  }, [devices, session, sessionBaseline]);
+
   const startPairing = async () => {
     setCreating(true);
     setError(null);
     try {
+      setSessionBaseline(devices.length);
       setSession(await api.createPairingSession());
       setNow(Date.now());
     } catch (e) {
