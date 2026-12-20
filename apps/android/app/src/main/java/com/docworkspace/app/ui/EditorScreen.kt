@@ -988,7 +988,17 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                     )
                     DropdownMenuItem(
                         text = { Text(if (busy) "Sending…" else "Send to Windows") },
-                        enabled = editable && !busy && state != DocState.CONFLICT,
+                        // Same rule as the footer action: enabled only where
+                        // the automatic model will not act. An active send
+                        // beside a fully synced document claims there is
+                        // something left to do when there is not — the exact
+                        // confusion the audit measured.
+                        enabled = editable && !busy && (
+                            state == DocState.UNKNOWN_OUTCOME ||
+                                state == DocState.ATTENTION_REQUIRED ||
+                                state == DocState.RECOVERY_REQUIRED ||
+                                (state == DocState.PAUSED && dirty)
+                            ),
                         onClick = {
                             showMore = false
                             send()
@@ -1382,11 +1392,23 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
         }
 
         DividerLine()
-        val footerAction = if (editable && !imeVisible && (dirty || DocumentStateResolver.mayNeedHostAction(state))) {
+        // The action earns presence only where the automatic model will not
+        // act: conflicts and attention states — or paused sync, where the
+        // user took manual control and a manual send is the design rather
+        // than a leftover. Everything else is already handled: autosend
+        // pushes idle edits within seconds when connected, offline edits
+        // queue the moment they are written. A button that is always there
+        // means nothing; appearing only when needed, its presence is the
+        // signal.
+        val footerAction = if (editable && !imeVisible) {
             when {
                 busy -> "Sending…"
                 state == DocState.CONFLICT -> "Review conflict"
-                else -> "Send to Windows"
+                state == DocState.UNKNOWN_OUTCOME ||
+                    state == DocState.ATTENTION_REQUIRED ||
+                    state == DocState.RECOVERY_REQUIRED -> "Try sending again"
+                state == DocState.PAUSED && dirty -> "Send to Windows"
+                else -> null
             }
         } else {
             null
@@ -1401,7 +1423,13 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             column = cursorPosition?.second,
             compact = imeVisible,
             actionLabel = footerAction,
-            actionEnabled = !busy && (state == DocState.CONFLICT || dirty || state != DocState.RECONCILED_WITH_HOST),
+            actionEnabled = !busy && (
+                state == DocState.CONFLICT ||
+                    state == DocState.UNKNOWN_OUTCOME ||
+                    state == DocState.ATTENTION_REQUIRED ||
+                    state == DocState.RECOVERY_REQUIRED ||
+                    (state == DocState.PAUSED && dirty)
+                ),
             onAction = {
                 if (state == DocState.CONFLICT) {
                     if (field.text != baseline) {
