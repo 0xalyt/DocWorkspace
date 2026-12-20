@@ -451,12 +451,18 @@ private fun BrowseCard(
                     contentScale = ContentScale.Crop,
                 )
             } else {
-                DocIcon(
-                    kind = if (entry.isDir) DocIconKind.Folder else fileIcon(capability),
-                    tint = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg),
-                    size = 46.dp,
-                    strokeWidth = 1.35f,
-                )
+                val fileId = entry.fileId
+                val snippet = if (entry.isDir || fileId == null) null else rememberContentSnippet(fileId, entry.rev, entry.name, capability, repo)
+                if (!snippet.isNullOrBlank()) {
+                    ContentSnippetFace(snippet.orEmpty(), face, dark)
+                } else {
+                    DocIcon(
+                        kind = if (entry.isDir) DocIconKind.Folder else fileIcon(capability),
+                        tint = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg),
+                        size = 46.dp,
+                        strokeWidth = 1.35f,
+                    )
+                }
             }
             if (offlinePrepared) {
                 Box(
@@ -476,7 +482,7 @@ private fun BrowseCard(
             // as it does in the list.
             Box(
                 Modifier
-                    .align(Alignment.TopEnd)
+                    .align(Alignment.BottomEnd)
                     .padding(2.dp)
                     .size(30.dp)
                     .clip(RoundedCornerShape(999.dp))
