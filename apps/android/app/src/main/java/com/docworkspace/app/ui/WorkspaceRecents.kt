@@ -234,14 +234,7 @@ private fun WorkspaceRecentCard(
     // A document's face is its content, not a glyph that could be any file.
     // The PC extracts text while indexing; showing the first lines here is
     // what makes a strip of cards a strip of documents. A-98 step 3.
-    val showSnippet = thumb == null && Capabilities.canPreviewVersion(capability, name)
-    val snippet = if (showSnippet) {
-        androidx.compose.runtime.produceState<String?>(initialValue = null, fileId, rev) {
-            value = repo.textPreview(fileId).getOrNull()?.text?.take(600)
-        }.value
-    } else {
-        null
-    }
+    val snippet = if (thumb == null) rememberContentSnippet(fileId, rev, name, capability, repo) else null
     Column(
         Modifier
             .width(118.dp)
@@ -269,33 +262,7 @@ private fun WorkspaceRecentCard(
                     contentScale = ContentScale.Crop,
                 )
             } else if (!snippet.isNullOrBlank()) {
-                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))) {
-                    Text(
-                        snippet.trim().replace(Regex("\n{2,}"), "\n"),
-                        modifier = Modifier.padding(8.dp),
-                        color = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg).copy(alpha = 0.82f),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            lineHeight = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
-                        ),
-                        maxLines = 6,
-                        overflow = TextOverflow.Clip,
-                    )
-                    // the content dissolves at the foot rather than cutting mid-line
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(22.dp)
-                            .background(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    listOf(
-                                        androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg).copy(alpha = 0f),
-                                        androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg),
-                                    ),
-                                ),
-                            ),
-                    )
-                }
+                ContentSnippetFace(snippet, face, dark)
             } else {
                 DocIcon(
                     kind = fileIcon(capability),
@@ -403,4 +370,64 @@ private fun WorkspaceAttentionRow(
             Text(action, style = MaterialTheme.typography.labelLarge, color = tone)
         }
     }
+}
+
+/**
+ * The first lines of the document itself, set small on the family tile and
+ * dissolving at the foot rather than cutting mid-line. Shared by every
+ * surface that presents a document as a face: the workspace strips and the
+ * browsing grid. A-98 step 3.
+ */
+@Composable
+internal fun ContentSnippetFace(
+    snippet: String,
+    face: com.docworkspace.app.ui.FileTypeFace,
+    dark: Boolean,
+) {
+    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))) {
+        Text(
+            snippet
+                .trim()
+                .replace(Regex("(?m)^\\s{0,3}#{1,6}\\s+"), "")
+                .replace(Regex("(?m)^\\s*[-*+]\\s+"), "· ")
+                .replace(Regex("\\n{2,}"), "\n"),
+            modifier = Modifier.padding(8.dp),
+            color = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg).copy(alpha = 0.82f),
+            style = MaterialTheme.typography.labelSmall.copy(
+                lineHeight = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
+            ),
+            maxLines = 6,
+            overflow = TextOverflow.Clip,
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(22.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(
+                            androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg).copy(alpha = 0f),
+                            androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg),
+                        ),
+                    ),
+                ),
+        )
+    }
+}
+
+/** The content for a document's face, or null when it cannot honestly be
+ * shown (binaries, missing extraction, offline without a copy). */
+@Composable
+internal fun rememberContentSnippet(
+    fileId: String,
+    rev: Long,
+    name: String,
+    capability: String,
+    repo: com.docworkspace.app.data.Repository,
+): String? {
+    if (!Capabilities.canPreviewVersion(capability, name)) return null
+    return androidx.compose.runtime.produceState<String?>(initialValue = null, fileId, rev) {
+        value = repo.textPreview(fileId).getOrNull()?.text?.take(600)
+    }.value
 }
