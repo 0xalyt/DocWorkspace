@@ -108,6 +108,9 @@ jobs:
   release:
     # The rolling Latest release: every green master build replaces the
     # download, so the release page always carries the newest product.
+    # Master only — a manual dispatch from a feature branch must never
+    # replace the public downloads with branch binaries.
+    if: github.ref == 'refs/heads/master'
     needs: [android, windows]
     runs-on: ubuntu-latest
     permissions:
