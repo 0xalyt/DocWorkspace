@@ -231,6 +231,17 @@ private fun WorkspaceRecentCard(
     )
     val face = fileTypeFace(name, capability, isDir = false)
     val dark = (0.2126f * DocColors.Background.red + 0.7152f * DocColors.Background.green + 0.0722f * DocColors.Background.blue) < 0.35f
+    // A document's face is its content, not a glyph that could be any file.
+    // The PC extracts text while indexing; showing the first lines here is
+    // what makes a strip of cards a strip of documents. A-98 step 3.
+    val showSnippet = thumb == null && Capabilities.canPreviewVersion(capability, name)
+    val snippet = if (showSnippet) {
+        androidx.compose.runtime.produceState<String?>(initialValue = null, fileId, rev) {
+            value = repo.textPreview(fileId).getOrNull()?.text?.take(600)
+        }.value
+    } else {
+        null
+    }
     Column(
         Modifier
             .width(118.dp)
@@ -257,6 +268,34 @@ private fun WorkspaceRecentCard(
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
                     contentScale = ContentScale.Crop,
                 )
+            } else if (!snippet.isNullOrBlank()) {
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))) {
+                    Text(
+                        snippet.trim().replace(Regex("\n{2,}"), "\n"),
+                        modifier = Modifier.padding(8.dp),
+                        color = androidx.compose.ui.graphics.Color(if (dark) face.darkFg else face.lightFg).copy(alpha = 0.82f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            lineHeight = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
+                        ),
+                        maxLines = 6,
+                        overflow = TextOverflow.Clip,
+                    )
+                    // the content dissolves at the foot rather than cutting mid-line
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg).copy(alpha = 0f),
+                                        androidx.compose.ui.graphics.Color(if (dark) face.darkBg else face.lightBg),
+                                    ),
+                                ),
+                            ),
+                    )
+                }
             } else {
                 DocIcon(
                     kind = fileIcon(capability),
