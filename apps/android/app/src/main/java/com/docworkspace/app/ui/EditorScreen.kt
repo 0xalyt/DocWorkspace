@@ -1175,6 +1175,7 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1214,7 +1215,24 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
                         haptic()
                     }
                 }
-                Spacer(Modifier.weight(1f))
+                // The formatting tools live in this row rather than their
+                // own: verification measured that quieting their clothes
+                // alone reclaimed no vertical space — the row itself was
+                // the cost. One strip carries every tool now; the writing
+                // surface starts one row higher.
+                if (canPreview && editable && !previewing) {
+                    Spacer(Modifier.width(8.dp))
+                    MarkdownInlineTools(
+                        onHeading = { applyMarkdown(EditorTools.toggleHeading(field.text, field.selection.min, field.selection.max)) },
+                        onList = {
+                            applyMarkdown(
+                                EditorTools.toggleLinePrefix(field.text, field.selection.min, field.selection.max, "- "),
+                            )
+                        },
+                        onLink = { applyMarkdown(EditorTools.insertLink(field.text, field.selection.min, field.selection.max)) },
+                        onCode = { applyMarkdown(EditorTools.insertCodeBlock(field.text, field.selection.min, field.selection.max)) },
+                    )
+                }
             }
         }
 
@@ -1244,33 +1262,6 @@ fun EditorScreen(controller: AppController, target: EditTarget) {
             )
         }
 
-        if (!condensed && canPreview && editable && !previewing) {
-            MarkdownTools(
-                onHeading = {
-                    applyMarkdown(EditorTools.toggleHeading(field.text, field.selection.min, field.selection.max))
-                },
-                onList = {
-                    applyMarkdown(
-                        EditorTools.toggleLinePrefix(
-                            field.text,
-                            field.selection.min,
-                            field.selection.max,
-                            "- ",
-                        ),
-                    )
-                },
-                onLink = {
-                    applyMarkdown(
-                        EditorTools.insertLink(field.text, field.selection.min, field.selection.max),
-                    )
-                },
-                onCode = {
-                    applyMarkdown(
-                        EditorTools.insertCodeBlock(field.text, field.selection.min, field.selection.max),
-                    )
-                },
-            )
-        }
 
         if (canPreview && !previewing && !field.selection.collapsed && editable) {
             SelectionTools(
@@ -1891,26 +1882,18 @@ private fun EditorSearchField(
 }
 
 @Composable
-private fun MarkdownTools(
+private fun MarkdownInlineTools(
     onHeading: () -> Unit,
     onList: () -> Unit,
     onLink: () -> Unit,
     onCode: () -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        EditorToolChip("H1", onClick = onHeading)
-        EditorToolChip("List", onClick = onList)
-        EditorToolChip("Link", onClick = onLink)
-        EditorToolChip("Code block", onClick = onCode)
-    }
+    EditorToolChip("H1", onClick = onHeading)
+    EditorToolChip("List", onClick = onList)
+    EditorToolChip("Link", onClick = onLink)
+    EditorToolChip("Code", onClick = onCode)
 }
+
 
 @Composable
 private fun SelectionTools(
