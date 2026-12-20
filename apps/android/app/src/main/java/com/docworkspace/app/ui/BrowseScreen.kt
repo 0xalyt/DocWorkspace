@@ -2516,7 +2516,12 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
         }
     }
 
-    val showKeepSharePrompt = path.isEmpty() && currentRoot != null &&
+    var keepNudgeDismissed by androidx.compose.runtime.remember(currentRoot?.rootId) {
+        androidx.compose.runtime.mutableStateOf(
+            currentRoot?.let { controller.repo.isKeepNudgeDismissed(it.rootId) } ?: true,
+        )
+    }
+    val showKeepSharePrompt = path.isEmpty() && currentRoot != null && !keepNudgeDismissed &&
         (shareJob == null || shareJob?.state == MirrorEngine.STATE_CANCELLED) && error == null
 
     Row(Modifier.fillMaxSize()) {
@@ -2621,6 +2626,21 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                         )
                     }
                     DocIcon(DocIconKind.Chevron, DocColors.Faint, size = 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .pressable(
+                                label = "Stop suggesting",
+                                onClick = {
+                                    controller.repo.dismissKeepNudge(owner.rootId)
+                                    keepNudgeDismissed = true
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        DocIcon(DocIconKind.Close, DocColors.Faint, size = 15.dp)
+                    }
                 }
                 DividerLine()
             }
