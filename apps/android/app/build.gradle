@@ -122,6 +122,17 @@ android {
         }
         debug {
             applicationIdSuffix ""
+            // The committed debug.keystore is deliberate and is NOT a secret:
+            // it uses the canonical public debug passwords, its only purpose
+            // is that every debug build anywhere — a contributor's machine,
+            // CI, the emulator — carries one signature, so a newer debug APK
+            // installs in place instead of demanding an uninstall that would
+            // destroy offline drafts. It signs nothing but debug builds.
+            def debugKeystore = file('debug.keystore')
+            if (debugKeystore.exists()) {
+                signingConfig signingConfigs.debug
+                signingConfigs.debug.storeFile = debugKeystore
+            }
         }
     }
 
