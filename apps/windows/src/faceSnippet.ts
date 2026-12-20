@@ -18,5 +18,5 @@ export function faceSnippet(raw: string): string {
 export const TEXT_FACE_EXTS = new Set([
   'txt', 'md', 'markdown', 'mdx', 'json', 'jsonc', 'xml', 'html', 'htm', 'csv', 'tsv', 'log',
   'yaml', 'yml', 'toml', 'ini', 'css', 'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'kt', 'rs',
-  'c', 'h', 'cpp', 'go', 'sh', 'sql', 'tex', 'rst', 'docx', 'xlsx', 'pptx', 'pdf', 'rtf',
+  'c', 'h', 'cpp', 'hpp', 'go', 'sh', 'sql', 'cfg', 'conf', 'tex', 'rst', 'docx', 'xlsx', 'pptx', 'pdf', 'rtf',
 ]);
