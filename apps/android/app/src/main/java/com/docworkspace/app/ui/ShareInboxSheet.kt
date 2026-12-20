@@ -3,6 +3,7 @@ package com.docworkspace.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -139,6 +140,11 @@ fun ShareInboxSheet(controller: AppController) {
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp)
+                // The sheet measures itself against the full screen height,
+                // but the gesture bar still owns the bottom strip: without
+                // the inset the actions render beneath it and read as cut
+                // off until the sheet is swiped.
+                .navigationBarsPadding()
                 .padding(bottom = 28.dp),
         ) {
             Text(
