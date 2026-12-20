@@ -168,7 +168,11 @@ fun WorkspaceRecents(controller: AppController) {
                         rev = entry.rev,
                         repo = repo,
                         state = recentStates[entry.fileId],
-                        semantics = entry.name,
+                        semantics = recentRowDescription(
+                            entry,
+                            entry.relPath.substringBeforeLast('/', "").ifBlank { null },
+                            recentStates[entry.fileId],
+                        ),
                         onClick = {
                             openInWorkspace(entry.fileId, entry.rootId, entry.relPath, entry.name, entry.size, entry.rev, entry.localPath)
                         },
