@@ -9,11 +9,13 @@ import org.junit.Test
 class NavigationTest {
 
     @Test
-    fun homeIsTheFirstVisibleDestination() {
+    fun theWorkspaceIsTheFirstVisibleDestination() {
+        // A-98: the workspace is the home. There is no dashboard tab; the app
+        // opens into the files and attention is event-driven.
         val visible = Tab.values().filter { it.visible }
-        assertEquals(Tab.HOME, visible.first())
+        assertEquals(Tab.BROWSE, visible.first())
         assertEquals(
-            listOf(Tab.HOME, Tab.BROWSE, Tab.OFFLINE, Tab.CONFLICTS, Tab.SETTINGS),
+            listOf(Tab.BROWSE, Tab.OFFLINE, Tab.CONFLICTS, Tab.SETTINGS),
             visible,
         )
     }
