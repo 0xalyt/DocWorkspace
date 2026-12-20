@@ -2999,6 +2999,9 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                 // surfaces where the files already are, instead of a separate
                 // dashboard behind another tab.
                 if (path.isEmpty()) {
+                    item(key = "workspace-attention", span = { GridItemSpan(maxLineSpan) }) {
+                        WorkspaceAttention(controller)
+                    }
                     item(key = "workspace-recents", span = { GridItemSpan(maxLineSpan) }) {
                         WorkspaceRecents(controller)
                     }

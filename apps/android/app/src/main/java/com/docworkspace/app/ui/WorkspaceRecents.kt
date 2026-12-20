@@ -167,7 +167,7 @@ fun WorkspaceRecents(controller: AppController) {
                         rev = entry.rev,
                         repo = repo,
                         state = recentStates[entry.fileId],
-                        semantics = recentRowDescription(entry, null, recentStates[entry.fileId]),
+                        semantics = entry.name,
                         onClick = {
                             openInWorkspace(entry.fileId, entry.rootId, entry.relPath, entry.name, entry.size, entry.rev, entry.localPath)
                         },
@@ -281,6 +281,87 @@ private fun WorkspaceRecentCard(
         ) {
             Spacer(Modifier.height(3.dp))
             StatusPill(state)
+        }
+    }
+}
+/**
+ * Attention is event-driven, not a permanent destination: when something
+ * genuinely needs the person — a conflict to decide, a failure to retry,
+ * work still waiting — it appears here at the workspace surface. When
+ * nothing needs them, nothing claims their attention. A-98.
+ */
+@Composable
+fun WorkspaceAttention(controller: AppController) {
+    val conflicts = controller.conflictCount
+    val failures = controller.syncIssues.filter {
+        com.docworkspace.app.core.HomeAttentionPolicy.isIndependentFailure(it.state, it.detail)
+    }
+    val pending = controller.pendingCount
+    if (conflicts == 0 && failures.isEmpty() && pending == 0) return
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+        if (conflicts > 0) {
+            WorkspaceAttentionRow(
+                tone = DocColors.Danger,
+                title = if (conflicts == 1) "1 change needs a decision" else "$conflicts changes need decisions",
+                body = "Both versions are kept. Choose which continues.",
+                action = "Review",
+                onClick = { controller.selectTab(Tab.CONFLICTS) },
+            )
+        }
+        if (failures.isNotEmpty()) {
+            WorkspaceAttentionRow(
+                tone = DocColors.Warning,
+                title = if (failures.size == 1) "1 change did not reach the PC" else "${failures.size} changes did not reach the PC",
+                body = "Nothing is lost — the work is safe on this phone.",
+                action = if (controller.syncing) null else "Retry",
+                onClick = { if (!controller.syncing) controller.retrySync() },
+            )
+        }
+        if (pending > 0 && failures.isEmpty() && conflicts == 0) {
+            WorkspaceAttentionRow(
+                tone = DocColors.Muted,
+                title = if (pending == 1) "1 edit waiting for the PC" else "$pending edits waiting for the PC",
+                body = "They send themselves when the PC is reachable.",
+                action = null,
+                onClick = {},
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceAttentionRow(
+    tone: androidx.compose.ui.graphics.Color,
+    title: String,
+    body: String,
+    action: String?,
+    onClick: () -> Unit,
+) {
+    androidx.compose.foundation.layout.Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(DocColors.Elevated)
+            .then(if (action != null) Modifier.pressable(label = action, onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(4.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(tone),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = DocColors.Foreground)
+            Text(body, style = MaterialTheme.typography.labelSmall, color = DocColors.Muted)
+        }
+        if (action != null) {
+            Text(action, style = MaterialTheme.typography.labelLarge, color = tone)
         }
     }
 }

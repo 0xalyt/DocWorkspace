@@ -41,7 +41,6 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 
 enum class Tab(val label: String, val icon: DocIconKind, val visible: Boolean = true) {
-    HOME("Home", DocIconKind.Home),
     BROWSE("Files", DocIconKind.Folder),
     OFFLINE("Offline", DocIconKind.Cloud),
     CONFLICTS("Review", DocIconKind.Alert),
@@ -433,7 +432,7 @@ class AppController(
             .putBoolean("intro_done", true)
             .putString(OnboardingFlow.STEP_KEY, OnboardingFlow.storedValue(OnboardingStep.DONE))
             .apply()
-        tab = Tab.HOME
+        tab = Tab.BROWSE
         refreshHost()
     }
 

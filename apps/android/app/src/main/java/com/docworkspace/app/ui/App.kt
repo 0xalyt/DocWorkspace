@@ -467,7 +467,6 @@ private fun ShellContent(controller: AppController) {
                         .fillMaxSize(),
                 ) {
                     when (tab) {
-                        Tab.HOME -> HomeScreen(controller)
                         Tab.BROWSE -> BrowseScreen(controller, controller.repo)
                         Tab.OFFLINE -> OfflineScreen(controller)
                         Tab.CONFLICTS -> ConflictsScreen(controller)
