@@ -1541,6 +1541,19 @@ export function Browse({
     [historyFor, loadHistory],
   );
 
+  // A restore rewrites the file the panel is watching. The direct reload in
+  // restoreHistory alone once proved stale — the panel still showed the
+  // pre-restore count until reopened — so the open panel follows the same
+  // reload signal the file list does, resolving against the freshest entries
+  // in case the restore moved the file to a new index identity.
+  useEffect(() => {
+    if (!historyFor || entries.length === 0) return;
+    const current = entries.find((entry) => entry.file_id === historyFor);
+    if (current) void loadHistory(current);
+    // Entries arriving are the signal; reloadKey covers restores that do not
+    // change the visible list. loadHistory is stable.
+  }, [entries, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const loadHistoryPreview = useCallback(async (item: VersionInfo) => {
     setHistoryPreviewLoading(true);
     setHistoryPreviewError(null);
