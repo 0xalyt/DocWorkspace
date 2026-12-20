@@ -19,6 +19,7 @@ import { PdfPages, usePdfDocument } from '../PdfReader';
 import type { FilterKey } from '../fileFilters';
 import { formatBytes, formatTime, plural, timeAgo } from '../format';
 import { typeVisualFor } from '../typeVisual';
+import { faceSnippet, TEXT_FACE_EXTS } from '../faceSnippet';
 import { observeRow, useImageThumbnailState } from '../thumbnails';
 import type { RowThumbnail } from '../thumbnails';
 import { indexStateFingerprint } from '../freshness';
@@ -156,12 +157,38 @@ function GridVisual({ entry }: { entry: Entry }) {
 
   useEffect(() => {
     const node = element.current;
-    if (!node || entry.capability !== 'image' || entry.missing) return;
+    if (!node || entry.missing) return;
+    const ext = entry.name.includes('.') ? entry.name.split('.')!.pop()!.toLowerCase() : '';
+    const usesViewport = entry.capability === 'image' || (entry.kind === 'file' && TEXT_FACE_EXTS.has(ext));
+    if (!usesViewport) return;
     return observeRow(node, () => setNearViewport(true));
-  }, [entry.capability, entry.missing]);
+  }, [entry.capability, entry.missing, entry.name, entry.kind]);
 
   const isImage = entry.kind === 'file' && entry.capability === 'image';
   const visual = typeVisualFor(entry.name, entry.capability, entry.kind === 'folder');
+  // A document's face is its content, here exactly as on the phone and on
+  // the Overview: the first lines the indexer already extracted, noise
+  // stripped, dissolving at the foot. Loaded only when the card nears the
+  // viewport — a grid can hold hundreds of tiles.
+  const ext = entry.name.includes('.') ? entry.name.split('.')!.pop()!.toLowerCase() : '';
+  const wantsSnippet =
+    entry.kind === 'file' && !isImage && !entry.missing && TEXT_FACE_EXTS.has(ext);
+  const [snippet, setSnippet] = useState<string | null>(null);
+  useEffect(() => {
+    if (!wantsSnippet || !nearViewport || !entry.file_id) return undefined;
+    let live = true;
+    api
+      .fileTextPreview(entry.file_id)
+      .then((result) => {
+        if (live && result.status === 'ready' && result.text.trim().length > 0) {
+          setSnippet(faceSnippet(result.text));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [wantsSnippet, nearViewport, entry.file_id, entry.rev]);
   if (isImage && thumbnail) {
     return (
       <span ref={element} className="doc-card-face has-thumb" aria-hidden>
@@ -171,7 +198,11 @@ function GridVisual({ entry }: { entry: Entry }) {
   }
   return (
     <span ref={element} className={`doc-card-face tile-${visual.family}`} aria-hidden>
-      <Icon name={visual.icon} size={38} strokeWidth={1.4} />
+      {snippet ? (
+        <span className="card-face-snippet">{snippet}</span>
+      ) : (
+        <Icon name={visual.icon} size={38} strokeWidth={1.4} />
+      )}
     </span>
   );
 }
