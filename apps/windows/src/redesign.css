@@ -2281,3 +2281,21 @@ h1 {
 .selection-bar {
   background: #1d232e;
 }
+
+/* A document's face is its content: the first lines set small on the family
+   tile, dissolving at the foot rather than cutting mid-line. Shared truth
+   with the phone's tiles. */
+.card-face-snippet {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow: hidden;
+  opacity: 0.92;
+  -webkit-mask-image: linear-gradient(to bottom, black 68%, transparent 98%);
+  mask-image: linear-gradient(to bottom, black 68%, transparent 98%);
+}

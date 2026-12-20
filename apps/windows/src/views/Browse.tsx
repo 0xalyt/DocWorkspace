@@ -2340,6 +2340,10 @@ export function Browse({
       ) : null}
 
       <div className={showDetails ? 'workspace has-details' : 'workspace'}>
+        {/* One root means nothing to switch between: the rail's whole reason
+            is choosing a share, and the crumb already names it. The add
+            actions move into the file bar instead of holding a column. */}
+        {roots.length > 1 ? (
         <aside className="card" aria-label="Shared locations">
           <div className="section-head" style={{ padding: '14px 14px 6px', marginBottom: 0 }}>
             <span className="eyebrow">Shared here</span>
@@ -2401,6 +2405,7 @@ export function Browse({
             />
           </div>
         </aside>
+        ) : null}
 
         <section
           className={`${currentRoot?.kind === 'file' ? 'files-panel is-single' : 'files-panel'}${
@@ -2517,6 +2522,29 @@ export function Browse({
               onClick={() => setReloadKey((value) => value + 1)}
               disabled={loading}
             />
+            {roots.length <= 1 ? (
+              <>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void addFolderNow()}
+                  disabled={adding}
+                  title="Share another folder from this PC"
+                >
+                  <Icon name="folder" size={14} />
+                  <span className="btn-label">Add folder</span>
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void addFilesNow()}
+                  disabled={adding}
+                  title="Share files from this PC"
+                  aria-label="Add files"
+                >
+                  <Icon name="file" size={14} />
+                  <span className="btn-label">Add files</span>
+                </button>
+              </>
+            ) : null}
             <span className="view-switch" role="group" aria-label="View as">
               <IconButton
                 icon="list"
