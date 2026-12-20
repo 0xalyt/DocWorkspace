@@ -246,7 +246,7 @@ private fun WorkspaceRecentCard(
         Box(
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(4f / 3f)
+                .aspectRatio(16f / 10f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     if (thumb != null) DocColors.Subtle
@@ -262,7 +262,7 @@ private fun WorkspaceRecentCard(
                     contentScale = ContentScale.Crop,
                 )
             } else if (!snippet.isNullOrBlank()) {
-                ContentSnippetFace(snippet, face, dark)
+                ContentSnippetFace(snippet, face, dark, maxLines = 4)
             } else {
                 DocIcon(
                     kind = fileIcon(capability),
@@ -383,6 +383,7 @@ internal fun ContentSnippetFace(
     snippet: String,
     face: com.docworkspace.app.ui.FileTypeFace,
     dark: Boolean,
+    maxLines: Int = 6,
 ) {
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))) {
         Text(
@@ -396,7 +397,7 @@ internal fun ContentSnippetFace(
             style = MaterialTheme.typography.labelSmall.copy(
                 lineHeight = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
             ),
-            maxLines = 6,
+            maxLines = maxLines,
             overflow = TextOverflow.Clip,
         )
         Box(
