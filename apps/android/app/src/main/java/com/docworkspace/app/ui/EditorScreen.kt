@@ -1604,6 +1604,23 @@ private fun EditorToolDivider() {
 }
 
 @Composable
+private fun EditorToolChip(text: String, onClick: () -> Unit) {
+    // Formatting tools are occasional companions, not the document. The
+    // bordered app-wide Chip dresses them as primary actions and the audit
+    // measured the cost: a loud persistent row pushing the writing surface
+    // down. These are whispers — present, reachable, and quiet.
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = DocColors.Muted,
+        modifier = Modifier
+            .clip(RoundedCornerShape(DocRadii.pill))
+            .pressable(label = text, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    )
+}
+
+@Composable
 private fun SaveStatusFooter(
     visual: SaveVisual,
     dirty: Boolean,
@@ -1888,10 +1905,10 @@ private fun MarkdownTools(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Chip("H1", false, onClick = onHeading)
-        Chip("List", false, onClick = onList)
-        Chip("Link", false, onClick = onLink)
-        Chip("Code block", false, onClick = onCode)
+        EditorToolChip("H1", onClick = onHeading)
+        EditorToolChip("List", onClick = onList)
+        EditorToolChip("Link", onClick = onLink)
+        EditorToolChip("Code block", onClick = onCode)
     }
 }
 
