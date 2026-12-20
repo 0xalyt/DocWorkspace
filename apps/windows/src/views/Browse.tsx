@@ -886,7 +886,9 @@ function ImageViewerDialog({
       </div>
       <p className="small faint image-viewer-note">
         {position && position.total > 1 ? `Image ${position.index + 1} of ${position.total} · ` : ''}
-        Derived preview · revision {entry.rev} · {formatBytes(entry.size)}. The original file is unchanged.
+        {failed
+          ? `The preview could not be produced · revision ${entry.rev} · ${formatBytes(entry.size)}. The original file is unchanged.`
+          : `Derived preview · revision ${entry.rev} · ${formatBytes(entry.size)}. The original file is unchanged.`}
       </p>
     </Dialog>
   );
