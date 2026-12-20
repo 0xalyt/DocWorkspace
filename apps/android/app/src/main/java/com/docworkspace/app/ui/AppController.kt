@@ -164,7 +164,9 @@ class AppController(
     /** User choice, persisted; automatic sync is genuinely off, not just hidden. */
     var syncPaused by mutableStateOf(prefs.getBoolean("sync_paused", false))
         private set
-    var tab by mutableStateOf(Tab.HOME)
+    // The workspace is the home: the app opens into the files, not onto a
+    // status dashboard. A-98.
+    var tab by mutableStateOf(Tab.BROWSE)
         private set
     var editing by mutableStateOf<EditTarget?>(null)
         private set

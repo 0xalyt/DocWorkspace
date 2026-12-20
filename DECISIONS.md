@@ -1847,3 +1847,38 @@ inside the tunnel. Hole-punching was deferred: symmetric and carrier-grade NAT
 added later as a preference without changing the security model, because every
 route already pins the same identity. The protocol is plain TCP with a one-line
 handshake; the host id is the only capability the relay ever sees.
+
+## A-98 — The workspace is the home (December 2026)
+
+The transformation directive's core structural decision, judged against the
+shipping product (evidence: `/home/ubuntu/xform-evidence-home-before.png`):
+
+**What was wrong.** The app opened onto a sync-admin dashboard: the hero
+content was a sync-status sentence, documents appeared as identical generic
+tiles split across three competing organizational schemes (Continue / From
+your PC / Workspace), and the actual workspace — the reason the app exists —
+sat behind a second tap while half the screen stayed empty. That is a
+console for managing synchronization, not a window into your computer.
+
+**The product model.** Opening the app means looking into your PC. The
+workspace files ARE the home. Everything else is ambient or event-driven:
+
+- Landing destination is the workspace browser itself.
+- The computer's presence (name, connection state) is slim ambient header
+  chrome — felt everywhere, centered nowhere.
+- Continue-reading and PC-recent activity survive as a compact strip at the
+  top of the workspace root, subordinate to the files, gone when irrelevant.
+- Conflicts and attention items are event-driven banners at the workspace
+  surface, not a permanent tab. A permanent Review tab claims there is
+  always something to review; there usually is not.
+- Offline remains a peer destination (what you hold without the PC).
+- The Home tab dissolves entirely; its honest pieces migrate as above.
+
+**Implementation order.**
+1. Workspace-first shell: landing = browse; presence header; Home dissolved;
+   recents strip integrated at workspace root.
+2. Review tab dissolved into event-driven surfacing.
+3. Visual depth: document tiles that show their content (text snippets for
+   text files, real thumbnails for media), not identical generic glyphs.
+4. Windows shell receives the same product-model treatment: presence and
+   craft, not a server console.

@@ -2994,6 +2994,15 @@ fun BrowseScreen(controller: AppController, repo: Repository) {
                     state = folderListState,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
+                // The workspace is the home: at its top level, the living edge
+                // of the work — what you opened here, what moved on the PC —
+                // surfaces where the files already are, instead of a separate
+                // dashboard behind another tab.
+                if (path.isEmpty()) {
+                    item(key = "workspace-recents", span = { GridItemSpan(maxLineSpan) }) {
+                        WorkspaceRecents(controller)
+                    }
+                }
                 if (pendingCreates.isNotEmpty()) {
                     item(key = "pending-header", span = { GridItemSpan(maxLineSpan) }) {
                         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
