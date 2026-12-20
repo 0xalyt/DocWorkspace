@@ -23,6 +23,9 @@ use tower_http::compression::CompressionLayer;
 use crate::{db, identity, index, ops, thumbs, util, versions};
 
 pub const PROTO_VERSION: &str = "1.0.0";
+
+static TLS_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The largest document the host will hand to a phone in one whole response.
 /// Larger approved files must use authenticated byte ranges, which stream in
 /// bounded chunks instead of allocating the document in host or phone memory.
@@ -129,7 +132,17 @@ pub async fn start() -> Result<u16> {
                             }
                         }
                     }
-                    Ok(Err(e)) => crate::diag_eprintln!("[server] TLS handshake failed: {e}"),
+                    Ok(Err(e)) => {
+                        // A client with the wrong certificate retries forever;
+                        // each retry is one of these lines. The first few are
+                        // evidence, the ten-thousandth is noise — and before
+                        // diagnostics moved off the runtime, enough of them
+                        // were a wedge. Log sparingly once the pattern is clear.
+                        let count = TLS_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if count < 4 || count % 256 == 0 {
+                            crate::diag_eprintln!("[server] TLS handshake failed: {e}");
+                        }
+                    }
                     Err(_) => crate::diag_eprintln!("[server] TLS handshake timed out"),
                 }
             });

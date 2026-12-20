@@ -153,12 +153,37 @@ fn append_event_in(dir: &Path, category: &str, message: &str) -> Result<()> {
     Ok(())
 }
 
-/// Persist one diagnostic event. Logging must never make the host fail, so all
-/// filesystem errors are deliberately swallowed after the console output has
-/// already been produced by the caller's print macro.
+/// Persist one diagnostic event. Logging must never make the host fail —
+/// and it must never make the host WAIT either. The write happens on a
+/// dedicated thread drained through a bounded channel: a client retrying a
+/// rejected handshake can produce unbounded log volume, and opening and
+/// writing the file synchronously under a global lock once let exactly that
+/// client starve the runtime — the accept loop fell behind, the window
+/// stopped answering clicks, the host wedged without crashing. When the
+/// channel is full the event is dropped: a diagnostic that costs the product
+/// its responsiveness is not a diagnostic worth keeping.
 pub fn record(category: &str, message: &str) {
-    let _guard = lock(log_lock());
-    let _ = append_event_in(&diagnostics_dir(), category, message);
+    let sender = log_sender();
+    // Category and message travel as one owned line so the writer thread is
+    // the only place the filesystem is ever touched.
+    let _ = sender.try_send((category.to_string(), message.to_string()));
+}
+
+fn log_sender() -> &'static std::sync::mpsc::SyncSender<(String, String)> {
+    static SENDER: OnceLock<std::sync::mpsc::SyncSender<(String, String)>> = OnceLock::new();
+    SENDER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(String, String)>(2048);
+        std::thread::Builder::new()
+            .name("diagnostics-writer".into())
+            .spawn(move || {
+                while let Ok((category, message)) = rx.recv() {
+                    let _guard = lock(log_lock());
+                    let _ = append_event_in(&diagnostics_dir(), &category, &message);
+                }
+            })
+            .expect("diagnostics writer thread");
+        tx
+    })
 }
 
 /// Install the panic hook once. Panics still use the standard hook; this adds a
