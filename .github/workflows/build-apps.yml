@@ -104,3 +104,35 @@ jobs:
           name: docworkspace-windows-exe
           path: apps/windows/src-tauri/target/release/app.exe
           retention-days: 30
+
+  release:
+    # The rolling Latest release: every green master build replaces the
+    # download, so the release page always carries the newest product.
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Name the downloads honestly
+        run: |
+          mkdir -p release
+          find artifacts -name '*.msi' -exec cp {} release/DocWorkspace-windows.msi \;
+          find artifacts -name 'app.exe' -exec cp {} release/DocWorkspace-windows.exe \;
+          find artifacts -name 'app-release.apk' -exec cp {} release/DocWorkspace-android-release.apk \; || true
+          find artifacts -name 'app-debug.apk' -exec cp {} release/DocWorkspace-android-debug.apk \; || true
+          ls -la release/
+
+      - uses: ncipollo/release-action@v1
+        with:
+          tag: latest
+          name: Latest build
+          body: "Built automatically from the newest master: ${{ github.sha }}. The signed release APK appears once the signing secrets are configured; the debug APK is always present and installs alongside nothing."
+          prerelease: true
+          allowUpdates: true
+          replacesArtifacts: true
+          artifacts: "release/*"
+          token: ${{ secrets.GITHUB_TOKEN }}
