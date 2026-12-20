@@ -22,7 +22,7 @@ const api = vi.hoisted(() => ({
   readVersion: vi.fn(),
   restoreVersion: vi.fn(),
   purgeDeletedRecovery: vi.fn(),
-  openExternal: vi.fn(),
+  openExternal: vi.fn(() => Promise.resolve()),
   imageThumbnail: vi.fn(),
   revealDocument: vi.fn(),
   renameEntry: vi.fn(),
