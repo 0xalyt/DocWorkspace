@@ -1246,6 +1246,47 @@ fun SettingsScreen(controller: AppController) {
 
             DividerLine()
 
+            val rescueFolders = remember { controller.repo.rescueFolders() }
+            if (rescueFolders.isNotEmpty()) {
+                CardSurface(
+                    padding = 0,
+                    flat = true,
+                    onClick = {
+                        scope.launch {
+                            val shared = withContext(Dispatchers.IO) {
+                                shareRescue(context, rescueFolders.first())
+                            }
+                            if (!shared) {
+                                controller.setNotice(
+                                    "Nothing exported",
+                                    "The rescued files could not be shared from this phone.",
+                                    Tone.WARNING,
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Rescued work",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = DocColors.Foreground,
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                "Edits and copies rescued before a PC was unpaired. Share the newest rescue anywhere — nothing here syncs.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DocColors.Muted,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        DocIcon(DocIconKind.Chevron, DocColors.Muted, size = 18.dp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
             CardSurface(
                 padding = 0,
                 flat = true,
@@ -1260,7 +1301,7 @@ fun SettingsScreen(controller: AppController) {
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            "Forgets this PC and deletes offline documents, drafts and copies on this phone. Unsent edits are lost. Files on the PC are never touched.",
+                            "Forgets this PC and removes offline documents and drafts from active use. Unsent edits and kept copies are first rescued into private storage on this phone — nothing you wrote is silently destroyed. Files on the PC are never touched.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DocColors.Muted,
                         )
@@ -1365,7 +1406,7 @@ fun SettingsScreen(controller: AppController) {
     if (confirmUnpair) {
         ConfirmDialog(
             title = "Unpair this PC?",
-            body = "The pairing is removed, and every offline document, draft and copy on this phone is deleted. This cannot be undone.",
+            body = "The pairing is removed. Unsent edits and copies you kept are first rescued into private storage on this phone, so nothing you wrote is silently destroyed — you can export or delete them afterwards. This cannot be undone.",
             confirmLabel = "Unpair",
             destructive = true,
             onConfirm = {
@@ -1378,7 +1419,7 @@ fun SettingsScreen(controller: AppController) {
                     controller.refreshHost()
                     controller.setNotice(
                         "Unpaired",
-                        "This phone no longer holds the token or any downloaded documents. Pair again from the PC when you are ready.",
+                        "This phone no longer holds the token. Anything you had written or kept was rescued into private storage — find it in Settings under Rescued work. Pair again from the PC when you are ready.",
                         Tone.INFO,
                     )
                 }
@@ -1386,4 +1427,37 @@ fun SettingsScreen(controller: AppController) {
             onDismiss = { confirmUnpair = false },
         )
     }
+}
+/**
+ * Zips a rescue folder into the cache and hands it to the system share
+ * sheet — the person chooses where their own work goes; the app does not
+ * guess destinations for rescued bytes.
+ */
+private fun shareRescue(context: android.content.Context, folder: java.io.File): Boolean {
+    return runCatching {
+        val zipFile = java.io.File(context.cacheDir, "${folder.name}.zip")
+        java.util.zip.ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
+            folder.walkTopDown().filter { it.isFile }.forEach { file ->
+                zip.putNextEntry(java.util.zip.ZipEntry(file.relativeTo(folder).path))
+                file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            zipFile,
+        )
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(
+            android.content.Intent.createChooser(intent, "Share the rescued work")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        true
+    }.getOrDefault(false)
 }
